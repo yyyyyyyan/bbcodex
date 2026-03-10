@@ -1,0 +1,127 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "bbcodex"
+version = "0.1.0"
+description = "BBCode to Markdown converter"
+license = "GPL-3.0-only"
+requires-python = ">=3.11"
+
+[project.scripts]
+bbcodex = "bbcodex.cli:app"
+
+[project.optional-dependencies]
+cli = [
+    "rich>=14.3.3",
+    "typer>=0.24.1",
+]
+
+[tool.ruff]
+fix = true
+show-fixes = true
+target-version = "py311"
+
+[tool.ruff.lint]
+select = [
+    "ERA",     # eradicate (commented-out code)
+    "ANN0",    # annotations (ANN001-ANN009 range)
+    "ANN2",    # annotations (ANN201-ANN299 range)
+    "S",       # bandit (security)
+    "BLE001",  # blind except
+    "FBT",     # boolean trap
+    "B",       # bugbear
+    "A",       # builtins shadowing
+    "COM818",  # trailing comma (prohibit on single-line)
+    "C4",      # comprehensions
+    "T100",    # debugger
+    "FIX",     # fixme/todo/xxx
+    "ISC002",  # implicit string concat (multiline)
+    "ISC003",  # implicit string concat (explicit + operator)
+    "INP001",  # implicit namespace package
+    "PIE",     # misc lint
+    "PT",      # pytest style
+    "Q",       # quotes
+    "RSE102",  # unnecessary parens on raise
+    "RET",     # return statements
+    "SLF001",  # private member access
+    "SIM",     # simplify
+    "TID252",  # relative imports
+    "TC",      # type checking imports
+    "ARG",     # unused arguments
+    "PTH",     # pathlib
+    "FLY002",  # f-string join
+    "I",       # isort
+    "C901",    # mccabe complexity
+    "N",       # pep8 naming
+    "PERF",    # performance
+    "E",       # pycodestyle errors
+    "W",       # pycodestyle warnings
+    "D",       # pydocstyle
+    "F",       # pyflakes
+    "PGH",     # pygrep hooks
+    "PL",      # pylint
+    "UP",      # pyupgrade
+    "FURB",    # refurb
+    "RUF",     # ruff-specific
+    "TRY",     # tryceratops
+]
+ignore = [
+    "D105",    # missing docstring in magic method
+    "D106",    # missing docstring in nested class
+    "D107",    # missing docstring in __init__
+    "D203",    # one blank line before class (conflicts with D211)
+    "D213",    # multi-line summary second line (conflicts with D212)
+    "RUF007",  # zip instead of itertools.pairwise
+    "TRY003",  # long exception messages
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**/*.py" = [
+    "ARG001",   # unused function argument (pytest fixtures)
+    "PLR2004",  # magic value in comparison (expected values in assertions)
+    "S101",     # use of assert (pytest idiom)
+    "SLF001",   # private member access (unit-testing internals)
+]
+
+[tool.ruff.lint.isort]
+order-by-type = false
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
+skip-magic-trailing-comma = false
+line-ending = "lf"
+
+[tool.mypy]
+strict = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = ["--import-mode=importlib"]
+
+[tool.coverage.run]
+omit = ["**/__init__.py"]
+
+[tool.coverage.report]
+show_missing = true
+skip_empty = true
+
+[tool.pydoclint]
+style = "sphinx"
+arg-type-hints-in-docstring = false
+check-return-types = false
+require-return-section-when-returning-nothing = false
+allow-init-docstring = false
+check-class-attributes = false
+
+[dependency-groups]
+dev = [
+    "mypy>=1.19.1",
+    "pre-commit>=4.5.1",
+    "pydoclint>=0.8.3",
+    "pytest>=9.0.2",
+    "pytest-cov>=7.0.0",
+    "ruff>=0.15.5",
+]

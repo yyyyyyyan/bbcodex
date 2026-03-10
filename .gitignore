@@ -1,0 +1,39 @@
+# Byte-compiled / caches
+__pycache__/
+*.py[cod]
+
+# Distribution / packaging
+build/
+dist/
+*.egg-info/
+
+# Environments
+.venv/
+venv/
+ENV/
+env/
+.env
+
+# Tool caches and reports
+.ruff_cache/
+.ty_cache/
+.mypy_cache/
+.pytest_cache/
+.hypothesis/
+.tox/
+.nox/
+.coverage
+.coverage.*
+coverage.xml
+htmlcov/
+
+# Docs build
+/site/
+
+# Editors
+.idea/
+
+# Agent tooling
+.claude/
+AGENTS.md
+CLAUDE.md

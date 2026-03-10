@@ -1,0 +1,18 @@
+.PHONY: lint format typecheck test check pre-commit
+
+lint:
+	uv run --active ruff check bbcodex/ tests/
+
+format:
+	uv run --active ruff format bbcodex/ tests/
+
+typecheck:
+	uv run --active mypy bbcodex/
+
+test:
+	uv run --active pytest -r a --cov -v
+
+pre-commit:
+	uv run --active pre-commit run --all-files
+
+check: pre-commit typecheck test
