@@ -1,0 +1,518 @@
+"""Test BBCode tokenizer and parser."""
+
+from bbcodex.ast import TagNode, TextNode
+from bbcodex.parser import _tokenize, parse, Token, TokenKind
+
+
+class TestTokenizerPlainText:
+    """Tokenize plain text without tags."""
+
+    def test_plain_text(self) -> None:
+        """Produce a single TEXT token from plain text."""
+        tokens = _tokenize("hello world")
+        assert tokens == [Token(TokenKind.TEXT, "hello world", None, 0)]
+
+    def test_empty_string(self) -> None:
+        """Produce no tokens from empty string."""
+        assert _tokenize("") == []
+
+
+class TestTokenizerOpenTags:
+    """Tokenize open tags."""
+
+    def test_simple_open_tag(self) -> None:
+        """Parse ``[b]`` into an OPEN token with name ``b``."""
+        tokens = _tokenize("[b]")
+        assert tokens == [Token(TokenKind.OPEN, "b", None, 0)]
+
+    def test_open_tag_with_attribute(self) -> None:
+        """Capture attribute from ``[url=https://example.com]``."""
+        tokens = _tokenize("[url=https://example.com]")
+        assert tokens == [Token(TokenKind.OPEN, "url", "https://example.com", 0)]
+
+    def test_star_tag(self) -> None:
+        """Accept ``[*]`` as a valid open tag."""
+        tokens = _tokenize("[*]")
+        assert tokens == [Token(TokenKind.OPEN, "*", None, 0)]
+
+    def test_hash_tag(self) -> None:
+        """Accept ``[#]`` as a valid open tag."""
+        tokens = _tokenize("[#]")
+        assert tokens == [Token(TokenKind.OPEN, "#", None, 0)]
+
+    def test_case_lowered(self) -> None:
+        """Lowercase ``[B]`` to ``b``."""
+        tokens = _tokenize("[B]")
+        assert tokens == [Token(TokenKind.OPEN, "b", None, 0)]
+
+
+class TestTokenizerSpaceSeparatedAttrs:
+    """Tokenize tags with space-separated key=value attributes."""
+
+    def test_single_space_attr(self) -> None:
+        """Parse ``[img width="100"]`` into OPEN token with raw attr string."""
+        tokens = _tokenize('[img width="100"]')
+        assert tokens == [Token(TokenKind.OPEN, "img", 'width="100"', 0)]
+
+    def test_multiple_space_attrs(self) -> None:
+        """Capture all space-separated attrs as one raw string."""
+        tokens = _tokenize('[img width="100" height="50"]')
+        assert tokens == [Token(TokenKind.OPEN, "img", 'width="100" height="50"', 0)]
+
+    def test_xenforo_attach(self) -> None:
+        """Parse XenForo ``[ATTACH type="full" alt="desc"]``."""
+        tokens = _tokenize('[ATTACH type="full" alt="desc"]')
+        assert tokens == [Token(TokenKind.OPEN, "attach", 'type="full" alt="desc"', 0)]
+
+    def test_xenforo_img_size(self) -> None:
+        """Parse XenForo ``[IMG size="192x192"]``."""
+        tokens = _tokenize('[IMG size="192x192"]')
+        assert tokens == [Token(TokenKind.OPEN, "img", 'size="192x192"', 0)]
+
+    def test_newlines_in_quoted_attr_value(self) -> None:
+        """Preserve newlines inside quoted attribute values."""
+        tokens = _tokenize('[img alt="line1\nline2"]')
+        assert tokens == [Token(TokenKind.OPEN, "img", 'alt="line1\nline2"', 0)]
+
+    def test_space_attr_with_content_and_close(self) -> None:
+        """Parse full tag with space attrs, content, and close tag."""
+        tokens = _tokenize('[img width="100"]https://example.com/img.jpg[/img]')
+        assert tokens == [
+            Token(TokenKind.OPEN, "img", 'width="100"', 0),
+            Token(TokenKind.TEXT, "https://example.com/img.jpg", None, 17),
+            Token(TokenKind.CLOSE, "img", None, 44),
+        ]
+
+    def test_bbcode_org_style_tag(self) -> None:
+        """Parse bbcode.org ``[style size="10px"]``."""
+        tokens = _tokenize('[style size="10px"]')
+        assert tokens == [Token(TokenKind.OPEN, "style", 'size="10px"', 0)]
+
+
+class TestTokenizerCloseTags:
+    """Tokenize close tags."""
+
+    def test_simple_close_tag(self) -> None:
+        """Parse ``[/b]`` into a CLOSE token."""
+        tokens = _tokenize("[/b]")
+        assert tokens == [Token(TokenKind.CLOSE, "b", None, 0)]
+
+
+class TestTokenizerMixed:
+    """Tokenize mixed text and tags."""
+
+    def test_text_and_tags(self) -> None:
+        """Produce correct token sequence from mixed text and tags."""
+        tokens = _tokenize("hello [b]world[/b]!")
+        assert tokens == [
+            Token(TokenKind.TEXT, "hello ", None, 0),
+            Token(TokenKind.OPEN, "b", None, 6),
+            Token(TokenKind.TEXT, "world", None, 9),
+            Token(TokenKind.CLOSE, "b", None, 14),
+            Token(TokenKind.TEXT, "!", None, 18),
+        ]
+
+    def test_positions_are_correct(self) -> None:
+        """Assign correct character offsets to tokens."""
+        tokens = _tokenize("ab[b]cd[/b]ef")
+        expected_positions = (0, 2, 5, 7, 11)
+        actual_positions = tuple(t.position for t in tokens)
+        assert actual_positions == expected_positions
+
+
+class TestTokenizerMalformed:
+    """Tokenize malformed input."""
+
+    def test_bare_bracket_at_end(self) -> None:
+        """Treat bare ``[`` at end of input as TEXT."""
+        tokens = _tokenize("hello[")
+        assert tokens == [Token(TokenKind.TEXT, "hello[", None, 0)]
+
+    def test_space_in_tag_name(self) -> None:
+        """Treat ``[ b]`` (space in name) as plain text."""
+        tokens = _tokenize("[ b]")
+        assert tokens == [Token(TokenKind.TEXT, "[ b]", None, 0)]
+
+    def test_empty_brackets(self) -> None:
+        """Treat ``[]`` as plain text."""
+        tokens = _tokenize("[]")
+        assert tokens == [Token(TokenKind.TEXT, "[]", None, 0)]
+
+    def test_equals_no_name(self) -> None:
+        """Treat ``[=value]`` (no tag name) as plain text."""
+        tokens = _tokenize("[=value]")
+        assert tokens == [Token(TokenKind.TEXT, "[=value]", None, 0)]
+
+    def test_close_no_name(self) -> None:
+        """Treat ``[/]`` (close with no name) as plain text."""
+        tokens = _tokenize("[/]")
+        assert tokens == [Token(TokenKind.TEXT, "[/]", None, 0)]
+
+
+class TestParseSimple:
+    """Parse simple cases."""
+
+    def test_bold_text(self) -> None:
+        """Parse ``[b]hello[/b]`` into a TagNode wrapping a TextNode."""
+        result = parse("[b]hello[/b]")
+        assert result == (TagNode("b", None, (TextNode("hello", 3),), position=0),)
+
+    def test_plain_text_no_tags(self) -> None:
+        """Produce a single TextNode from plain text with no tags."""
+        result = parse("hello world")
+        assert result == (TextNode("hello world", 0),)
+
+    def test_empty_string(self) -> None:
+        """Return empty tuple from empty string."""
+        assert parse("") == ()
+
+    def test_empty_tag(self) -> None:
+        """Parse ``[b][/b]`` into TagNode with empty children."""
+        result = parse("[b][/b]")
+        assert result == (TagNode("b", None, (), position=0),)
+
+
+class TestParseAttributes:
+    """Parse tags with attributes."""
+
+    def test_url_attribute(self) -> None:
+        """Capture URL attribute correctly."""
+        result = parse("[url=https://example.com]link[/url]")
+        assert result == (
+            TagNode(
+                "url",
+                "https://example.com",
+                (TextNode("link", 25),),
+                position=0,
+            ),
+        )
+
+    def test_color_attribute(self) -> None:
+        """Capture color attribute."""
+        result = parse("[color=red]text[/color]")
+        assert result == (TagNode("color", "red", (TextNode("text", 11),), position=0),)
+
+    def test_size_attribute(self) -> None:
+        """Capture numeric attribute as string."""
+        result = parse("[size=3]text[/size]")
+        assert result == (TagNode("size", "3", (TextNode("text", 8),), position=0),)
+
+    def test_attribute_with_spaces(self) -> None:
+        """Preserve spaces in attribute value."""
+        result = parse("[tag=value with spaces]text[/tag]")
+        assert result == (
+            TagNode(
+                "tag",
+                "value with spaces",
+                (TextNode("text", 23),),
+                position=0,
+            ),
+        )
+
+
+class TestParseSpaceSeparatedAttrs:
+    """Parse tags with space-separated key=value attributes."""
+
+    def test_img_with_space_attrs(self) -> None:
+        """Parse ``[img width="100"]url[/img]`` into TagNode with raw attr."""
+        result = parse('[img width="100"]https://example.com[/img]')
+        assert result == (
+            TagNode(
+                "img",
+                'width="100"',
+                (TextNode("https://example.com", 17),),
+                position=0,
+            ),
+        )
+
+    def test_multiple_space_attrs(self) -> None:
+        """Capture all space-separated attrs as single raw attr string."""
+        result = parse('[img width="100" height="50"]url[/img]')
+        assert result == (
+            TagNode(
+                "img",
+                'width="100" height="50"',
+                (TextNode("url", 29),),
+                position=0,
+            ),
+        )
+
+    def test_bbcode_org_full_img(self) -> None:
+        """Parse the bbcode.org complex img example."""
+        bbcode = (
+            '[img width="100" height="50" alt="Lubeck city gate"]'
+            "https://www.bbcode.org/images/lubeck_small.jpg[/img]"
+        )
+        result = parse(bbcode)
+        assert result == (
+            TagNode(
+                "img",
+                'width="100" height="50" alt="Lubeck city gate"',
+                (TextNode("https://www.bbcode.org/images/lubeck_small.jpg", 52),),
+                position=0,
+            ),
+        )
+
+    def test_newlines_in_quoted_attr(self) -> None:
+        """Preserve newlines inside quoted attribute values."""
+        bbcode = '[img alt="line1\nline2"]url[/img]'
+        result = parse(bbcode)
+        assert result == (
+            TagNode(
+                "img",
+                'alt="line1\nline2"',
+                (TextNode("url", 23),),
+                position=0,
+            ),
+        )
+
+    def test_space_attrs_case_insensitive(self) -> None:
+        """Match uppercase tag with space attrs case-insensitively."""
+        result = parse('[ATTACH type="full"]123[/ATTACH]')
+        assert result == (
+            TagNode(
+                "attach",
+                'type="full"',
+                (TextNode("123", 20),),
+                position=0,
+            ),
+        )
+
+
+class TestParseSelfClosing:
+    """Parse self-closing tags."""
+
+    def test_hr_self_closing(self) -> None:
+        """Produce self-closing TagNode from ``[hr]`` with self_closing_tags."""
+        result = parse("[hr]", self_closing_tags={"hr"})
+        assert result == (TagNode("hr", None, (), self_closing=True, position=0),)
+
+    def test_star_self_closing(self) -> None:
+        """Produce self-closing node and text from ``[*]item``."""
+        result = parse("[*]item", self_closing_tags={"*"})
+        assert result == (
+            TagNode("*", None, (), self_closing=True, position=0),
+            TextNode("item", 3),
+        )
+
+    def test_not_in_self_closing_set(self) -> None:
+        """Treat ``[hr]`` without self_closing_tags as normal open tag."""
+        result = parse("[hr]")
+        # Auto-closed at EOF
+        assert result == (TagNode("hr", None, (), position=0),)
+
+    def test_self_closing_tags_normalized_to_lowercase(self) -> None:
+        """Accept uppercase names in ``self_closing_tags`` set."""
+        result = parse("[hr]", self_closing_tags={"HR"})
+        assert result == (TagNode("hr", None, (), self_closing=True, position=0),)
+
+
+class TestParseNesting:
+    """Parse nested tags."""
+
+    def test_simple_nesting(self) -> None:
+        """Parse ``[b][i]hello[/i][/b]`` into nested TagNodes."""
+        result = parse("[b][i]hello[/i][/b]")
+        inner = TagNode("i", None, (TextNode("hello", 6),), position=3)
+        outer = TagNode("b", None, (inner,), position=0)
+        assert result == (outer,)
+
+    def test_mixed_text_and_nested(self) -> None:
+        """Parse nested tag with surrounding text."""
+        result = parse("[b]before[i]hello[/i]after[/b]")
+        inner = TagNode("i", None, (TextNode("hello", 12),), position=9)
+        outer = TagNode(
+            "b",
+            None,
+            (TextNode("before", 3), inner, TextNode("after", 21)),
+            position=0,
+        )
+        assert result == (outer,)
+
+    def test_three_levels_deep(self) -> None:
+        """Parse three levels of nesting."""
+        result = parse("[b][i][u]text[/u][/i][/b]")
+        u_node = TagNode("u", None, (TextNode("text", 9),), position=6)
+        i_node = TagNode("i", None, (u_node,), position=3)
+        b_node = TagNode("b", None, (i_node,), position=0)
+        assert result == (b_node,)
+
+
+class TestRecoveryUnclosed:
+    """Recover from unclosed tags."""
+
+    def test_unclosed_at_eof(self) -> None:
+        """Auto-close unclosed tag at EOF."""
+        result = parse("[b]text")
+        assert result == (TagNode("b", None, (TextNode("text", 3),), position=0),)
+
+    def test_two_unclosed(self) -> None:
+        """Nest two unclosed tags with inner inside outer."""
+        result = parse("[b][i]text")
+        inner = TagNode("i", None, (TextNode("text", 6),), position=3)
+        outer = TagNode("b", None, (inner,), position=0)
+        assert result == (outer,)
+
+    def test_unclosed_with_text_before(self) -> None:
+        """Recover from unclosed tag with text and another unclosed tag."""
+        result = parse("[b]text[i]more")
+        inner = TagNode("i", None, (TextNode("more", 10),), position=7)
+        outer = TagNode("b", None, (TextNode("text", 3), inner), position=0)
+        assert result == (outer,)
+
+
+class TestRecoveryMismatched:
+    """Recover from mismatched nesting."""
+
+    def test_misnested_close(self) -> None:
+        """Auto-close ``[i]`` and orphan ``[/i]`` in ``[b][i]text[/b][/i]``."""
+        result = parse("[b][i]text[/b][/i]")
+        # [i] is auto-closed when [/b] is encountered
+        inner = TagNode("i", None, (TextNode("text", 6),), position=3)
+        outer = TagNode("b", None, (inner,), position=0)
+        # [/i] is orphaned → plain text
+        assert result == (outer, TextNode("[/i]", 14))
+
+    def test_deep_misnested(self) -> None:
+        """Auto-close ``[u]`` and ``[i]`` in ``[b][i][u]text[/b]``."""
+        result = parse("[b][i][u]text[/b]")
+        u_node = TagNode("u", None, (TextNode("text", 9),), position=6)
+        i_node = TagNode("i", None, (u_node,), position=3)
+        b_node = TagNode("b", None, (i_node,), position=0)
+        assert result == (b_node,)
+
+
+class TestRecoveryOrphanClose:
+    """Recover from orphan close tags."""
+
+    def test_orphan_close_at_start(self) -> None:
+        """Treat orphan ``[/b]`` at start as plain text."""
+        result = parse("[/b]text")
+        assert result == (TextNode("[/b]", 0), TextNode("text", 4))
+
+    def test_orphan_close_at_end(self) -> None:
+        """Treat orphan ``[/b]`` at end as plain text."""
+        result = parse("text[/b]")
+        assert result == (TextNode("text", 0), TextNode("[/b]", 4))
+
+    def test_orphan_close_preserves_case(self) -> None:
+        """Preserve original casing in orphan close tag text."""
+        result = parse("[/B]text")
+        assert result == (TextNode("[/B]", 0), TextNode("text", 4))
+
+
+class TestRecoveryMalformed:
+    """Recover from malformed input."""
+
+    def test_bare_bracket_at_end(self) -> None:
+        """Treat bare ``[`` at end of input as plain text."""
+        result = parse("[")
+        assert result == (TextNode("[", 0),)
+
+    def test_space_in_tag_name(self) -> None:
+        """Treat ``[ b]`` as plain text."""
+        result = parse("[ b]")
+        assert result == (TextNode("[ b]", 0),)
+
+    def test_empty_brackets(self) -> None:
+        """Treat ``[]`` as plain text."""
+        result = parse("[]")
+        assert result == (TextNode("[]", 0),)
+
+    def test_equals_no_name(self) -> None:
+        """Treat ``[=value]`` as plain text."""
+        result = parse("[=value]")
+        assert result == (TextNode("[=value]", 0),)
+
+    def test_close_no_name(self) -> None:
+        """Treat ``[/]`` as plain text."""
+        result = parse("[/]")
+        assert result == (TextNode("[/]", 0),)
+
+
+class TestCaseInsensitivity:
+    """Match tags case-insensitively."""
+
+    def test_upper_open_lower_close(self) -> None:
+        """Match ``[B]hello[/b]`` and store name as lowercase."""
+        result = parse("[B]hello[/b]")
+        assert result == (TagNode("b", None, (TextNode("hello", 3),), position=0),)
+
+    def test_upper_with_attribute(self) -> None:
+        """Match ``[URL=...]text[/url]`` case-insensitively."""
+        result = parse("[URL=http://x.com]text[/url]")
+        assert result == (
+            TagNode(
+                "url",
+                "http://x.com",
+                (TextNode("text", 18),),
+                position=0,
+            ),
+        )
+
+    def test_both_upper(self) -> None:
+        """Match ``[B]hello[/B]`` with both tags uppercase."""
+        result = parse("[B]hello[/B]")
+        assert result == (TagNode("b", None, (TextNode("hello", 3),), position=0),)
+
+
+class TestEdgeCases:
+    """Handle edge cases and tricky inputs."""
+
+    def test_double_opening_bracket(self) -> None:
+        """Treat leading ``[`` as text and ``]`` as child of auto-closed ``[b]``."""
+        result = parse("[[b]]")
+        # [b] is unclosed, so ']' becomes its child before auto-close at EOF
+        assert result == (
+            TextNode("[", 0),
+            TagNode("b", None, (TextNode("]", 4),), position=1),
+        )
+
+    def test_brackets_in_attribute_truncate(self) -> None:
+        """Truncate attribute at first ``]`` when brackets appear in value."""
+        tokens = _tokenize("[url=https://example.com/path?a[0]=1]link[/url]")
+        # Attribute captures up to the first ']': "https://example.com/path?a[0"
+        assert tokens[0] == Token(
+            TokenKind.OPEN, "url", "https://example.com/path?a[0", 0
+        )
+
+    def test_attribute_with_brackets(self) -> None:
+        """Capture attribute value up to ``]``."""
+        result = parse("[url=https://example.com/path?a=1]link[/url]")
+        assert result == (
+            TagNode(
+                "url",
+                "https://example.com/path?a=1",
+                (TextNode("link", 34),),
+                position=0,
+            ),
+        )
+
+    def test_multiple_top_level_elements(self) -> None:
+        """Parse multiple top-level elements."""
+        result = parse("[b]a[/b] text [i]b[/i]")
+        assert result == (
+            TagNode("b", None, (TextNode("a", 3),), position=0),
+            TextNode(" text ", 8),
+            TagNode("i", None, (TextNode("b", 17),), position=14),
+        )
+
+    def test_adjacent_tags(self) -> None:
+        """Parse adjacent tags with no space between them."""
+        result = parse("[b]a[/b][i]b[/i]")
+        assert result == (
+            TagNode("b", None, (TextNode("a", 3),), position=0),
+            TagNode("i", None, (TextNode("b", 11),), position=8),
+        )
+
+    def test_newlines_in_content(self) -> None:
+        """Preserve newlines in tag content."""
+        result = parse("[quote]line1\nline2[/quote]")
+        assert result == (
+            TagNode(
+                "quote",
+                None,
+                (TextNode("line1\nline2", 7),),
+                position=0,
+            ),
+        )
