@@ -1,0 +1,490 @@
+"""Test transform engine (AST to Markdown)."""
+
+from __future__ import annotations
+
+import pytest
+
+from bbcodex.ast import TagNode, TextNode
+from bbcodex.exceptions import UnknownTagError
+from bbcodex.transform import apply_regex_tags, parse_attrs, TagDef, transform
+
+
+class TestTemplateBasics:
+    """Test basic template substitution."""
+
+    def test_bold(self) -> None:
+        """Wrap content in double asterisks for bold."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (TagNode("b", None, (TextNode("hello", 3),), position=0),)
+        assert transform(nodes, tags) == "**hello**"
+
+    def test_italic(self) -> None:
+        """Wrap content in single asterisks for italic."""
+        tags = {"i": TagDef(template="*{content}*")}
+        nodes = (TagNode("i", None, (TextNode("hello", 3),), position=0),)
+        assert transform(nodes, tags) == "*hello*"
+
+    def test_self_closing_hr(self) -> None:
+        """Emit horizontal rule for self-closing hr tag."""
+        tags = {"hr": TagDef(template="---", self_closing=True)}
+        nodes = (TagNode("hr", None, (), self_closing=True, position=0),)
+        assert transform(nodes, tags) == "---"
+
+    def test_template_with_attr_placeholder(self) -> None:
+        """Substitute both content and attr in a link template."""
+        tags = {"url": TagDef(template="[{content}]({attr})")}
+        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
+        assert transform(nodes, tags) == "[link](https://x.com)"
+
+    def test_empty_content(self) -> None:
+        """Produce empty bold markers for tag with no children."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (TagNode("b", None, (), position=0),)
+        assert transform(nodes, tags) == "****"
+
+    def test_none_attr_substitutes_empty(self) -> None:
+        """Substitute empty string when attr is None and template uses ``{attr}``."""
+        tags = {"url": TagDef(template="[{content}]({attr})")}
+        nodes = (TagNode("url", None, (TextNode("link", 5),), position=0),)
+        assert transform(nodes, tags) == "[link]()"
+
+    def test_self_closing_with_attr(self) -> None:
+        """Substitute attr in self-closing tag template."""
+        tags = {"img": TagDef(template="![img]({attr})", self_closing=True)}
+        nodes = (TagNode("img", "photo.png", (), self_closing=True, position=0),)
+        assert transform(nodes, tags) == "![img](photo.png)"
+
+    def test_plain_text_passthrough(self) -> None:
+        """Pass through plain text nodes unchanged."""
+        tags: dict[str, TagDef] = {}
+        nodes = (TextNode("hello world", 0),)
+        assert transform(nodes, tags) == "hello world"
+
+    def test_no_template_falls_through_to_unknown(self) -> None:
+        """Fall through to unknown handling when tag has no template set."""
+        tags = {"b": TagDef()}
+        nodes = (TagNode("b", None, (TextNode("text", 3),), position=0),)
+        assert transform(nodes, tags) == "[b]text[/b]"
+
+
+class TestTemplateVariants:
+    """Test template variant selection logic."""
+
+    def test_template_with_attr_used_when_attr_present(self) -> None:
+        """Select ``template_with_attr`` when attribute is present."""
+        tags = {
+            "url": TagDef(
+                template="DEFAULT",
+                template_with_attr="[{content}]({attr})",
+            )
+        }
+        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
+        assert transform(nodes, tags) == "[link](https://x.com)"
+
+    def test_template_no_attr_used_when_attr_absent(self) -> None:
+        """Select ``template_no_attr`` when no attribute is present."""
+        tags = {
+            "url": TagDef(
+                template="DEFAULT",
+                template_no_attr="<{content}>",
+            )
+        }
+        nodes = (TagNode("url", None, (TextNode("https://x.com", 5),), position=0),)
+        assert transform(nodes, tags) == "<https://x.com>"
+
+    def test_fallback_to_template_when_with_attr_not_set(self) -> None:
+        """Fall back to ``template`` when ``template_with_attr`` is not set."""
+        tags = {"url": TagDef(template="[{content}]({attr})")}
+        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
+        assert transform(nodes, tags) == "[link](https://x.com)"
+
+    def test_fallback_to_template_when_no_attr_not_set(self) -> None:
+        """Fall back to ``template`` when ``template_no_attr`` is not set."""
+        tags = {"url": TagDef(template="<{content}>")}
+        nodes = (TagNode("url", None, (TextNode("https://x.com", 5),), position=0),)
+        assert transform(nodes, tags) == "<https://x.com>"
+
+    def test_template_block_used_when_content_has_newlines(self) -> None:
+        """Select ``template_block`` when content contains newlines."""
+        tags = {
+            "code": TagDef(
+                template="`{content}`",
+                template_block="```\n{content}\n```",
+            )
+        }
+        nodes = (TagNode("code", None, (TextNode("line1\nline2", 6),), position=0),)
+        assert transform(nodes, tags) == "```\nline1\nline2\n```"
+
+    def test_template_block_not_used_for_single_line(self) -> None:
+        """Use ``template`` instead of ``template_block`` for single-line content."""
+        tags = {
+            "code": TagDef(
+                template="`{content}`",
+                template_block="```\n{content}\n```",
+            )
+        }
+        nodes = (TagNode("code", None, (TextNode("inline", 6),), position=0),)
+        assert transform(nodes, tags) == "`inline`"
+
+    def test_template_block_overrides_with_attr(self) -> None:
+        """Override ``template_with_attr`` when content has newlines."""
+        tags = {
+            "code": TagDef(
+                template_with_attr="```{attr}\n{content}\n```",
+                template_block="```\n{content}\n```",
+            )
+        }
+        nodes = (TagNode("code", "python", (TextNode("x=1\ny=2", 14),), position=0),)
+        assert transform(nodes, tags) == "```\nx=1\ny=2\n```"
+
+    def test_template_block_overrides_no_attr(self) -> None:
+        """Override ``template_no_attr`` when content has newlines."""
+        tags = {
+            "code": TagDef(
+                template_no_attr="NOATTR",
+                template_block="```\n{content}\n```",
+            )
+        }
+        nodes = (TagNode("code", None, (TextNode("a\nb", 6),), position=0),)
+        assert transform(nodes, tags) == "```\na\nb\n```"
+
+
+class TestUrlTag:
+    """Test URL tag as a classic example of variant templates."""
+
+    def test_url_with_attr(self) -> None:
+        """Render ``[url=...]link[/url]`` as Markdown link."""
+        tags = {
+            "url": TagDef(
+                template_with_attr="[{content}]({attr})",
+                template_no_attr="<{content}>",
+            )
+        }
+        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
+        assert transform(nodes, tags) == "[link](https://x.com)"
+
+    def test_url_without_attr(self) -> None:
+        """Render ``[url]...[/url]`` as autolink."""
+        tags = {
+            "url": TagDef(
+                template_with_attr="[{content}]({attr})",
+                template_no_attr="<{content}>",
+            )
+        }
+        nodes = (TagNode("url", None, (TextNode("https://x.com", 5),), position=0),)
+        assert transform(nodes, tags) == "<https://x.com>"
+
+
+class TestCodeTag:
+    """Test code tag block detection."""
+
+    def test_inline_code(self) -> None:
+        """Render single-line code as inline backticks."""
+        tags = {
+            "code": TagDef(
+                template="`{content}`",
+                template_block="```\n{content}\n```",
+            )
+        }
+        nodes = (TagNode("code", None, (TextNode("inline", 6),), position=0),)
+        assert transform(nodes, tags) == "`inline`"
+
+    def test_block_code(self) -> None:
+        """Render multi-line code as fenced code block."""
+        tags = {
+            "code": TagDef(
+                template="`{content}`",
+                template_block="```\n{content}\n```",
+            )
+        }
+        nodes = (TagNode("code", None, (TextNode("line1\nline2", 6),), position=0),)
+        assert transform(nodes, tags) == "```\nline1\nline2\n```"
+
+
+class TestContentPrefix:
+    """Test ``content_prefix`` line prefixing."""
+
+    def test_single_line_prefix(self) -> None:
+        """Apply prefix to single-line content."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (TagNode("quote", None, (TextNode("text", 7),), position=0),)
+        assert transform(nodes, tags) == "> text"
+
+    def test_multiline_prefix(self) -> None:
+        """Apply prefix to each line of multi-line content."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (TagNode("quote", None, (TextNode("line1\nline2", 7),), position=0),)
+        assert transform(nodes, tags) == "> line1\n> line2"
+
+    def test_trailing_newline_not_prefixed(self) -> None:
+        """Avoid adding a stray prefix to a trailing empty line."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (TagNode("quote", None, (TextNode("line1\n", 7),), position=0),)
+        assert transform(nodes, tags) == "> line1\n"
+
+    def test_no_prefix_by_default(self) -> None:
+        """Skip prefixing when ``content_prefix`` is ``None``."""
+        tags = {"quote": TagDef(template="{content}")}
+        nodes = (TagNode("quote", None, (TextNode("text", 7),), position=0),)
+        assert transform(nodes, tags) == "text"
+
+
+class TestQuoteTag:
+    """Test quote tag with attr and block variants."""
+
+    def test_quote_no_attr(self) -> None:
+        """Render quote without attribution."""
+        tags = {
+            "quote": TagDef(
+                template_no_attr="{content}",
+                template_with_attr="**{attr}:**\n{content}",
+                content_prefix="> ",
+            )
+        }
+        nodes = (TagNode("quote", None, (TextNode("text", 7),), position=0),)
+        assert transform(nodes, tags) == "> text"
+
+    def test_quote_with_attr(self) -> None:
+        """Render quote with author attribution."""
+        tags = {
+            "quote": TagDef(
+                template_no_attr="{content}",
+                template_with_attr="**{attr}:**\n{content}",
+                content_prefix="> ",
+            )
+        }
+        nodes = (TagNode("quote", "Author", (TextNode("text", 14),), position=0),)
+        assert transform(nodes, tags) == "**Author:**\n> text"
+
+
+class TestRegexTags:
+    """Test ``apply_regex_tags`` pre-processing."""
+
+    def test_simple_strip(self) -> None:
+        """Strip size tags, keeping only content."""
+        tags = {
+            "size": TagDef(
+                pattern=r"\[size=\d+\](.*?)\[/size\]",
+                replace="{1}",
+            )
+        }
+        result = apply_regex_tags("[size=14]hello[/size]", tags)
+        assert result == "hello"
+
+    def test_multi_group(self) -> None:
+        """Replace using multiple capture groups."""
+        tags = {
+            "quote": TagDef(
+                pattern=r"\[quote=([^|]+)\|(\d+)\](.*?)\[/quote\]",
+                replace="> **{1}** (post #{2}):\n> {3}",
+            )
+        }
+        result = apply_regex_tags("[quote=Alice|42]hi[/quote]", tags)
+        assert result == "> **Alice** (post #42):\n> hi"
+
+    def test_multiple_regex_tags_applied_in_sequence(self) -> None:
+        """Apply multiple regex tags in insertion order."""
+        tags = {
+            "size": TagDef(pattern=r"\[size=\d+\](.*?)\[/size\]", replace="{1}"),
+            "color": TagDef(pattern=r"\[color=[^\]]+\](.*?)\[/color\]", replace="{1}"),
+        }
+        text = "[size=14][color=red]hello[/color][/size]"
+        result = apply_regex_tags(text, tags)
+        assert result == "hello"
+
+    def test_non_regex_tags_skipped(self) -> None:
+        """Skip tags without pattern and replace fields."""
+        tags = {
+            "b": TagDef(template="**{content}**"),
+            "size": TagDef(pattern=r"\[size=\d+\](.*?)\[/size\]", replace="{1}"),
+        }
+        result = apply_regex_tags("[size=14]hello[/size]", tags)
+        assert result == "hello"
+
+
+class TestUnknownTags:
+    """Test unknown tag handling strategies."""
+
+    def test_passthrough(self) -> None:
+        """Reconstruct BBCode for unknown tags in passthrough mode."""
+        nodes = (TagNode("foo", None, (TextNode("bar", 5),), position=0),)
+        assert transform(nodes, {}) == "[foo]bar[/foo]"
+
+    def test_passthrough_with_attr(self) -> None:
+        """Reconstruct BBCode with attribute for unknown tags in passthrough mode."""
+        nodes = (TagNode("foo", "val", (TextNode("bar", 9),), position=0),)
+        assert transform(nodes, {}) == "[foo=val]bar[/foo]"
+
+    def test_strip(self) -> None:
+        """Emit only content for unknown tags in strip mode."""
+        nodes = (TagNode("foo", None, (TextNode("bar", 5),), position=0),)
+        assert transform(nodes, {}, unknown_tags="strip") == "bar"
+
+    def test_error(self) -> None:
+        """Raise ``UnknownTagError`` for unknown tags in error mode."""
+        nodes = (TagNode("foo", None, (TextNode("bar", 5),), position=42),)
+        with pytest.raises(
+            UnknownTagError,
+            match=r"Unknown tag: \[foo\] at position 42",
+        ):
+            transform(nodes, {}, unknown_tags="error")
+
+    def test_error_attributes(self) -> None:
+        """Store tag name and position on ``UnknownTagError``."""
+        nodes = (TagNode("foo", None, (TextNode("bar", 5),), position=42),)
+        with pytest.raises(UnknownTagError) as exc_info:
+            transform(nodes, {}, unknown_tags="error")
+        assert exc_info.value.tag == "foo"
+        assert exc_info.value.position == 42
+
+    def test_known_and_unknown_mixed(self) -> None:
+        """Transform known tags while passing through unknown ones."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (
+            TagNode("b", None, (TextNode("bold", 3),), position=0),
+            TagNode("foo", None, (TextNode("unknown", 18),), position=11),
+        )
+        assert transform(nodes, tags) == "**bold**[foo]unknown[/foo]"
+
+    def test_passthrough_self_closing(self) -> None:
+        """Reconstruct self-closing unknown tag without closing tag."""
+        nodes = (TagNode("foo", None, (), self_closing=True, position=0),)
+        assert transform(nodes, {}) == "[foo]"
+
+    def test_passthrough_self_closing_with_attr(self) -> None:
+        """Preserve attribute on self-closing unknown tag in passthrough mode."""
+        nodes = (TagNode("img", "photo.png", (), self_closing=True, position=0),)
+        assert transform(nodes, {}) == "[img=photo.png]"
+
+
+class TestNestedTransform:
+    """Test nested tag transformation."""
+
+    def test_bold_wrapping_italic(self) -> None:
+        """Nest italic inside bold to produce ``***hello***``."""
+        tags = {
+            "b": TagDef(template="**{content}**"),
+            "i": TagDef(template="*{content}*"),
+        }
+        inner = TagNode("i", None, (TextNode("hello", 6),), position=3)
+        outer = TagNode("b", None, (inner,), position=0)
+        assert transform((outer,), tags) == "***hello***"
+
+    def test_url_wrapping_bold(self) -> None:
+        """Nest bold inside URL to produce ``[**link**](x)``."""
+        tags = {
+            "url": TagDef(template="[{content}]({attr})"),
+            "b": TagDef(template="**{content}**"),
+        }
+        inner = TagNode("b", None, (TextNode("link", 10),), position=6)
+        outer = TagNode("url", "x", (inner,), position=0)
+        assert transform((outer,), tags) == "[**link**](x)"
+
+
+class TestParseAttrs:
+    """Test ``parse_attrs`` parsing logic."""
+
+    def test_simple_url(self) -> None:
+        """Parse a bare URL as positional value."""
+        result = parse_attrs("http://example.com")
+        assert result == {"0": "http://example.com"}
+
+    def test_named_pairs(self) -> None:
+        """Parse positional value mixed with named key=value pairs."""
+        result = parse_attrs("User post_id=123 time=456")
+        assert result == {"0": "User", "post_id": "123", "time": "456"}
+
+    def test_quoted_values(self) -> None:
+        """Parse key="value" pairs with quoted values."""
+        result = parse_attrs('width="100" height="50" alt="city gate"')
+        assert result == {"width": "100", "height": "50", "alt": "city gate"}
+
+    def test_quoted_positional(self) -> None:
+        """Parse a standalone quoted string as positional value."""
+        result = parse_attrs('"Mr. Writer"')
+        assert result == {"0": "Mr. Writer"}
+
+    def test_quoted_positional_with_named(self) -> None:
+        """Parse quoted positional value followed by named pair."""
+        result = parse_attrs('"Mr. Writer" post_id=123')
+        assert result == {"0": "Mr. Writer", "post_id": "123"}
+
+    def test_quoted_value_with_newline(self) -> None:
+        """Preserve newlines inside quoted values."""
+        result = parse_attrs('alt="This is one\nof the gates"')
+        assert result == {"alt": "This is one\nof the gates"}
+
+    def test_digit_leading_key_zero_is_positional(self) -> None:
+        """Treat ``0="bar"`` as positional since ``0`` is not a valid identifier."""
+        result = parse_attrs('foo 0="bar"')
+        assert result == {"0": 'foo 0="bar"'}
+
+    def test_unterminated_positional_quote(self) -> None:
+        """Treat unterminated quoted string as positional value."""
+        result = parse_attrs('"unclosed')
+        assert result == {"0": "unclosed"}
+
+    def test_unterminated_named_quote(self) -> None:
+        """Treat unterminated quoted value in key=value as the value."""
+        result = parse_attrs('alt="unclosed')
+        assert result == {"alt": "unclosed"}
+
+    def test_digit_leading_key_is_positional(self) -> None:
+        """Treat ``1foo=bar`` as positional, not a named pair."""
+        result = parse_attrs("1foo=bar")
+        assert result == {"0": "1foo=bar"}
+
+    def test_digit_only_key_is_positional(self) -> None:
+        """Treat ``123=bar`` as positional, not a named pair."""
+        result = parse_attrs("123=bar")
+        assert result == {"0": "123=bar"}
+
+
+class TestAttrKeySubstitution:
+    """Test ``{attr.KEY}`` template substitution."""
+
+    def test_attr_positional(self) -> None:
+        """Substitute ``{attr.0}`` with positional value."""
+        tags = {
+            "quote": TagDef(
+                template_with_attr="**{attr.0}:**\n{content}",
+            )
+        }
+        nodes = (
+            TagNode(
+                "quote",
+                "User post_id=123",
+                (TextNode("content", 24),),
+                position=0,
+            ),
+        )
+        assert transform(nodes, tags) == "**User:**\ncontent"
+
+    def test_attr_named_key(self) -> None:
+        """Substitute ``{attr.alt}`` with named key value."""
+        tags = {
+            "img": TagDef(
+                template="![{attr.alt}]({content})",
+            )
+        }
+        nodes = (
+            TagNode(
+                "img",
+                'width="100" alt="photo"',
+                (TextNode("img.png", 32),),
+                position=0,
+            ),
+        )
+        assert transform(nodes, tags) == "![photo](img.png)"
+
+    def test_missing_key_returns_empty(self) -> None:
+        """Substitute empty string for missing ``{attr.KEY}``."""
+        tags = {"img": TagDef(template="![{attr.height}]({content})")}
+        nodes = (TagNode("img", 'width="100"', (TextNode("img.png", 18),), position=0),)
+        assert transform(nodes, tags) == "![](img.png)"
+
+    def test_digit_key_zero_is_positional_in_template(self) -> None:
+        """Treat ``0="bar"`` as positional in ``{attr.0}`` substitution."""
+        tags = {"t": TagDef(template="{attr.0}")}
+        nodes = (TagNode("t", 'foo 0="bar"', (TextNode("", 16),), position=0),)
+        assert transform(nodes, tags) == 'foo 0="bar"'

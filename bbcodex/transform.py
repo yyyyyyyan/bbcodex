@@ -1,0 +1,341 @@
+"""Transform BBCode AST nodes into Markdown text."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Literal, TYPE_CHECKING
+
+from bbcodex.ast import Node, TagNode, TextNode
+from bbcodex.exceptions import UnknownTagError
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+UnknownTagStrategy = Literal["passthrough", "strip", "error"]
+
+_NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
+_IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_ATTR_KEY_RE = re.compile(r"\{attr\.([^}]+)\}")
+
+
+@dataclass(frozen=True, slots=True)
+class TagDef:
+    """Define how a BBCode tag maps to Markdown.
+
+    Template mode and regex mode are mutually exclusive.
+    Template mode uses ``{content}`` and ``{attr}`` placeholders.
+    Templates can also use ``{attr.0}`` (positional value) or ``{attr.KEY}``
+    (named pair value) to access structured parts of the attribute string.
+    Regex mode uses ``{1}``, ``{2}``, etc. for capture groups.
+
+    :param template: Default template string.
+    :param template_no_attr: Template used when no attribute is present.
+    :param template_with_attr: Template used when an attribute is present.
+    :param template_block: Template used when content contains newlines.
+    :param pattern: Regex pattern for regex-mode tags.
+    :param replace: Replacement string for regex-mode tags.
+    :param self_closing: Whether this tag is self-closing.
+    :param content_prefix: Prefix applied to each line of ``{content}``
+        (e.g. ``"> "`` for blockquotes).
+    """
+
+    template: str | None = None
+    template_no_attr: str | None = None
+    template_with_attr: str | None = None
+    template_block: str | None = None
+    pattern: str | None = None
+    replace: str | None = None
+    self_closing: bool = False
+    content_prefix: str | None = None
+
+
+def parse_attrs(raw: str) -> dict[str, str]:
+    """Parse key="value" pairs and positional values from a raw attr string.
+
+    Splitting rules:
+
+    - Tokens are split on unquoted whitespace.
+    - Quoted values ("...") are preserved as single tokens, quotes stripped.
+    - A token matching ``identifier=value`` (where identifier is
+      ``[a-zA-Z0-9_]+``) is a named pair.
+    - All other tokens are concatenated (space-joined) as the positional value,
+      stored under key ``"0"``.
+
+    Precedence: if a named pair has key ``"0"``, it takes precedence over the
+    positional value.
+
+    :param raw: Raw attribute string from ``TagNode.attr``.
+    :returns: Dict mapping ``"0"`` to positional value and key names to their values.
+    """
+    result: dict[str, str] = {}
+    positional_parts: list[str] = []
+
+    for token in _tokenize_attrs(raw):
+        match = _NAMED_PAIR_RE.match(token)
+        if match:
+            key = match.group(1)
+            value = match.group(2)
+            result[key] = value
+        else:
+            positional_parts.append(token)
+
+    if positional_parts and "0" not in result:
+        result["0"] = " ".join(positional_parts)
+
+    return result
+
+
+def _tokenize_attrs(raw: str) -> list[str]:
+    """Split a raw attribute string into tokens respecting quoted values.
+
+    :param raw: Raw attribute string.
+    :returns: List of token strings with quotes stripped from quoted values.
+    """
+    tokens: list[str] = []
+    i = 0
+    length = len(raw)
+
+    while i < length:
+        if raw[i].isspace():
+            i += 1
+            continue
+
+        if raw[i] == '"':
+            end = raw.find('"', i + 1)
+            if end == -1:
+                tokens.append(raw[i + 1 :])
+                break
+            tokens.append(raw[i + 1 : end])
+            i = end + 1
+            continue
+
+        eq_before_quote = _find_eq_in_token(raw, i)
+        if eq_before_quote is not None:
+            eq_pos = eq_before_quote
+            key_part = raw[i:eq_pos]
+            is_identifier = _IDENTIFIER_RE.match(key_part)
+            has_quote = eq_pos + 1 < length and raw[eq_pos + 1] == '"'
+            if is_identifier and has_quote:
+                quote_end = raw.find('"', eq_pos + 2)
+                if quote_end == -1:
+                    tokens.append(key_part + "=" + raw[eq_pos + 2 :])
+                    break
+                tokens.append(key_part + "=" + raw[eq_pos + 2 : quote_end])
+                i = quote_end + 1
+                continue
+
+        end = i
+        while end < length and not raw[end].isspace():
+            end += 1
+        tokens.append(raw[i:end])
+        i = end
+
+    return tokens
+
+
+def _find_eq_in_token(raw: str, start: int) -> int | None:
+    """Find the position of ``=`` within a non-whitespace token span.
+
+    Scan forward from ``start`` through non-whitespace characters and return
+    the index of the first ``=`` found, or ``None`` if the span contains no
+    ``=``.
+
+    :param raw: Raw attribute string.
+    :param start: Starting index to search from.
+    :returns: Position of the ``=`` sign, or ``None`` if not found.
+    """
+    i = start
+    length = len(raw)
+    while i < length and not raw[i].isspace():
+        if raw[i] == "=":
+            return i
+        i += 1
+    return None
+
+
+def _build_replacer(tmpl: str) -> Callable[[re.Match[str]], str]:
+    """Build a replacement function for regex substitution.
+
+    :param tmpl: Template string with ``{1}``, ``{2}``, etc. placeholders.
+    :returns: A function suitable for ``re.sub``.
+    """
+
+    def replacer(m: re.Match[str]) -> str:
+        result = tmpl
+        for i in range(1, m.lastindex + 1 if m.lastindex else 1):
+            result = result.replace(f"{{{i}}}", m.group(i))
+        return result
+
+    return replacer
+
+
+def apply_regex_tags(text: str, tags: dict[str, TagDef]) -> str:
+    """Apply all regex-mode tag substitutions to raw text.
+
+    Regex tags are pre-processing passes that run on the raw BBCode text
+    before AST parsing. Only tags with ``pattern`` and ``replace`` set
+    are processed. Tags without regex fields are skipped.
+
+    :param text: The raw BBCode source text.
+    :param tags: Tag definitions (only regex-mode tags are applied).
+    :returns: The text after all regex substitutions.
+    """
+    for tag_def in tags.values():
+        if tag_def.pattern is None or tag_def.replace is None:
+            continue
+
+        compiled = re.compile(tag_def.pattern, re.DOTALL)
+        replace_template = tag_def.replace
+        text = compiled.sub(_build_replacer(replace_template), text)
+
+    return text
+
+
+def transform(
+    nodes: tuple[Node, ...],
+    tags: dict[str, TagDef],
+    unknown_tags: UnknownTagStrategy = "passthrough",
+) -> str:
+    """Transform an AST into Markdown text.
+
+    Walk the AST and apply template-mode tag definitions. Regex-mode
+    tags are ignored (they should be applied before parsing via
+    ``apply_regex_tags``).
+
+    :param nodes: The AST nodes to transform.
+    :param tags: Tag definitions (only template-mode tags are applied).
+    :param unknown_tags: How to handle unknown tags:
+        ``passthrough``, ``strip``, or ``error``.
+    :returns: The rendered Markdown text.
+    """
+    parts: list[str] = []
+
+    for node in nodes:
+        if isinstance(node, TextNode):
+            parts.append(node.text)
+        elif isinstance(node, TagNode):
+            parts.append(_transform_tag(node, tags, unknown_tags))
+
+    return "".join(parts)
+
+
+def _transform_tag(
+    node: TagNode,
+    tags: dict[str, TagDef],
+    unknown_tags: UnknownTagStrategy,
+) -> str:
+    """Transform a single tag node into Markdown.
+
+    :param node: The tag node to transform.
+    :param tags: Tag definitions.
+    :param unknown_tags: How to handle unknown tags.
+    :returns: The rendered Markdown text for this tag.
+    """
+    content = transform(node.children, tags, unknown_tags)
+    tag_def = tags.get(node.name)
+
+    if tag_def is not None:
+        selected = _select_template(tag_def, node.attr, content)
+
+        if selected is None:
+            return _handle_unknown(node, content, unknown_tags)
+
+        if tag_def.content_prefix is not None:
+            content = _apply_prefix(content, tag_def.content_prefix)
+
+        return _substitute(selected, content, node.attr)
+
+    return _handle_unknown(node, content, unknown_tags)
+
+
+def _select_template(
+    tag_def: TagDef,
+    attr: str | None,
+    content: str,
+) -> str | None:
+    """Select the appropriate template for a tag.
+
+    Selection priority:
+
+    1. If attr is present: ``template_with_attr``, falling back to ``template``.
+    2. If attr is absent: ``template_no_attr``, falling back to ``template``.
+    3. If content contains newlines and ``template_block`` is set, it overrides
+       the result of steps 1--2.
+
+    Returns ``None`` when no template applies (the tag is treated as unknown).
+
+    :param tag_def: The tag definition.
+    :param attr: The attribute value (or ``None``).
+    :param content: The transformed content string.
+    :returns: The selected template string, or ``None`` if no template applies.
+    """
+    if attr is not None:
+        selected = tag_def.template_with_attr or tag_def.template
+    else:
+        selected = tag_def.template_no_attr or tag_def.template
+
+    if "\n" in content and tag_def.template_block is not None:
+        selected = tag_def.template_block
+
+    return selected
+
+
+def _apply_prefix(content: str, prefix: str) -> str:
+    """Apply a prefix to each line of content.
+
+    :param content: The content string.
+    :param prefix: The prefix to apply to each line.
+    :returns: The prefixed content.
+    """
+    lines = content.split("\n")
+    if lines and lines[-1] == "":
+        return "\n".join(prefix + line for line in lines[:-1]) + "\n"
+    return "\n".join(prefix + line for line in lines)
+
+
+def _substitute(template: str, content: str, attr: str | None) -> str:
+    """Substitute placeholders in a template string.
+
+    :param template: The template with ``{content}``, ``{attr}``,
+        and ``{attr.KEY}`` placeholders.
+    :param content: The transformed content string.
+    :param attr: The raw attribute string (or ``None``).
+    :returns: The template with placeholders replaced.
+    """
+    result = template
+
+    if "{attr." in result:
+        parsed = parse_attrs(attr) if attr is not None else {}
+        result = _ATTR_KEY_RE.sub(lambda m: parsed.get(m.group(1), ""), result)
+
+    result = result.replace("{content}", content)
+    return result.replace("{attr}", attr if attr is not None else "")
+
+
+def _handle_unknown(
+    node: TagNode, content: str, unknown_tags: UnknownTagStrategy
+) -> str:
+    """Handle a tag that has no matching definition.
+
+    :param node: The unknown tag node.
+    :param content: The transformed content of the tag's children.
+    :param unknown_tags: Strategy: ``passthrough``, ``strip``, or ``error``.
+    :returns: The rendered string for the unknown tag.
+    :raises UnknownTagError: If ``unknown_tags`` is ``error``.
+    """
+    if unknown_tags == "strip":
+        return content
+
+    if unknown_tags == "error":
+        raise UnknownTagError(node.name, node.position)
+
+    if node.self_closing:
+        if node.attr is not None:
+            return f"[{node.name}={node.attr}]"
+        return f"[{node.name}]"
+
+    if node.attr is not None:
+        return f"[{node.name}={node.attr}]{content}[/{node.name}]"
+
+    return f"[{node.name}]{content}[/{node.name}]"
