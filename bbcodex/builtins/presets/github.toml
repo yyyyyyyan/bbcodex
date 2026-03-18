@@ -1,0 +1,22 @@
+# GitHub Markdown preset.
+# Layers on gfm. Adds native GitHub Alerts for callout tags.
+# https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#alerts
+
+layers = ["gfm"]
+
+# GitHub Alerts
+[tags.note]
+template = "> [!NOTE]\n{content}"
+content_prefix = "> "
+
+[tags.warning]
+template = "> [!WARNING]\n{content}"
+content_prefix = "> "
+
+[tags.important]
+template = "> [!IMPORTANT]\n{content}"
+content_prefix = "> "
+
+[tags.alert]
+template = "> [!WARNING]\n{content}"
+content_prefix = "> "

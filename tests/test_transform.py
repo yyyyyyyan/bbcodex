@@ -302,6 +302,96 @@ class TestRegexTags:
         assert result == "hello"
 
 
+class TestSubPattern:
+    """Test ``sub_pattern``/``sub_replace`` secondary regex within matches."""
+
+    def test_unordered_list(self) -> None:
+        """Convert [*] items to unordered list markers within [list]."""
+        tags = {
+            "list_unordered": TagDef(
+                pattern=r"\[list\]\s*([\s\S]*?)\[/list\]",
+                replace="{1}",
+                sub_pattern=r"\[\*\]\s*(.*?)(?=\[\*\]|\s*$)",
+                sub_replace="- {1}\n",
+            ),
+        }
+        result = apply_regex_tags("[list][*]a[*]b[/list]", tags)
+        assert result == "- a\n- b\n"
+
+    def test_ordered_list(self) -> None:
+        """Convert [*] items to ordered list markers within [list=1]."""
+        tags = {
+            "list_ordered": TagDef(
+                pattern=r"\[list=1\]\s*([\s\S]*?)\[/list\]",
+                replace="{1}",
+                sub_pattern=r"\[\*\]\s*(.*?)(?=\[\*\]|\s*$)",
+                sub_replace="1. {1}\n",
+            ),
+        }
+        result = apply_regex_tags("[list=1][*]first[*]second[/list]", tags)
+        assert result == "1. first\n1. second\n"
+
+    def test_last_item_captured(self) -> None:
+        """Capture the last item in a list (no trailing [*] or [/list])."""
+        tags = {
+            "list_unordered": TagDef(
+                pattern=r"\[list\]\s*([\s\S]*?)\[/list\]",
+                replace="{1}",
+                sub_pattern=r"\[\*\]\s*(.*?)(?=\[\*\]|\s*$)",
+                sub_replace="- {1}\n",
+            ),
+        }
+        result = apply_regex_tags("[list][*]a[*]b[*]c[/list]", tags)
+        assert result == "- a\n- b\n- c\n"
+
+    def test_sub_pattern_without_sub_replace_ignored(self) -> None:
+        """Ignore sub_pattern when sub_replace is not set."""
+        tags = {
+            "t": TagDef(
+                pattern=r"\[t\](.*?)\[/t\]",
+                replace="{1}",
+                sub_pattern=r"x",
+            ),
+        }
+        result = apply_regex_tags("[t]xhello[/t]", tags)
+        assert result == "xhello"
+
+    def test_sub_replace_without_sub_pattern_ignored(self) -> None:
+        """Ignore sub_replace when sub_pattern is not set."""
+        tags = {
+            "t": TagDef(
+                pattern=r"\[t\](.*?)\[/t\]",
+                replace="{1}",
+                sub_replace="replaced",
+            ),
+        }
+        result = apply_regex_tags("[t]hello[/t]", tags)
+        assert result == "hello"
+
+    def test_mixed_lists_in_same_document(self) -> None:
+        """Handle ordered and unordered lists in the same document."""
+        tags = {
+            "list_unordered": TagDef(
+                pattern=r"\[list\]\s*([\s\S]*?)\[/list\]",
+                replace="{1}",
+                sub_pattern=r"\[\*\]\s*(.*?)(?=\[\*\]|\s*$)",
+                sub_replace="- {1}\n",
+            ),
+            "list_ordered": TagDef(
+                pattern=r"\[list=1\]\s*([\s\S]*?)\[/list\]",
+                replace="{1}",
+                sub_pattern=r"\[\*\]\s*(.*?)(?=\[\*\]|\s*$)",
+                sub_replace="1. {1}\n",
+            ),
+        }
+        text = "[list][*]a[*]b[/list]\n[list=1][*]one[*]two[/list]"
+        result = apply_regex_tags(text, tags)
+        assert "- a\n" in result
+        assert "- b\n" in result
+        assert "1. one\n" in result
+        assert "1. two\n" in result
+
+
 class TestUnknownTags:
     """Test unknown tag handling strategies."""
 

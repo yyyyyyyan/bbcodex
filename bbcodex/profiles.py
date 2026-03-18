@@ -22,7 +22,7 @@ _TAG_DEF_FIELDS = frozenset(f.name for f in dataclasses.fields(TagDef))
 _TEMPLATE_FIELDS = frozenset(
     name for name in _TAG_DEF_FIELDS if name.startswith("template")
 )
-_REGEX_FIELDS = frozenset({"pattern", "replace"})
+_REGEX_FIELDS = frozenset({"pattern", "replace", "sub_pattern", "sub_replace"})
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
 
 
@@ -263,6 +263,13 @@ def _parse_tag_def(name: str, config: dict[str, Any]) -> TagDef:
         has_replace = "replace" in config
         if has_pattern != has_replace:
             missing = "replace" if has_pattern else "pattern"
+            msg = f"Tag '{name}' has regex mode but is missing '{missing}'"
+            raise ValueError(msg)
+
+        has_sub_pattern = "sub_pattern" in config
+        has_sub_replace = "sub_replace" in config
+        if has_sub_pattern != has_sub_replace:
+            missing = "sub_replace" if has_sub_pattern else "sub_pattern"
             msg = f"Tag '{name}' has regex mode but is missing '{missing}'"
             raise ValueError(msg)
 

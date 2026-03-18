@@ -35,6 +35,11 @@ class TagDef:
     :param template_block: Template used when content contains newlines.
     :param pattern: Regex pattern for regex-mode tags.
     :param replace: Replacement string for regex-mode tags.
+    :param sub_pattern: Secondary regex applied within each outer match.
+        Must be paired with ``sub_replace``. Runs on the captured content
+        before the outer ``replace`` substitution.
+    :param sub_replace: Replacement string for the secondary regex.
+        Must be paired with ``sub_pattern``.
     :param self_closing: Whether this tag is self-closing.
     :param content_prefix: Prefix applied to each line of ``{content}``
         (e.g. ``"> "`` for blockquotes).
@@ -46,6 +51,8 @@ class TagDef:
     template_block: str | None = None
     pattern: str | None = None
     replace: str | None = None
+    sub_pattern: str | None = None
+    sub_replace: str | None = None
     self_closing: bool = False
     content_prefix: str | None = None
 
@@ -170,6 +177,33 @@ def _build_replacer(tmpl: str) -> Callable[[re.Match[str]], str]:
     return replacer
 
 
+def _build_sub_replacer(
+    outer_tmpl: str,
+    sub_compiled: re.Pattern[str],
+    sub_replacer: Callable[[re.Match[str]], str],
+) -> Callable[[re.Match[str]], str]:
+    """Build a replacement function that applies a secondary regex within each match.
+
+    For each outer match, the secondary regex is applied to each captured
+    group before substitution into the outer template.
+
+    :param outer_tmpl: Outer template string with ``{1}``, ``{2}``, etc.
+    :param sub_compiled: Compiled secondary regex pattern.
+    :param sub_replacer: Replacement function for the secondary regex.
+    :returns: A function suitable for ``re.sub``.
+    """
+
+    def replacer(m: re.Match[str]) -> str:
+        result = outer_tmpl
+        for i in range(1, m.lastindex + 1 if m.lastindex else 1):
+            group_text = m.group(i)
+            transformed = sub_compiled.sub(sub_replacer, group_text)
+            result = result.replace(f"{{{i}}}", transformed)
+        return result
+
+    return replacer
+
+
 def apply_regex_tags(text: str, tags: dict[str, TagDef]) -> str:
     """Apply all regex-mode tag substitutions to raw text.
 
@@ -186,8 +220,16 @@ def apply_regex_tags(text: str, tags: dict[str, TagDef]) -> str:
             continue
 
         compiled = re.compile(tag_def.pattern, re.DOTALL)
-        replace_template = tag_def.replace
-        text = compiled.sub(_build_replacer(replace_template), text)
+
+        if tag_def.sub_pattern is not None and tag_def.sub_replace is not None:
+            sub_compiled = re.compile(tag_def.sub_pattern, re.DOTALL)
+            sub_replacer = _build_replacer(tag_def.sub_replace)
+            text = compiled.sub(
+                _build_sub_replacer(tag_def.replace, sub_compiled, sub_replacer),
+                text,
+            )
+        else:
+            text = compiled.sub(_build_replacer(tag_def.replace), text)
 
     return text
 

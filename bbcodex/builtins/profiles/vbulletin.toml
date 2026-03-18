@@ -17,16 +17,16 @@ template = "  {content}"
 
 # Lists
 [tags.list_unordered]
-pattern = '\[list\](.*?)\[/list\]'
+pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "- {1}\n"
 
 [tags.list_ordered]
-pattern = '\[list=1\](.*?)\[/list\]'
+pattern = '\[list=1\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
-
-[tags.list_item]
-pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
-replace = "- {1}\n"
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "1. {1}\n"
 
 # Tables (HTML, no th in vBulletin)
 [tags.table]
@@ -41,7 +41,7 @@ template = "<td>{content}</td>"
 # Code variants with syntax highlighting
 [tags.code]
 template = "`{content}`"
-template_block = "```\n{content}\n```"
+template_block = "```{attr}\n{content}\n```"
 
 [tags.html]
 template = "`{content}`"
@@ -57,15 +57,6 @@ template = "{content}"
 
 [tags.step]
 template = "1. {content}\n"
-
-# Callout-style tags
-[tags.note]
-template = "> **Note:** {content}"
-content_prefix = "> "
-
-[tags.warning]
-template = "> **Warning:** {content}"
-content_prefix = "> "
 
 [tags.typeblock]
 template = "```\n{content}\n```"

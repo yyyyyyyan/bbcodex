@@ -1,13 +1,19 @@
+# Obsidian Flavored Markdown preset.
+# Layers on commonmark. HTML tags (<table>, <u>, <sub>, <sup>) are inherited
+# because Obsidian renders inline and block HTML elements.
+
 layers = ["commonmark"]
 
 # Obsidian native strikethrough
 [tags.s]
 template = "~~{content}~~"
 
-# Obsidian highlight
+# Obsidian highlight syntax
 [tags.highlight]
 template = "=={content}=="
 
-# Obsidian spoiler as callout
+# Obsidian callout-based spoiler (collapsed by default).
+# content_prefix ensures multiline content stays inside the blockquote.
 [tags.spoiler]
-template = "> [!info]- Spoiler\n> {content}"
+template = "> [!info]- Spoiler\n{content}"
+content_prefix = "> "

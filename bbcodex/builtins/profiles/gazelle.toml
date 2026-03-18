@@ -54,11 +54,6 @@ template = "{content}"
 [tags.align]
 template = "{content}"
 
-# Callout-style
-[tags.important]
-template = "> **Important:** {content}"
-content_prefix = "> "
-
 [tags.mature]
 template = "<details><summary>Mature: {attr}</summary>\n\n{content}\n\n</details>"
 template_no_attr = "<details><summary>Mature content</summary>\n\n{content}\n\n</details>"
@@ -107,5 +102,4 @@ template = "$${content}$$"
 # Code with language
 [tags.code]
 template = "`{content}`"
-template_block = "```\n{content}\n```"
-template_with_attr = "```{attr}\n{content}\n```"
+template_block = "```{attr}\n{content}\n```"

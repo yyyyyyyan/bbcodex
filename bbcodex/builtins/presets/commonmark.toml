@@ -28,7 +28,7 @@ content_prefix = "> "
 # Code
 [tags.code]
 template = "`{content}`"
-template_block = "```\n{content}\n```"
+template_block = "```{attr}\n{content}\n```"
 
 # Spoiler (HTML details element — valid in CommonMark)
 [tags.spoiler]
@@ -81,16 +81,33 @@ template = "<th>{content}</th>"
 
 # Lists (regex — structural transform)
 [tags.list_unordered]
-pattern = '\[list\](.*?)\[/list\]'
+pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "- {1}\n"
 
 [tags.list_ordered]
-pattern = '\[list=1\](.*?)\[/list\]'
+pattern = '\[list=1\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "1. {1}\n"
 
-[tags.list_item]
-pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
-replace = "- {1}\n"
+# Callouts (generic blockquote rendering)
+[tags.note]
+template = "> **Note:**\n{content}"
+content_prefix = "> "
+
+[tags.warning]
+template = "> **Warning:**\n{content}"
+content_prefix = "> "
+
+[tags.important]
+template = "> **Important:**\n{content}"
+content_prefix = "> "
+
+[tags.alert]
+template = "> **Alert:**\n{content}"
+content_prefix = "> "
 
 # Email
 [tags.email]

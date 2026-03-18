@@ -94,6 +94,48 @@ class TestBasicConversion:
         assert result == "![image](https://example.com/pic.png)"
 
 
+class TestCodeLanguage:
+    """Test code block language info preservation."""
+
+    def test_code_block_with_language(self) -> None:
+        """Preserve language info on fenced code blocks."""
+        result = BBCode().convert("[code=python]\nx = 1\n[/code]")
+        assert "```python" in result
+
+    def test_code_block_without_language(self) -> None:
+        """Render code block without language when no attr."""
+        result = BBCode().convert("[code]\nx = 1\n[/code]")
+        assert result.startswith("```\n")
+
+    def test_inline_code_unchanged(self) -> None:
+        """Render single-line code as inline backticks."""
+        assert BBCode().convert("[code]x = 1[/code]") == "`x = 1`"
+
+
+class TestOrderedLists:
+    """Test ordered and unordered list conversion."""
+
+    def test_ordered_list(self) -> None:
+        """Convert ordered list items to numbered markers."""
+        result = BBCode().convert("[list=1][*]first[*]second[*]third[/list]")
+        assert "1. first" in result
+        assert "1. second" in result
+        assert "1. third" in result
+
+    def test_unordered_list(self) -> None:
+        """Convert unordered list items to dash markers."""
+        result = BBCode().convert("[list][*]a[*]b[/list]")
+        assert "- a" in result
+        assert "- b" in result
+
+    def test_mixed_lists_in_document(self) -> None:
+        """Handle mixed ordered and unordered lists in same document."""
+        text = "[list][*]bullet[/list]\n[list=1][*]numbered[/list]"
+        result = BBCode().convert(text)
+        assert "- bullet" in result
+        assert "1. numbered" in result
+
+
 class TestDefaults:
     """Test default profile and preset configuration."""
 
@@ -169,6 +211,74 @@ class TestPresetOverride:
         """Raise PresetNotFoundError for nonexistent preset."""
         with pytest.raises(PresetNotFoundError):
             BBCode(preset="nonexistent")
+
+
+class TestRedditPreset:
+    """Test reddit preset converts unsupported features gracefully.
+
+    The common profile defines templates for some tags (u, img, spoiler)
+    that override preset values (profile wins in merge order). Tests for
+    those tags use a minimal profile so the reddit preset shines through.
+    Tags not in common (sub, email, table, tr, td, th) can be tested
+    directly with the default profile.
+    """
+
+    @pytest.fixture
+    def bb(self, tmp_path: Path) -> BBCode:
+        """Build a BBCode with minimal profile so reddit preset shines through.
+
+        The common profile defines templates for u, img, and spoiler that
+        override preset values (profile wins in merge order). Using a
+        minimal profile ensures only preset templates apply.
+        """
+        profile_file = tmp_path / "minimal.toml"
+        profile_file.write_text(
+            '[tags.b]\ntemplate = "**{content}**"\n', encoding="utf-8"
+        )
+        return BBCode(profile="minimal", preset="reddit", profile_dirs=[tmp_path])
+
+    def test_underline_stripped(self, bb: BBCode) -> None:
+        """Strip underline tags to plain text."""
+        assert bb.convert("[u]text[/u]") == "text"
+
+    def test_img_to_link(self, bb: BBCode) -> None:
+        """Convert image embed to a plain link."""
+        result = bb.convert("[img]https://example.com/pic.jpg[/img]")
+        assert result == "[image](https://example.com/pic.jpg)"
+
+    def test_spoiler(self, bb: BBCode) -> None:
+        """Convert spoiler to reddit syntax."""
+        assert bb.convert("[spoiler]text[/spoiler]") == ">!text!<"
+
+    def test_subscript_stripped(self, bb: BBCode) -> None:
+        """Strip subscript tags to plain text."""
+        assert bb.convert("[sub]text[/sub]") == "text"
+
+    def test_email_with_attr_stripped(self, bb: BBCode) -> None:
+        """Strip email tag with attribute to plain text."""
+        assert bb.convert("[email=foo@example.com]Email[/email]") == "Email"
+
+    def test_email_without_attr_stripped(self, bb: BBCode) -> None:
+        """Strip email tag without attribute to plain text."""
+        assert bb.convert("[email]foo@example.com[/email]") == "foo@example.com"
+
+    def test_table_degrades(self, bb: BBCode) -> None:
+        """Degrade table to plain text without HTML."""
+        result = bb.convert("[table][tr][td]cell[/td][/tr][/table]")
+        assert "<" not in result
+        assert "cell" in result
+
+    def test_th_bold(self, bb: BBCode) -> None:
+        """Render table header cells as bold text."""
+        assert bb.convert("[th]Header[/th]") == "**Header** "
+
+    def test_strikethrough(self, bb: BBCode) -> None:
+        """Verify strikethrough renders correctly."""
+        assert bb.convert("[s]text[/s]") == "~~text~~"
+
+    def test_superscript(self, bb: BBCode) -> None:
+        """Verify superscript renders correctly."""
+        assert bb.convert("[sup]text[/sup]") == "^(text)"
 
 
 class TestCustomProfileDirs:

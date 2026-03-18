@@ -14,20 +14,22 @@ template = "{content}"
 
 # Lists (regex)
 [tags.list_unordered]
-pattern = '\[list\](.*?)\[/list\]'
+pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "- {1}\n"
 
 [tags.list_ordered]
-pattern = '\[list=1\](.*?)\[/list\]'
+pattern = '\[list=1\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "1. {1}\n"
 
 [tags.list_alpha]
-pattern = '\[list=a\](.*?)\[/list\]'
+pattern = '\[list=a\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
-
-[tags.list_item]
-pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
-replace = "- {1}\n"
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "- {1}\n"
 
 [tags.li]
 template = "- {content}\n"
@@ -51,8 +53,7 @@ template = "```\n{content}\n```"
 # Code with language
 [tags.code]
 template = "`{content}`"
-template_block = "```\n{content}\n```"
-template_with_attr = "```{attr}\n{content}\n```"
+template_block = "```{attr}\n{content}\n```"
 
 # YouTube (embed as link)
 [tags.youtube]

@@ -11,3 +11,33 @@ template = ">!{content}!<"
 # Reddit superscript
 [tags.sup]
 template = "^({content})"
+
+# No underline in Reddit markdown
+[tags.u]
+template = "{content}"
+
+# Reddit markdown doesn't support image embeds; convert to link
+[tags.img]
+template = "[image]({content})"
+
+# No subscript in Reddit markdown
+[tags.sub]
+template = "{content}"
+
+# Reddit doesn't render HTML tables; degrade gracefully
+[tags.table]
+template = "{content}"
+
+[tags.tr]
+template = "{content}\n"
+
+[tags.td]
+template = "{content} "
+
+[tags.th]
+template = "**{content}** "
+
+# mailto links don't work on Reddit
+[tags.email]
+template = "{content}"
+template_no_attr = "{content}"

@@ -24,7 +24,7 @@ content_prefix = "> "
 
 [tags.code]
 template = "`{content}`"
-template_block = "```\n{content}\n```"
+template_block = "```{attr}\n{content}\n```"
 
 [tags.spoiler]
 template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"

@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 import bbcodex.profiles as profiles_mod
+from bbcodex import BBCode
 from bbcodex.exceptions import (
     CircularLayerError,
     PresetNotFoundError,
@@ -482,6 +483,44 @@ class TestParseTagDef:
         with pytest.raises(ValueError, match="no template or regex"):
             _parse_tag_def("bad", {"content_prefix": "> "})
 
+    def test_sub_pattern_without_sub_replace_raises(self) -> None:
+        """Reject a regex tag with sub_pattern but no sub_replace."""
+        with pytest.raises(ValueError, match="missing 'sub_replace'"):
+            _parse_tag_def(
+                "bad",
+                {"pattern": r"\[x\](.*?)\[/x\]", "replace": "{1}", "sub_pattern": "y"},
+            )
+
+    def test_sub_replace_without_sub_pattern_raises(self) -> None:
+        """Reject a regex tag with sub_replace but no sub_pattern."""
+        with pytest.raises(ValueError, match="missing 'sub_pattern'"):
+            _parse_tag_def(
+                "bad",
+                {"pattern": r"\[x\](.*?)\[/x\]", "replace": "{1}", "sub_replace": "y"},
+            )
+
+    def test_sub_pattern_with_template_raises(self) -> None:
+        """Reject a tag mixing sub_pattern with template fields."""
+        with pytest.raises(ValueError, match="mixes template and regex"):
+            _parse_tag_def(
+                "bad",
+                {"template": "x", "sub_pattern": "y", "sub_replace": "z"},
+            )
+
+    def test_valid_sub_pattern_pair(self) -> None:
+        """Accept a regex tag with valid sub_pattern/sub_replace pair."""
+        result = _parse_tag_def(
+            "list",
+            {
+                "pattern": r"\[list\](.*?)\[/list\]",
+                "replace": "{1}",
+                "sub_pattern": r"\[\*\](.*?)(?=\[\*\]|\s*$)",
+                "sub_replace": "- {1}\n",
+            },
+        )
+        assert result.sub_pattern == r"\[\*\](.*?)(?=\[\*\]|\s*$)"
+        assert result.sub_replace == "- {1}\n"
+
 
 # --- self_closing_tags collection ---
 
@@ -728,7 +767,7 @@ _ALL_PROFILES = [
     "red",
     "ops",
 ]
-_ALL_PRESETS = ["commonmark", "gfm", "reddit", "obsidian"]
+_ALL_PRESETS = ["commonmark", "gfm", "github", "reddit", "obsidian"]
 
 
 class TestBuiltinProfilesAndPresets:
@@ -839,8 +878,6 @@ class TestBuiltinProfilesAndPresets:
             "h4",
             "h5",
             "h6",
-            "alert",
-            "note",
             "youtube",
             "video",
             "table",
@@ -849,6 +886,24 @@ class TestBuiltinProfilesAndPresets:
             "small",
         }
         assert expected <= profile.tags.keys()
+
+    def test_commonmark_preset_has_callout_tags(self) -> None:
+        """Verify commonmark preset defines callout tag templates."""
+        tags = load_preset("commonmark")
+        for name in ("note", "warning", "important", "alert"):
+            assert name in tags
+            assert tags[name].content_prefix == "> "
+
+    def test_github_preset_layers_on_gfm(self) -> None:
+        """Verify github preset inherits gfm and overrides callout tags."""
+        tags = load_preset("github")
+        gfm_tags = {"b", "i", "url", "img", "s"}
+        assert gfm_tags <= tags.keys()
+        assert tags["s"].template == "~~{content}~~"
+        assert tags["note"].template == "> [!NOTE]\n{content}"
+        assert tags["warning"].template == "> [!WARNING]\n{content}"
+        assert tags["important"].template == "> [!IMPORTANT]\n{content}"
+        assert tags["alert"].template == "> [!WARNING]\n{content}"
 
     def test_red_has_expected_tags(self) -> None:
         """Verify red profile has RED-specific tags and excludes others."""
@@ -865,3 +920,136 @@ class TestBuiltinProfilesAndPresets:
         assert expected <= profile.tags.keys()
         excluded = {"aud", "audio", "mp3"}
         assert excluded.isdisjoint(profile.tags.keys())
+
+
+# --- Obsidian preset ---
+
+
+class TestObsidianPreset:
+    """Test Obsidian Flavored Markdown preset conversions.
+
+    The common profile defines templates for spoiler that override preset
+    values (profile wins in merge order). Spoiler tests use a minimal
+    profile so the obsidian preset's callout template shines through.
+    """
+
+    @pytest.fixture
+    def bb(self, tmp_path: Path) -> BBCode:
+        """Build a BBCode with minimal profile so obsidian preset shines through.
+
+        The common profile defines a spoiler template that overrides the
+        preset value. Using a minimal profile ensures only preset templates
+        apply for spoiler tests.
+        """
+        profile_file = tmp_path / "minimal.toml"
+        profile_file.write_text(
+            '[tags.b]\ntemplate = "**{content}**"\n', encoding="utf-8"
+        )
+        return BBCode(profile="minimal", preset="obsidian", profile_dirs=[tmp_path])
+
+    def test_strikethrough(self) -> None:
+        """Convert strikethrough to Obsidian double-tilde syntax."""
+        bb = BBCode(preset="obsidian")
+        assert bb.convert("[s]text[/s]") == "~~text~~"
+
+    def test_highlight(self) -> None:
+        """Convert highlight to Obsidian double-equals syntax."""
+        bb = BBCode(preset="obsidian")
+        assert bb.convert("[highlight]text[/highlight]") == "==text=="
+
+    def test_spoiler_single_line(self, bb: BBCode) -> None:
+        """Convert spoiler to Obsidian callout with single line."""
+        assert bb.convert("[spoiler]text[/spoiler]") == "> [!info]- Spoiler\n> text"
+
+    def test_spoiler_multiline(self, bb: BBCode) -> None:
+        """Convert spoiler with multiline content to Obsidian callout."""
+        result = bb.convert("[spoiler]line1\nline2[/spoiler]")
+        assert result == "> [!info]- Spoiler\n> line1\n> line2"
+
+    def test_inherited_bold(self) -> None:
+        """Verify bold is inherited from commonmark."""
+        bb = BBCode(preset="obsidian")
+        assert bb.convert("[b]text[/b]") == "**text**"
+
+    def test_inherited_url(self) -> None:
+        """Verify url is inherited from commonmark."""
+        bb = BBCode(preset="obsidian")
+        result = bb.convert("[url=https://example.com]link[/url]")
+        assert result == "[link](https://example.com)"
+
+
+# --- GitHub preset ---
+
+
+class TestGitHubPreset:
+    """Test GitHub Markdown preset conversions.
+
+    GitHub supports native alert syntax (``> [!NOTE]``, ``> [!WARNING]``,
+    etc.) that the github preset uses for callout tags.
+    """
+
+    @pytest.fixture
+    def bb(self) -> BBCode:
+        """Build a BBCode instance with github preset."""
+        return BBCode(preset="github")
+
+    def test_note(self, bb: BBCode) -> None:
+        """Convert note tag to GitHub alert syntax."""
+        assert bb.convert("[note]Hello[/note]") == "> [!NOTE]\n> Hello"
+
+    def test_warning(self, bb: BBCode) -> None:
+        """Convert warning tag to GitHub alert syntax."""
+        assert bb.convert("[warning]Careful[/warning]") == "> [!WARNING]\n> Careful"
+
+    def test_important(self, bb: BBCode) -> None:
+        """Convert important tag to GitHub alert syntax."""
+        assert (
+            bb.convert("[important]Read this[/important]")
+            == "> [!IMPORTANT]\n> Read this"
+        )
+
+    def test_alert(self, bb: BBCode) -> None:
+        """Convert alert tag to GitHub WARNING alert syntax."""
+        assert bb.convert("[alert]Danger[/alert]") == "> [!WARNING]\n> Danger"
+
+    def test_note_multiline(self, bb: BBCode) -> None:
+        """Convert multiline note to GitHub alert with prefixed lines."""
+        result = bb.convert("[note]line1\nline2[/note]")
+        assert result == "> [!NOTE]\n> line1\n> line2"
+
+    def test_inherited_bold(self, bb: BBCode) -> None:
+        """Verify bold is inherited from commonmark via gfm."""
+        assert bb.convert("[b]text[/b]") == "**text**"
+
+    def test_inherited_strikethrough(self, bb: BBCode) -> None:
+        """Verify strikethrough uses gfm double-tilde syntax."""
+        assert bb.convert("[s]text[/s]") == "~~text~~"
+
+    def test_inherited_url(self, bb: BBCode) -> None:
+        """Verify url is inherited from commonmark."""
+        result = bb.convert("[url=https://example.com]link[/url]")
+        assert result == "[link](https://example.com)"
+
+
+class TestCalloutPresetInteraction:
+    """Test that callout tags from presets work correctly with profiles."""
+
+    def test_commonmark_note_rendering(self) -> None:
+        """Verify commonmark preset renders note with bold label."""
+        bb = BBCode(preset="commonmark")
+        assert bb.convert("[note]Hello[/note]") == "> **Note:**\n> Hello"
+
+    def test_github_note_rendering(self) -> None:
+        """Verify github preset renders note with alert syntax."""
+        bb = BBCode(preset="github")
+        assert bb.convert("[note]Hello[/note]") == "> [!NOTE]\n> Hello"
+
+    def test_profile_no_longer_overrides_callout(self) -> None:
+        """Verify profiles without callout tags use preset rendering."""
+        bb = BBCode(profile="vbulletin", preset="github")
+        assert bb.convert("[note]Hello[/note]") == "> [!NOTE]\n> Hello"
+
+    def test_vbulletin_commonmark_note(self) -> None:
+        """Verify vbulletin with commonmark uses generic callout rendering."""
+        bb = BBCode(profile="vbulletin", preset="commonmark")
+        assert bb.convert("[note]Hello[/note]") == "> **Note:**\n> Hello"
