@@ -1,0 +1,103 @@
+"""Validate and fix BBCode text."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, TYPE_CHECKING
+
+from bbcodex.ast import Node, TextNode
+from bbcodex.emit import emit_bbcode
+from bbcodex.parser import parse, RecoveryInfo
+
+if TYPE_CHECKING:
+    from bbcodex.transform import TagDef
+
+
+@dataclass(frozen=True, slots=True)
+class ValidationIssue:
+    """Describe a validation issue found in BBCode text.
+
+    :param tag: The tag name involved in the issue.
+    :param message: A human-readable description of the issue.
+    :param position: Character offset in the source text.
+    """
+
+    tag: str
+    message: str
+    position: int
+
+
+def validate(
+    text: str,
+    tags: dict[str, TagDef],
+    self_closing_tags: set[str] | None = None,
+    unknown_tags: Literal["passthrough", "error"] = "passthrough",
+) -> list[ValidationIssue]:
+    """Validate BBCode text and return a list of issues.
+
+    Phase 1 parses the text with recovery to detect structural issues
+    (unclosed tags, mismatched nesting, orphan closing tags). Phase 2
+    optionally checks for unknown tags when ``unknown_tags`` is ``"error"``.
+
+    :param text: The BBCode source text.
+    :param tags: Known tag definitions (keys are tag names).
+    :param self_closing_tags: Tag names that are self-closing.
+    :param unknown_tags: How to handle unknown tags: ``"passthrough"`` or ``"error"``.
+    :returns: A list of validation issues sorted by position.
+    """
+    issues: list[ValidationIssue] = []
+
+    def _collect(info: RecoveryInfo) -> None:
+        issues.append(ValidationIssue(info.tag, info.message, info.position))
+
+    ast = parse(text, self_closing_tags=self_closing_tags, on_recovery=_collect)
+
+    if unknown_tags == "error":
+        _check_unknown_tags(ast, tags, issues)
+
+    issues.sort(key=lambda issue: issue.position)
+    return issues
+
+
+def fix(
+    text: str,
+    self_closing_tags: set[str] | None = None,
+) -> str:
+    """Fix structural issues in BBCode text.
+
+    Parse the text with error recovery and re-emit a corrected version.
+    Unclosed tags are closed and misnested tags are reordered. Orphan
+    closing tags are preserved as literal text (the parser treats them
+    as plain text, so they round-trip faithfully).
+
+    .. note::
+
+        The emitter canonicalizes attribute syntax to ``=`` form, so
+        space-separated attributes (e.g. ``[img width="100"]``) will be
+        rewritten as ``[img=width="100"]``.
+
+    :param text: The BBCode source text.
+    :param self_closing_tags: Tag names that are self-closing.
+    :returns: The fixed BBCode text.
+    """
+    ast = parse(text, self_closing_tags=self_closing_tags)
+    return emit_bbcode(ast)
+
+
+def _check_unknown_tags(
+    nodes: tuple[Node, ...],
+    tags: dict[str, TagDef],
+    issues: list[ValidationIssue],
+) -> None:
+    """Walk the AST and report tags not in the known tag set.
+
+    :param nodes: The AST nodes to check.
+    :param tags: Known tag definitions (keys are tag names).
+    :param issues: The issues list to append to (mutated in place).
+    """
+    for node in nodes:
+        if isinstance(node, TextNode):
+            continue
+        if node.name not in tags:
+            issues.append(ValidationIssue(node.name, "Unknown tag", node.position))
+        _check_unknown_tags(node.children, tags, issues)

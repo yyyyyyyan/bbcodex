@@ -10,8 +10,12 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 from enum import Enum
+from typing import TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _TAG_RE = re.compile(
     r"\[(?P<close>/)?(?P<name>[a-zA-Z0-9*#]+)(?:[= ](?P<attr>[^\]]*))?\]"
@@ -58,6 +62,20 @@ class _StackEntry:
     children: list[Node] = field(default_factory=list)
 
 
+@dataclass(frozen=True, slots=True)
+class RecoveryInfo:
+    """Describe a parser recovery event.
+
+    :param tag: The tag name involved in the recovery.
+    :param message: A human-readable description of the issue.
+    :param position: Character offset in the source text.
+    """
+
+    tag: str
+    message: str
+    position: int
+
+
 def _tokenize(text: str) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
@@ -74,7 +92,10 @@ def _tokenize(text: str) -> list[Token]:
 
         name = m.group("name").lower()
         if m.group("close"):
-            tokens.append(Token(TokenKind.CLOSE, name, None, start))
+            if m.group("attr") is not None:
+                tokens.append(Token(TokenKind.TEXT, m.group(), None, start))
+            else:
+                tokens.append(Token(TokenKind.CLOSE, name, None, start))
         else:
             tokens.append(Token(TokenKind.OPEN, name, m.group("attr"), start))
 
@@ -142,9 +163,83 @@ def _auto_close_above(
         _current_children(stack, root).append(tag)
 
 
+def _notify_mismatched(
+    stack: list[_StackEntry],
+    match_index: int,
+    on_recovery: Callable[[RecoveryInfo], None],
+) -> None:
+    """Notify the recovery callback about auto-closed entries above ``match_index``.
+
+    :param stack: The current parser stack.
+    :param match_index: The index of the matching open tag.
+    :param on_recovery: Callback to invoke for each mismatched entry.
+    """
+    for i in range(len(stack) - 1, match_index, -1):
+        entry = stack[i]
+        on_recovery(
+            RecoveryInfo(
+                entry.name, "Auto-closed due to nesting mismatch", entry.position
+            )
+        )
+
+
+def _handle_close_token(
+    token: Token,
+    text: str,
+    stack: list[_StackEntry],
+    root: list[Node],
+    on_recovery: Callable[[RecoveryInfo], None] | None,
+) -> None:
+    """Handle a CLOSE token during parsing.
+
+    :param token: The close token to process.
+    :param text: The full source text (for extracting raw substrings).
+    :param stack: The current parser stack (mutated in place).
+    :param root: The root node list (mutated in place).
+    :param on_recovery: Optional callback invoked at each recovery point.
+    """
+    match_index = _find_matching_open(stack, token.name)
+
+    if match_index is None:
+        if on_recovery is not None:
+            on_recovery(RecoveryInfo(token.name, "Orphan closing tag", token.position))
+        raw = text[token.position : token.position + len(token.name) + 3]
+        _current_children(stack, root).append(TextNode(raw, token.position))
+    else:
+        if on_recovery is not None:
+            _notify_mismatched(stack, match_index, on_recovery)
+        _auto_close_above(stack, match_index, root)
+        tag = _pop_as_tag(stack)
+        _current_children(stack, root).append(tag)
+
+
+def _drain_stack(
+    stack: list[_StackEntry],
+    root: list[Node],
+    on_recovery: Callable[[RecoveryInfo], None] | None,
+) -> None:
+    """Drain remaining stack entries as unclosed tags.
+
+    :param stack: The current parser stack (mutated in place).
+    :param root: The root node list (mutated in place).
+    :param on_recovery: Optional callback invoked for each unclosed tag.
+    """
+    if on_recovery is not None:
+        while stack:
+            entry = stack[-1]
+            on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
+            tag = _pop_as_tag(stack)
+            _current_children(stack, root).append(tag)
+    else:
+        while stack:
+            tag = _pop_as_tag(stack)
+            _current_children(stack, root).append(tag)
+
+
 def parse(
     text: str,
     self_closing_tags: set[str] | None = None,
+    on_recovery: Callable[[RecoveryInfo], None] | None = None,
 ) -> tuple[Node, ...]:
     """Parse BBCode text into an AST.
 
@@ -153,6 +248,7 @@ def parse(
 
     :param text: The BBCode source text.
     :param self_closing_tags: Tag names that are self-closing (e.g. ``{"hr", "*"}``).
+    :param on_recovery: Optional callback invoked at each recovery point.
     :returns: A tuple of top-level AST nodes.
     """
     if self_closing_tags is None:
@@ -187,18 +283,8 @@ def parse(
                     stack.append(_StackEntry(token.name, token.attr, token.position))
 
             case TokenKind.CLOSE:
-                match_index = _find_matching_open(stack, token.name)
+                _handle_close_token(token, text, stack, root, on_recovery)
 
-                if match_index is None:
-                    raw = text[token.position : token.position + len(token.name) + 3]
-                    _current_children(stack, root).append(TextNode(raw, token.position))
-                else:
-                    _auto_close_above(stack, match_index, root)
-                    tag = _pop_as_tag(stack)
-                    _current_children(stack, root).append(tag)
-
-    while stack:
-        tag = _pop_as_tag(stack)
-        _current_children(stack, root).append(tag)
+    _drain_stack(stack, root, on_recovery)
 
     return tuple(root)

@@ -97,6 +97,16 @@ class TestTokenizerCloseTags:
         tokens = _tokenize("[/b]")
         assert tokens == [Token(TokenKind.CLOSE, "b", None, 0)]
 
+    def test_close_tag_with_attr_becomes_text(self) -> None:
+        """Treat ``[/b=foo]`` as TEXT since close tags cannot have attributes."""
+        tokens = _tokenize("[/b=foo]")
+        assert tokens == [Token(TokenKind.TEXT, "[/b=foo]", None, 0)]
+
+    def test_close_tag_with_space_attr_becomes_text(self) -> None:
+        """Treat ``[/tag extra]`` as TEXT since close tags cannot have attributes."""
+        tokens = _tokenize("[/tag extra]")
+        assert tokens == [Token(TokenKind.TEXT, "[/tag extra]", None, 0)]
+
 
 class TestTokenizerMixed:
     """Tokenize mixed text and tags."""
