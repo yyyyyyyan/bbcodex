@@ -1,3 +1,219 @@
-"""Convert BBCode to Markdown."""
+"""Convert BBCode to Markdown.
+
+Provide the ``BBCode`` class as the single public entry point for
+converting, validating, and fixing BBCode text.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from pathlib import Path
+from types import MappingProxyType
+from typing import Literal
+
+from bbcodex.ast import Node, TagNode, TextNode
+from bbcodex.exceptions import (
+    BBCodexError,
+    CircularLayerError,
+    PresetNotFoundError,
+    ProfileNotFoundError,
+    UnknownTagError,
+)
+from bbcodex.parser import parse
+from bbcodex.profiles import load_preset, load_profile
+from bbcodex.transform import apply_regex_tags, TagDef, transform, UnknownTagStrategy
+from bbcodex.validator import fix as _validator_fix
+from bbcodex.validator import validate as _validator_validate
+from bbcodex.validator import ValidationIssue
 
 __version__ = "0.1.0"
+
+__all__ = [
+    "BBCode",
+    "BBCodexError",
+    "CircularLayerError",
+    "Node",
+    "PresetNotFoundError",
+    "ProfileNotFoundError",
+    "TagDef",
+    "TagNode",
+    "TextNode",
+    "UnknownTagError",
+    "ValidationIssue",
+]
+
+
+@dataclass(frozen=True, slots=True)
+class _ResolvedConfig:
+    """Store fully resolved, immutable configuration for a BBCode instance.
+
+    :param tags: Immutable mapping of tag name to tag definition.
+    :param self_closing_tags: Set of tag names that are self-closing.
+    :param unknown_tags: How to handle unknown tags.
+    :param tags_dict: Cached plain dict view of tags for internal use.
+    :param self_closing_set: Cached plain set view of self-closing tags
+        for internal use.
+    """
+
+    tags: MappingProxyType[str, TagDef]
+    self_closing_tags: frozenset[str]
+    unknown_tags: UnknownTagStrategy
+    tags_dict: dict[str, TagDef]
+    self_closing_set: set[str]
+
+
+def _merge_tags(*layers: dict[str, TagDef]) -> dict[str, TagDef]:
+    r"""Merge multiple tag dictionaries with last-writer-wins semantics.
+
+    :param \*layers: Tag dictionaries in priority order (last wins).
+    :returns: Merged tag dictionary.
+    """
+    merged: dict[str, TagDef] = {}
+    for layer in layers:
+        merged.update(layer)
+    return merged
+
+
+def _compute_self_closing(tags: dict[str, TagDef]) -> frozenset[str]:
+    """Compute the set of self-closing tag names from tag definitions.
+
+    :param tags: Tag definitions to scan.
+    :returns: Frozen set of self-closing tag names.
+    """
+    return frozenset(name for name, tag_def in tags.items() if tag_def.self_closing)
+
+
+class BBCode:
+    """Convert BBCode to Markdown.
+
+    Single entry point for converting BBCode to Markdown, validating
+    BBCode, and fixing malformed BBCode. Supports profile-based
+    configuration and programmatic tag definitions.
+
+    All configuration is provided at construction time. Use ``with_tags()``
+    to derive a new instance with additional or overridden tags --- the
+    original instance is never mutated.
+
+    :param profile: Profile name to load (default: ``"common"``).
+    :param preset: Markdown preset name (default: ``"gfm"``).
+    :param profile_dirs: Additional directories to search for profiles.
+    :param unknown_tags: Override unknown tag handling
+        (``"passthrough"``, ``"strip"``, or ``"error"``).
+    :param extra_tags: Additional tag definitions to merge on top of the
+        profile (overrides profile tags with the same name).
+    """
+
+    _config: _ResolvedConfig
+
+    def __init__(
+        self,
+        profile: str | None = None,
+        preset: str | None = None,
+        profile_dirs: list[str | Path] | None = None,
+        unknown_tags: UnknownTagStrategy | None = None,
+        extra_tags: dict[str, TagDef] | None = None,
+    ) -> None:
+        resolved_dirs = [Path(d) for d in profile_dirs] if profile_dirs else []
+
+        resolved_profile = load_profile(profile or "common", resolved_dirs)
+
+        preset_name = preset or "gfm"
+        preset_tags = load_preset(preset_name)
+
+        merged = _merge_tags(
+            preset_tags,
+            dict(resolved_profile.tags),
+            extra_tags or {},
+        )
+
+        effective_unknown = (
+            unknown_tags if unknown_tags is not None else resolved_profile.unknown_tags
+        )
+
+        self_closing = _compute_self_closing(merged)
+        config = _ResolvedConfig(
+            tags=MappingProxyType(merged),
+            self_closing_tags=self_closing,
+            unknown_tags=effective_unknown,
+            tags_dict=merged,
+            self_closing_set=set(self_closing),
+        )
+        object.__setattr__(self, "_config", config)
+
+    def with_tags(self, **tags: TagDef) -> BBCode:
+        r"""Derive a new instance with additional or overridden tags.
+
+        Return a new ``BBCode`` instance whose tag set is the union of
+        this instance's tags and the provided ``tags``. Where names
+        overlap, the new definitions win. The original instance is never
+        mutated.
+
+        :param \**tags: Tag definitions to add or override.
+        :returns: A new ``BBCode`` instance with the merged tags.
+        """
+        merged = _merge_tags(dict(self._config.tags), tags)
+        self_closing = _compute_self_closing(merged)
+
+        config = _ResolvedConfig(
+            tags=MappingProxyType(merged),
+            self_closing_tags=self_closing,
+            unknown_tags=self._config.unknown_tags,
+            tags_dict=merged,
+            self_closing_set=set(self_closing),
+        )
+        new_instance = object.__new__(BBCode)
+        object.__setattr__(new_instance, "_config", config)
+        return new_instance
+
+    def convert(self, text: str) -> str:
+        """Convert BBCode text to Markdown.
+
+        Apply regex pre-processing passes, parse the text into an AST,
+        and transform the AST into Markdown using the configured tag
+        definitions.
+
+        :param text: The BBCode source text.
+        :returns: The converted Markdown text.
+        """
+        text = apply_regex_tags(text, self._config.tags_dict)
+        nodes = parse(text, self._config.self_closing_set)
+        return transform(nodes, self._config.tags_dict, self._config.unknown_tags)
+
+    def validate(self, text: str) -> list[ValidationIssue]:
+        """Validate BBCode text and return a list of issues.
+
+        Check for structural issues (unclosed tags, mismatched nesting)
+        and optionally unknown tags.
+
+        :param text: The BBCode source text.
+        :returns: A list of validation issues sorted by position.
+        """
+        validator_strategy: Literal["passthrough", "error"] = (
+            "passthrough"
+            if self._config.unknown_tags in ("passthrough", "strip")
+            else "error"
+        )
+
+        return _validator_validate(
+            text,
+            self._config.tags_dict,
+            self._config.self_closing_set,
+            validator_strategy,
+        )
+
+    def fix(self, text: str) -> str:
+        """Fix structural issues in BBCode text.
+
+        Parse the text with error recovery and re-emit a corrected
+        version. Unclosed tags are closed and misnested tags are
+        reordered.
+
+        :param text: The BBCode source text.
+        :returns: The fixed BBCode text.
+        """
+        return _validator_fix(text, self._config.self_closing_set)
+
+    @property
+    def tags(self) -> MappingProxyType[str, TagDef]:
+        """Return the immutable mapping of tag names to definitions."""
+        return self._config.tags

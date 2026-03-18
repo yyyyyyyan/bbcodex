@@ -1,0 +1,390 @@
+"""Test the BBCode public API class."""
+
+from __future__ import annotations
+
+from types import MappingProxyType
+from typing import TYPE_CHECKING
+
+import pytest
+
+import bbcodex
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+from bbcodex import (
+    BBCode,
+    BBCodexError,
+    CircularLayerError,
+    Node,
+    PresetNotFoundError,
+    ProfileNotFoundError,
+    TagDef,
+    TagNode,
+    TextNode,
+    UnknownTagError,
+    ValidationIssue,
+)
+
+
+class TestReExports:
+    """Verify that public names are importable from ``bbcodex``."""
+
+    def test_all_names_importable(self) -> None:
+        """Verify all __all__ names resolve to non-None objects."""
+        for name in bbcodex.__all__:
+            assert getattr(bbcodex, name) is not None
+
+    def test_ast_types(self) -> None:
+        """Verify AST types are re-exported."""
+        assert TextNode is not None
+        assert TagNode is not None
+        assert Node is not None
+
+    def test_exception_types(self) -> None:
+        """Verify exception types are re-exported."""
+        assert issubclass(BBCodexError, Exception)
+        assert issubclass(UnknownTagError, BBCodexError)
+        assert issubclass(ProfileNotFoundError, BBCodexError)
+        assert issubclass(CircularLayerError, BBCodexError)
+        assert issubclass(PresetNotFoundError, BBCodexError)
+
+    def test_tagdef_type(self) -> None:
+        """Verify TagDef is re-exported."""
+        assert TagDef is not None
+
+    def test_validation_issue_type(self) -> None:
+        """Verify ValidationIssue is re-exported."""
+        assert ValidationIssue is not None
+
+
+class TestBasicConversion:
+    """Test basic BBCode-to-Markdown conversion."""
+
+    def test_bold(self) -> None:
+        """Convert bold tag to Markdown."""
+        assert BBCode().convert("[b]hello[/b]") == "**hello**"
+
+    def test_italic(self) -> None:
+        """Convert italic tag to Markdown."""
+        assert BBCode().convert("[i]hello[/i]") == "*hello*"
+
+    def test_url_with_attr(self) -> None:
+        """Convert URL tag with attribute to Markdown link."""
+        result = BBCode().convert("[url=https://x.com]link[/url]")
+        assert result == "[link](https://x.com)"
+
+    def test_plain_text(self) -> None:
+        """Pass through plain text unchanged."""
+        assert BBCode().convert("plain text") == "plain text"
+
+    def test_nested_tags(self) -> None:
+        """Convert nested formatting tags."""
+        result = BBCode().convert("[b][i]bold italic[/i][/b]")
+        assert result == "***bold italic***"
+
+    def test_url_without_attr(self) -> None:
+        """Convert URL tag without attribute to auto-link."""
+        result = BBCode().convert("[url]https://x.com[/url]")
+        assert result == "<https://x.com>"
+
+    def test_image(self) -> None:
+        """Convert image tag to Markdown image."""
+        result = BBCode().convert("[img]https://example.com/pic.png[/img]")
+        assert result == "![image](https://example.com/pic.png)"
+
+
+class TestDefaults:
+    """Test default profile and preset configuration."""
+
+    def test_default_profile_is_common(self) -> None:
+        """Verify default instance uses common profile tags."""
+        bb = BBCode()
+        assert "b" in bb.tags
+        assert "i" in bb.tags
+        assert "u" in bb.tags
+        assert "s" in bb.tags
+        assert "url" in bb.tags
+        assert "img" in bb.tags
+        assert "quote" in bb.tags
+        assert "code" in bb.tags
+        assert "spoiler" in bb.tags
+        assert "color" in bb.tags
+        assert "hr" in bb.tags
+
+    def test_default_preset_is_gfm(self) -> None:
+        """Verify default instance uses GFM preset for strikethrough."""
+        bb = BBCode()
+        assert bb.convert("[s]struck[/s]") == "~~struck~~"
+
+
+class TestProfileLoading:
+    """Test loading different profiles."""
+
+    def test_gazelle_profile(self) -> None:
+        """Load gazelle profile with its specific tags."""
+        bb = BBCode(profile="gazelle")
+        assert "hide" in bb.tags
+        assert "artist" in bb.tags
+
+    def test_phpbb_profile(self) -> None:
+        """Load phpbb profile with its specific tags."""
+        bb = BBCode(profile="phpbb")
+        assert "email" in bb.tags
+        assert "sub" in bb.tags
+        assert "sup" in bb.tags
+
+    def test_nonexistent_profile(self) -> None:
+        """Raise ProfileNotFoundError for nonexistent profile."""
+        with pytest.raises(ProfileNotFoundError):
+            BBCode(profile="nonexistent")
+
+
+class TestPresetOverride:
+    """Test preset parameter overrides."""
+
+    def test_reddit_spoiler(self, tmp_path: Path) -> None:
+        """Convert spoiler with reddit preset.
+
+        Use a minimal profile without a spoiler definition so the
+        reddit preset's spoiler tag shines through.
+        """
+        profile_file = tmp_path / "minimal.toml"
+        profile_file.write_text(
+            '[tags.b]\ntemplate = "**{content}**"\n',
+            encoding="utf-8",
+        )
+
+        result = BBCode(
+            profile="minimal", preset="reddit", profile_dirs=[tmp_path]
+        ).convert("[spoiler]text[/spoiler]")
+        assert result == ">!text!<"
+
+    def test_gfm_spoiler(self) -> None:
+        """Convert spoiler with gfm preset uses details element."""
+        result = BBCode(preset="gfm").convert("[spoiler]text[/spoiler]")
+        assert "<details>" in result
+
+    def test_nonexistent_preset(self) -> None:
+        """Raise PresetNotFoundError for nonexistent preset."""
+        with pytest.raises(PresetNotFoundError):
+            BBCode(preset="nonexistent")
+
+
+class TestCustomProfileDirs:
+    """Test loading profiles from custom directories."""
+
+    def test_custom_profile_from_tmp(self, tmp_path: Path) -> None:
+        """Load a custom profile from a temporary directory."""
+        profile_file = tmp_path / "custom.toml"
+        profile_file.write_text(
+            '[tags.mytag]\ntemplate = "<<{content}>>"\n',
+            encoding="utf-8",
+        )
+
+        bb = BBCode(profile="custom", profile_dirs=[tmp_path])
+        assert "mytag" in bb.tags
+        result = bb.convert("[mytag]hello[/mytag]")
+        assert result == "<<hello>>"
+
+    def test_string_profile_dirs(self, tmp_path: Path) -> None:
+        """Accept string paths in profile_dirs."""
+        profile_file = tmp_path / "strdir.toml"
+        profile_file.write_text(
+            '[tags.strtag]\ntemplate = "({content})"\n',
+            encoding="utf-8",
+        )
+
+        bb = BBCode(profile="strdir", profile_dirs=[str(tmp_path)])
+        assert "strtag" in bb.tags
+
+
+class TestExtraTags:
+    """Test extra_tags parameter on the constructor."""
+
+    def test_add_custom_tag(self) -> None:
+        """Add a custom tag via extra_tags."""
+        bb = BBCode(extra_tags={"custom": TagDef(template="[{content}]")})
+        assert bb.convert("[custom]x[/custom]") == "[x]"
+
+    def test_override_existing_tag(self) -> None:
+        """Override an existing tag via extra_tags."""
+        bb = BBCode(extra_tags={"b": TagDef(template="__{content}__")})
+        assert bb.convert("[b]x[/b]") == "__x__"
+
+    def test_extra_tags_do_not_remove_existing(self) -> None:
+        """Verify extra_tags only adds/overrides, does not remove."""
+        bb = BBCode(extra_tags={"custom": TagDef(template="[{content}]")})
+        assert "b" in bb.tags
+        assert "custom" in bb.tags
+
+    def test_self_closing_extra_tag(self) -> None:
+        """Add a self-closing tag via ``extra_tags``."""
+        bb = BBCode(extra_tags={"br": TagDef(template="<br>", self_closing=True)})
+        assert bb.convert("[br]") == "<br>"
+
+    def test_regex_extra_tag(self) -> None:
+        """Add a regex tag via ``extra_tags``."""
+        bb = BBCode(
+            extra_tags={
+                "size": TagDef(
+                    pattern=r"\[size=\d+\](.*?)\[/size\]",
+                    replace="{1}",
+                )
+            },
+        )
+        assert bb.convert("[size=3]hello[/size]") == "hello"
+
+
+class TestWithTags:
+    """Test the with_tags() derivation method."""
+
+    def test_add_new_tag(self) -> None:
+        """Add a new tag via with_tags()."""
+        base = BBCode()
+        custom = base.with_tags(x=TagDef(template="[{content}]"))
+        assert "x" in custom.tags
+        assert custom.convert("[x]hello[/x]") == "[hello]"
+
+    def test_override_existing_tag(self) -> None:
+        """Override an existing tag via with_tags()."""
+        custom = BBCode().with_tags(b=TagDef(template="__{content}__"))
+        assert custom.convert("[b]x[/b]") == "__x__"
+
+    def test_original_unchanged(self) -> None:
+        """Verify the original instance is not mutated."""
+        base = BBCode()
+        original_tags = dict(base.tags)
+        base.with_tags(x=TagDef(template="[{content}]"))
+        assert "x" not in base.tags
+        assert dict(base.tags) == original_tags
+
+    def test_returns_new_instance(self) -> None:
+        """Verify with_tags() returns a new instance."""
+        base = BBCode()
+        custom = base.with_tags(x=TagDef(template="[{content}]"))
+        assert base is not custom
+
+    def test_preserves_unknown_tags_strategy(self) -> None:
+        """Verify with_tags() preserves unknown_tags setting."""
+        base = BBCode(unknown_tags="error")
+        custom = base.with_tags(x=TagDef(template="[{content}]"))
+        with pytest.raises(UnknownTagError):
+            custom.convert("[foo]bar[/foo]")
+
+
+class TestValidate:
+    """Test the validate() method."""
+
+    def test_valid_bbcode(self) -> None:
+        """Return empty list for valid BBCode."""
+        assert BBCode().validate("[b]hello[/b]") == []
+
+    def test_unclosed_tag(self) -> None:
+        """Detect unclosed tag."""
+        issues = BBCode().validate("[b]unclosed")
+        assert len(issues) == 1
+        assert issues[0].tag == "b"
+
+    def test_unknown_tag_error_mode(self) -> None:
+        """Detect unknown tag in error mode."""
+        issues = BBCode(unknown_tags="error").validate("[foo]x[/foo]")
+        assert len(issues) >= 1
+        assert any(issue.tag == "foo" for issue in issues)
+
+    def test_unknown_tag_passthrough_mode(self) -> None:
+        """Ignore unknown tags in passthrough mode."""
+        issues = BBCode(unknown_tags="passthrough").validate("[foo]x[/foo]")
+        assert all(issue.tag != "foo" for issue in issues)
+
+    def test_strip_maps_to_passthrough(self) -> None:
+        """Verify strip mode maps to passthrough for validation."""
+        issues = BBCode(unknown_tags="strip").validate("[foo]x[/foo]")
+        assert all(issue.tag != "foo" for issue in issues)
+
+
+class TestFix:
+    """Test the fix() method."""
+
+    def test_unclosed_tag(self) -> None:
+        """Fix unclosed tag by closing it."""
+        assert BBCode().fix("[b]unclosed") == "[b]unclosed[/b]"
+
+    def test_misnested_tags(self) -> None:
+        """Fix misnested tags by reordering.
+
+        The parser auto-closes ``[i]`` when ``[/b]`` is encountered,
+        so the orphan ``[/i]`` is preserved as literal text.
+        """
+        result = BBCode().fix("[b][i]text[/b][/i]")
+        assert result == "[b][i]text[/i][/b][/i]"
+
+    def test_already_valid(self) -> None:
+        """Return valid BBCode unchanged."""
+        assert BBCode().fix("[b]text[/b]") == "[b]text[/b]"
+
+
+class TestTagsProperty:
+    """Test the tags property."""
+
+    def test_returns_mapping_proxy(self) -> None:
+        """Verify tags returns a MappingProxyType."""
+        assert isinstance(BBCode().tags, MappingProxyType)
+
+    def test_read_only(self) -> None:
+        """Verify tags mapping is read-only."""
+        bb = BBCode()
+        with pytest.raises(TypeError):
+            bb.tags["x"] = TagDef(template="nope")  # type: ignore[index]
+
+    def test_reflects_extra_tags(self) -> None:
+        """Verify tags property includes ``extra_tags``."""
+        bb = BBCode(extra_tags={"custom": TagDef(template="[{content}]")})
+        assert "custom" in bb.tags
+
+    def test_reflects_with_tags(self) -> None:
+        """Verify tags property includes tags added via ``with_tags()``."""
+        bb = BBCode().with_tags(x=TagDef(template="[{content}]"))
+        assert "x" in bb.tags
+
+
+class TestImmutability:
+    """Test that BBCode instances are immutable after construction."""
+
+    def test_multiple_converts_same_result(self) -> None:
+        """Verify same instance produces same results across calls."""
+        bb = BBCode()
+        result1 = bb.convert("[b]hello[/b]")
+        result2 = bb.convert("[b]hello[/b]")
+        assert result1 == result2 == "**hello**"
+
+    def test_with_tags_does_not_mutate_original(self) -> None:
+        """Verify with_tags() does not mutate the original instance."""
+        base = BBCode()
+        base_tag_count = len(base.tags)
+        base.with_tags(newtag=TagDef(template="---"))
+        assert len(base.tags) == base_tag_count
+
+
+class TestUnknownTags:
+    """Test unknown_tags parameter behavior."""
+
+    def test_strip(self) -> None:
+        """Strip unknown tags, keeping content."""
+        result = BBCode(unknown_tags="strip").convert("[foo]bar[/foo]")
+        assert result == "bar"
+
+    def test_error(self) -> None:
+        """Raise UnknownTagError for unknown tags."""
+        with pytest.raises(UnknownTagError):
+            BBCode(unknown_tags="error").convert("[foo]bar[/foo]")
+
+    def test_passthrough(self) -> None:
+        """Pass through unknown tags unchanged."""
+        result = BBCode(unknown_tags="passthrough").convert("[foo]bar[/foo]")
+        assert result == "[foo]bar[/foo]"
+
+    def test_default_is_passthrough(self) -> None:
+        """Verify default unknown_tags is passthrough (from common profile)."""
+        result = BBCode().convert("[foo]bar[/foo]")
+        assert result == "[foo]bar[/foo]"
