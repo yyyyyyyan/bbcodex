@@ -1,0 +1,75 @@
+layers = ["common"]
+
+[tags.size]
+template = "{content}"
+
+[tags.center]
+template = "{content}"
+
+[tags.left]
+template = "{content}"
+
+[tags.right]
+template = "{content}"
+
+[tags.indent]
+template = "  {content}"
+
+# Lists
+[tags.list_unordered]
+pattern = '\[list\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered]
+pattern = '\[list=1\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_item]
+pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
+replace = "- {1}\n"
+
+# Tables (HTML, no th in vBulletin)
+[tags.table]
+template = "<table>\n{content}</table>"
+
+[tags.tr]
+template = "<tr>\n{content}</tr>\n"
+
+[tags.td]
+template = "<td>{content}</td>"
+
+# Code variants with syntax highlighting
+[tags.code]
+template = "`{content}`"
+template_block = "```\n{content}\n```"
+
+[tags.html]
+template = "`{content}`"
+template_block = "```html\n{content}\n```"
+
+[tags.php]
+template = "`{content}`"
+template_block = "```php\n{content}\n```"
+
+# Steps (ordered list)
+[tags.steps]
+template = "{content}"
+
+[tags.step]
+template = "1. {content}\n"
+
+# Callout-style tags
+[tags.note]
+template = "> **Note:** {content}"
+content_prefix = "> "
+
+[tags.warning]
+template = "> **Warning:** {content}"
+content_prefix = "> "
+
+[tags.typeblock]
+template = "```\n{content}\n```"
+
+# Internal manual links (render as plain text)
+[tags.hop]
+template = "{content}"

@@ -65,7 +65,8 @@ def load_preset(name: str) -> dict[str, TagDef]:
     """Load a markdown preset by name.
 
     Presets are built-in TOML files that define how tags render in a
-    specific Markdown flavor.
+    specific Markdown flavor. A preset may declare ``layers`` to inherit
+    tag definitions from other presets.
 
     :param name: Preset name (e.g. ``gfm``, ``reddit``).
     :returns: Tag definitions from the preset.
@@ -76,7 +77,13 @@ def load_preset(name: str) -> dict[str, TagDef]:
         raise PresetNotFoundError(name)
     with preset_path.open("rb") as f:
         data = tomllib.load(f)
-    return _parse_tags_section(data)
+
+    try:
+        tags = _resolve_layers(data, [_builtin_presets_path()], None, frozenset(), ())
+    except ProfileNotFoundError as exc:
+        raise PresetNotFoundError(exc.name) from exc
+    tags.update(_parse_tags_section(data))
+    return tags
 
 
 def resolve_profile(
@@ -98,7 +105,9 @@ def resolve_profile(
     if preset_name is not None:
         tags.update(load_preset(preset_name))
 
-    layer_tags = _resolve_layers(profile_data, profile_dirs, frozenset(), ())
+    layer_tags = _resolve_layers(
+        profile_data, profile_dirs, _builtin_profiles_path(), frozenset(), ()
+    )
     tags.update(layer_tags)
 
     tags.update(_parse_tags_section(profile_data))
@@ -130,16 +139,32 @@ def _find_profile_file(name: str, profile_dirs: list[Path]) -> Path:
     :param name: Profile name (without ``.toml`` extension).
     :param profile_dirs: Directories to search.
     :returns: Path to the profile TOML file.
-    :raises ProfileNotFoundError: If not found.
+    """
+    return _find_toml_file(name, profile_dirs, _builtin_profiles_path())
+
+
+def _find_toml_file(
+    name: str,
+    search_dirs: list[Path],
+    builtin_fallback: Path | None,
+) -> Path:
+    """Find a TOML file by name across search directories.
+
+    :param name: File stem (without ``.toml`` extension).
+    :param search_dirs: Directories to search, in priority order.
+    :param builtin_fallback: Optional built-in directory to search last.
+    :returns: Path to the TOML file.
+    :raises ProfileNotFoundError: If not found in any directory.
     """
     filename = f"{name}.toml"
-    for directory in profile_dirs:
+    for directory in search_dirs:
         candidate = directory / filename
         if candidate.is_file():
             return candidate
-    builtin = _builtin_profiles_path() / filename
-    if builtin.is_file():
-        return builtin
+    if builtin_fallback is not None:
+        builtin = builtin_fallback / filename
+        if builtin.is_file():
+            return builtin
     raise ProfileNotFoundError(name)
 
 
@@ -148,14 +173,16 @@ _LAYER_ALLOWED_KEYS = frozenset({"layers", "tags"})
 
 def _resolve_layers(
     profile_data: dict[str, Any],
-    profile_dirs: list[Path],
+    search_dirs: list[Path],
+    builtin_fallback: Path | None,
     seen: frozenset[str],
     path: tuple[str, ...],
 ) -> dict[str, TagDef]:
     """Recursively resolve layers, merging tags with last-writer-wins.
 
     :param profile_data: Parsed TOML content of a profile/layer.
-    :param profile_dirs: Directories to search for layers.
+    :param search_dirs: Directories to search for layers.
+    :param builtin_fallback: Optional built-in directory to search last.
     :param seen: Layer names already in the resolution chain (cycle detection).
     :param path: Ordered resolution path for deterministic error messages.
     :returns: Merged tag definitions from all layers.
@@ -168,7 +195,7 @@ def _resolve_layers(
         if layer_name in seen:
             raise CircularLayerError(layer_name, path)
 
-        layer_path = _find_profile_file(layer_name, profile_dirs)
+        layer_path = _find_toml_file(layer_name, search_dirs, builtin_fallback)
         with layer_path.open("rb") as f:
             layer_data = tomllib.load(f)
 
@@ -176,7 +203,7 @@ def _resolve_layers(
 
         new_path = (*path, layer_name)
         inner_tags = _resolve_layers(
-            layer_data, profile_dirs, seen | {layer_name}, new_path
+            layer_data, search_dirs, builtin_fallback, seen | {layer_name}, new_path
         )
         accumulated.update(inner_tags)
 

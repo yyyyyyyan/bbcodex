@@ -1,0 +1,37 @@
+[tags.b]
+template = "**{content}**"
+
+[tags.i]
+template = "*{content}*"
+
+[tags.u]
+template = "<u>{content}</u>"
+
+[tags.s]
+template = "~~{content}~~"
+
+[tags.url]
+template = "[{content}]({attr})"
+template_no_attr = "<{content}>"
+
+[tags.img]
+template = "![image]({content})"
+
+[tags.quote]
+template = "{content}"
+template_with_attr = "**{attr.0}:**\n{content}"
+content_prefix = "> "
+
+[tags.code]
+template = "`{content}`"
+template_block = "```\n{content}\n```"
+
+[tags.spoiler]
+template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
+
+[tags.color]
+template = "{content}"
+
+[tags.hr]
+template = "---"
+self_closing = true

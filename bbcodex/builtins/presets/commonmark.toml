@@ -1,0 +1,102 @@
+# Inline formatting
+[tags.b]
+template = "**{content}**"
+
+[tags.i]
+template = "*{content}*"
+
+[tags.u]
+template = "<u>{content}</u>"
+
+[tags.s]
+template = "<del>{content}</del>"
+
+# Links and images
+[tags.url]
+template = "[{content}]({attr})"
+template_no_attr = "<{content}>"
+
+[tags.img]
+template = "![image]({content})"
+
+# Quotes
+[tags.quote]
+template = "{content}"
+template_with_attr = "**{attr.0}:**\n{content}"
+content_prefix = "> "
+
+# Code
+[tags.code]
+template = "`{content}`"
+template_block = "```\n{content}\n```"
+
+# Spoiler (HTML details element — valid in CommonMark)
+[tags.spoiler]
+template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
+
+# Horizontal rule
+[tags.hr]
+template = "---"
+self_closing = true
+
+# Stripping tags (no Markdown equivalent, just pass through content)
+[tags.color]
+template = "{content}"
+
+[tags.size]
+template = "{content}"
+
+[tags.font]
+template = "{content}"
+
+# Alignment (no Markdown equivalent, strip)
+[tags.center]
+template = "{content}"
+
+[tags.left]
+template = "{content}"
+
+[tags.right]
+template = "{content}"
+
+# Sub/sup (HTML)
+[tags.sub]
+template = "<sub>{content}</sub>"
+
+[tags.sup]
+template = "<sup>{content}</sup>"
+
+# Tables (HTML fallback)
+[tags.table]
+template = "<table>\n{content}</table>"
+
+[tags.tr]
+template = "<tr>\n{content}</tr>\n"
+
+[tags.td]
+template = "<td>{content}</td>"
+
+[tags.th]
+template = "<th>{content}</th>"
+
+# Lists (regex — structural transform)
+[tags.list_unordered]
+pattern = '\[list\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered]
+pattern = '\[list=1\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_item]
+pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
+replace = "- {1}\n"
+
+# Email
+[tags.email]
+template = "[{content}](mailto:{attr})"
+template_no_attr = "[{content}](mailto:{content})"
+
+# Preformatted
+[tags.pre]
+template = "```\n{content}\n```"

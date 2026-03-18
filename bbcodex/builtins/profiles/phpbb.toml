@@ -1,0 +1,71 @@
+layers = ["common"]
+
+[tags.size]
+template = "{content}"
+
+[tags.font]
+template = "{content}"
+
+[tags.email]
+template = "[{content}](mailto:{attr})"
+template_no_attr = "[{content}](mailto:{content})"
+
+[tags.center]
+template = "{content}"
+
+[tags.left]
+template = "{content}"
+
+[tags.right]
+template = "{content}"
+
+[tags.sub]
+template = "<sub>{content}</sub>"
+
+[tags.sup]
+template = "<sup>{content}</sup>"
+
+# Lists with style variants (all rendered as unordered/ordered)
+[tags.list_unordered]
+pattern = '\[list\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered_1]
+pattern = '\[list=1\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered_a]
+pattern = '\[list=a\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered_A]
+pattern = '\[list=A\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered_i]
+pattern = '\[list=i\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered_I]
+pattern = '\[list=I\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_item]
+pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
+replace = "- {1}\n"
+
+# Tables (HTML)
+[tags.table]
+template = "<table>\n{content}</table>"
+
+[tags.tr]
+template = "<tr>\n{content}</tr>\n"
+
+[tags.td]
+template = "<td>{content}</td>"
+
+[tags.th]
+template = "<th>{content}</th>"
+
+[tags.pre]
+template = "```\n{content}\n```"

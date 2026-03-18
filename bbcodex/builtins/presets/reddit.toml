@@ -1,0 +1,13 @@
+layers = ["commonmark"]
+
+# Reddit native strikethrough
+[tags.s]
+template = "~~{content}~~"
+
+# Reddit spoiler syntax
+[tags.spoiler]
+template = ">!{content}!<"
+
+# Reddit superscript
+[tags.sup]
+template = "^({content})"

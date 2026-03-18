@@ -1,0 +1,108 @@
+# UNIT3D engine — base profile for UNIT3D-powered trackers (e.g. Blutopia).
+# Layers on common for core tags (b, i, u, s, url, img, quote, code, color, hr).
+
+layers = ["common"]
+
+# Headings (h1–h6)
+[tags.h1]
+template = "# {content}"
+
+[tags.h2]
+template = "## {content}"
+
+[tags.h3]
+template = "### {content}"
+
+[tags.h4]
+template = "#### {content}"
+
+[tags.h5]
+template = "##### {content}"
+
+[tags.h6]
+template = "###### {content}"
+
+# Alignment (strip to content — no Markdown equivalent)
+[tags.center]
+template = "{content}"
+
+[tags.left]
+template = "{content}"
+
+[tags.right]
+template = "{content}"
+
+# Formatting (strip to content where no Markdown equivalent)
+[tags.size]
+template = "{content}"
+
+[tags.font]
+template = "{content}"
+
+[tags.sub]
+template = "<sub>{content}</sub>"
+
+[tags.sup]
+template = "<sup>{content}</sup>"
+
+[tags.small]
+template = "{content}"
+
+# Spoiler (override common's to add template_with_attr)
+[tags.spoiler]
+template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
+template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</details>"
+
+# Pre (code block)
+[tags.pre]
+template = "```\n{content}\n```"
+
+# Lists (wrapper-based [list]...[/list]) — regex
+[tags.list_unordered]
+pattern = '\[list\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered_1]
+pattern = '\[list=1\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered_a]
+pattern = '\[list=a\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_item]
+pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
+replace = "- {1}\n"
+
+# Tables (HTML)
+[tags.table]
+template = "{content}"
+
+[tags.tr]
+template = "{content}"
+
+[tags.td]
+template = "{content} | "
+
+[tags.th]
+template = "**{content}** | "
+
+# YouTube / Video (render as YouTube link)
+[tags.youtube]
+template = "https://www.youtube.com/watch?v={content}"
+
+[tags.video]
+template = "https://www.youtube.com/watch?v={content}"
+
+# Comparison (strip to content)
+[tags.comparison]
+template = "{content}"
+
+# Callouts
+[tags.alert]
+template = "> **Alert:** {content}"
+content_prefix = "> "
+
+[tags.note]
+template = "> **Note:** {content}"
+content_prefix = "> "

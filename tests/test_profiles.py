@@ -712,3 +712,156 @@ class TestTomlTypeValidation:
         )
         with pytest.raises(TypeError, match="'layers' must be a list of strings"):
             load_profile("bad", [tmp_path])
+
+
+# --- Built-in profiles and presets ---
+
+
+_ALL_PROFILES = [
+    "common",
+    "bbcode_org",
+    "phpbb",
+    "xenforo",
+    "vbulletin",
+    "gazelle",
+    "unit3d",
+    "red",
+    "ops",
+]
+_ALL_PRESETS = ["commonmark", "gfm", "reddit", "obsidian"]
+
+
+class TestBuiltinProfilesAndPresets:
+    """Test loading all built-in profiles and presets."""
+
+    @pytest.mark.parametrize("name", _ALL_PROFILES)
+    def test_all_profiles_load(self, name: str) -> None:
+        """Load built-in profile without error."""
+        profile = load_profile(name, [])
+        assert len(profile.tags) > 0
+
+    @pytest.mark.parametrize("name", _ALL_PRESETS)
+    def test_all_presets_load(self, name: str) -> None:
+        """Load built-in preset without error."""
+        tags = load_preset(name)
+        assert len(tags) > 0
+
+    def test_common_profile_has_expected_tags(self) -> None:
+        """Verify common profile contains core tag definitions."""
+        profile = load_profile("common", [])
+        expected = {
+            "b",
+            "i",
+            "u",
+            "s",
+            "url",
+            "img",
+            "quote",
+            "code",
+            "spoiler",
+            "color",
+            "hr",
+        }
+        assert expected <= profile.tags.keys()
+
+    def test_gazelle_inherits_common_tags(self) -> None:
+        """Verify gazelle profile has both common and gazelle-specific tags."""
+        profile = load_profile("gazelle", [])
+        common_tags = {"b", "i", "url"}
+        gazelle_tags = {"hide", "artist", "tex", "aud"}
+        assert common_tags <= profile.tags.keys()
+        assert gazelle_tags <= profile.tags.keys()
+
+    def test_gfm_preset_layers_on_commonmark(self) -> None:
+        """Verify gfm preset inherits commonmark and overrides strikethrough."""
+        tags = load_preset("gfm")
+        commonmark_tags = {"b", "i", "url", "img"}
+        assert commonmark_tags <= tags.keys()
+        assert tags["s"].template == "~~{content}~~"
+
+    def test_reddit_preset_has_spoiler_override(self) -> None:
+        """Verify reddit preset overrides spoiler template."""
+        tags = load_preset("reddit")
+        assert tags["spoiler"].template == ">!{content}!<"
+
+    def test_hr_self_closing_in_common(self) -> None:
+        """Verify hr is in self_closing_tags for common profile."""
+        profile = load_profile("common", [])
+        assert "hr" in profile.self_closing_tags
+
+    def test_preset_missing_layer_raises_preset_error(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Raise PresetNotFoundError when a preset layer is missing."""
+        preset_dir = tmp_path / "presets"
+        preset_dir.mkdir()
+        _write_toml(
+            preset_dir / "broken.toml",
+            'layers = ["nonexistent"]\n\n[tags.b]\ntemplate = "**{content}**"\n',
+        )
+        monkeypatch.setattr(
+            profiles_mod,
+            "_builtin_presets_path",
+            lambda: preset_dir,
+        )
+        with pytest.raises(PresetNotFoundError):
+            load_preset("broken")
+
+    def test_preset_layer_does_not_fallback_to_profiles(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        """Ensure preset layers only resolve from presets, not profiles."""
+        preset_dir = tmp_path / "presets"
+        preset_dir.mkdir()
+        _write_toml(
+            preset_dir / "leaky.toml",
+            'layers = ["common"]\n\n[tags.b]\ntemplate = "**{content}**"\n',
+        )
+        monkeypatch.setattr(
+            profiles_mod,
+            "_builtin_presets_path",
+            lambda: preset_dir,
+        )
+        with pytest.raises(PresetNotFoundError):
+            load_preset("leaky")
+
+    def test_unit3d_has_expected_tags(self) -> None:
+        """Verify unit3d profile contains UNIT3D-specific tags."""
+        profile = load_profile("unit3d", [])
+        expected = {
+            "h1",
+            "h2",
+            "h3",
+            "h4",
+            "h5",
+            "h6",
+            "alert",
+            "note",
+            "youtube",
+            "video",
+            "table",
+            "sub",
+            "sup",
+            "small",
+        }
+        assert expected <= profile.tags.keys()
+
+    def test_red_has_expected_tags(self) -> None:
+        """Verify red profile has RED-specific tags and excludes others."""
+        profile = load_profile("red", [])
+        expected = {"pad", "php", "spoiler"}
+        assert expected <= profile.tags.keys()
+        excluded = {"aud", "audio", "mp3"}
+        assert excluded.isdisjoint(profile.tags.keys())
+
+    def test_ops_has_expected_tags(self) -> None:
+        """Verify ops profile has OPS-specific tags and excludes others."""
+        profile = load_profile("ops", [])
+        expected = {"pl", "box", "collage", "forum", "thread"}
+        assert expected <= profile.tags.keys()
+        excluded = {"aud", "audio", "mp3"}
+        assert excluded.isdisjoint(profile.tags.keys())

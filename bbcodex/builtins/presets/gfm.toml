@@ -1,0 +1,5 @@
+layers = ["commonmark"]
+
+# GFM has native strikethrough
+[tags.s]
+template = "~~{content}~~"

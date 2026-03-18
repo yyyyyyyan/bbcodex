@@ -1,0 +1,101 @@
+layers = ["common"]
+
+[tags.size]
+template = "{content}"
+
+[tags.font]
+template = "{content}"
+
+[tags.email]
+template = "[{content}](mailto:{attr})"
+template_no_attr = "[{content}](mailto:{content})"
+
+[tags.center]
+template = "{content}"
+
+[tags.left]
+template = "{content}"
+
+[tags.right]
+template = "{content}"
+
+# Media (render as link)
+[tags.media]
+template = "[Media: {attr}]({content})"
+
+# Attachments (render as placeholder)
+[tags.attach]
+template = "[Attachment: {content}]"
+
+# Gallery
+[tags.gallery]
+template = "{content}"
+
+# Inline code (XenForo-specific)
+[tags.icode]
+template = "`{content}`"
+
+# Code with language
+[tags.code]
+template = "`{content}`"
+template_block = "```\n{content}\n```"
+template_with_attr = "```{attr}\n{content}\n```"
+
+# Inline spoiler
+[tags.ispoiler]
+template = "||{content}||"
+
+# Spoiler with title
+[tags.spoiler]
+template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
+template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</details>"
+
+[tags.indent]
+template = "  {content}"
+
+# Headings
+[tags.heading_1]
+pattern = '\[heading=1\](.*?)\[/heading\]'
+replace = '# {1}'
+
+[tags.heading_2]
+pattern = '\[heading=2\](.*?)\[/heading\]'
+replace = '## {1}'
+
+[tags.heading_3]
+pattern = '\[heading=3\](.*?)\[/heading\]'
+replace = '### {1}'
+
+# Plain (disable BBCode parsing — render as-is)
+[tags.plain]
+template = "{content}"
+
+# User mention
+[tags.user]
+template = "@{content}"
+
+# Lists
+[tags.list_unordered]
+pattern = '\[list\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_ordered]
+pattern = '\[list=1\](.*?)\[/list\]'
+replace = '{1}'
+
+[tags.list_item]
+pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[/list\])'
+replace = "- {1}\n"
+
+# Tables (HTML)
+[tags.table]
+template = "<table>\n{content}</table>"
+
+[tags.tr]
+template = "<tr>\n{content}</tr>\n"
+
+[tags.td]
+template = "<td>{content}</td>"
+
+[tags.th]
+template = "<th>{content}</th>"

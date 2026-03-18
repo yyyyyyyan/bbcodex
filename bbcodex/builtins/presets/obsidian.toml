@@ -1,0 +1,13 @@
+layers = ["commonmark"]
+
+# Obsidian native strikethrough
+[tags.s]
+template = "~~{content}~~"
+
+# Obsidian highlight
+[tags.highlight]
+template = "=={content}=="
+
+# Obsidian spoiler as callout
+[tags.spoiler]
+template = "> [!info]- Spoiler\n> {content}"
