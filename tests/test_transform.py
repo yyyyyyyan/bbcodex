@@ -578,3 +578,103 @@ class TestAttrKeySubstitution:
         tags = {"t": TagDef(template="{attr.0}")}
         nodes = (TagNode("t", 'foo 0="bar"', (TextNode("", 16),), position=0),)
         assert transform(nodes, tags) == 'foo 0="bar"'
+
+
+class TestDistribute:
+    """Test ``distribute`` marker distribution across block boundaries."""
+
+    def test_two_paragraphs(self) -> None:
+        """Distribute bold markers across two paragraphs."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("para1\n\npara2", 3),), position=0),)
+        assert transform(nodes, tags) == "**para1**\n\n**para2**"
+
+    def test_three_blocks(self) -> None:
+        """Distribute bold markers across three blocks."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("one\n\ntwo\n\nthree", 3),), position=0),)
+        assert transform(nodes, tags) == "**one**\n\n**two**\n\n**three**"
+
+    def test_single_paragraph_no_distribution(self) -> None:
+        """Skip distribution when content has no block boundaries."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("single", 3),), position=0),)
+        assert transform(nodes, tags) == "**single**"
+
+    def test_single_newline_no_distribution(self) -> None:
+        """Skip distribution for single newlines within a block."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("line1\nline2", 3),), position=0),)
+        assert transform(nodes, tags) == "**line1\nline2**"
+
+    def test_triple_newline_treated_as_single_boundary(self) -> None:
+        """Treat triple newlines as a single block boundary."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("a\n\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "**a**\n\n**b**"
+
+    def test_distribute_false_no_effect(self) -> None:
+        """Do not distribute when ``distribute`` is False."""
+        tags = {"b": TagDef(template="**{content}**", distribute=False)}
+        nodes = (TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "**a\n\nb**"
+
+    def test_distribute_default_false(self) -> None:
+        """Default ``distribute`` to False."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "**a\n\nb**"
+
+    def test_italic_distribution(self) -> None:
+        """Distribute italic markers across block boundaries."""
+        tags = {"i": TagDef(template="*{content}*", distribute=True)}
+        nodes = (TagNode("i", None, (TextNode("a\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "*a*\n\n*b*"
+
+    def test_strikethrough_distribution(self) -> None:
+        """Distribute strikethrough markers across block boundaries."""
+        tags = {"s": TagDef(template="~~{content}~~", distribute=True)}
+        nodes = (TagNode("s", None, (TextNode("a\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "~~a~~\n\n~~b~~"
+
+    def test_underline_distribution(self) -> None:
+        """Distribute underline tags across block boundaries."""
+        tags = {"u": TagDef(template="<u>{content}</u>", distribute=True)}
+        nodes = (TagNode("u", None, (TextNode("a\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "<u>a</u>\n\n<u>b</u>"
+
+    def test_empty_segments_filtered(self) -> None:
+        """Filter empty segments from leading/trailing double newlines."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("\n\ncontent\n\n", 3),), position=0),)
+        assert transform(nodes, tags) == "**content**"
+
+    def test_nested_bold_italic_distribution(self) -> None:
+        """Distribute nested bold+italic across block boundaries."""
+        tags = {
+            "b": TagDef(template="**{content}**", distribute=True),
+            "i": TagDef(template="*{content}*", distribute=True),
+        }
+        inner = TagNode("i", None, (TextNode("a\n\nb", 6),), position=3)
+        outer = TagNode("b", None, (inner,), position=0)
+        assert transform((outer,), tags) == "***a***\n\n***b***"
+
+    def test_distribute_takes_priority_over_template_block(self) -> None:
+        """Use ``template`` instead of ``template_block`` when distributing."""
+        tags = {
+            "b": TagDef(
+                template="**{content}**",
+                template_block="BLOCK:{content}",
+                distribute=True,
+            )
+        }
+        nodes = (TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "**a**\n\n**b**"
+
+    def test_issue_12_bold_across_mixed_blocks(self) -> None:
+        """Distribute bold across paragraphs and list items (issue #12)."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        content = "First paragraph\n\n- list item\n\nSecond paragraph"
+        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
+        expected = "**First paragraph**\n\n**- list item**\n\n**Second paragraph**"
+        assert transform(nodes, tags) == expected

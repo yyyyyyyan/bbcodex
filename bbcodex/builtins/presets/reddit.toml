@@ -3,6 +3,7 @@ layers = ["commonmark"]
 # Reddit native strikethrough
 [tags.s]
 template = "~~{content}~~"
+distribute = true
 
 # Reddit spoiler syntax
 [tags.spoiler]

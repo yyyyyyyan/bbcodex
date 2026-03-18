@@ -43,6 +43,9 @@ class TagDef:
     :param self_closing: Whether this tag is self-closing.
     :param content_prefix: Prefix applied to each line of ``{content}``
         (e.g. ``"> "`` for blockquotes).
+    :param distribute: When ``True``, split multi-block content on paragraph
+        boundaries and apply the template to each segment independently.
+        Takes priority over ``template_block``.
     """
 
     template: str | None = None
@@ -55,6 +58,7 @@ class TagDef:
     sub_replace: str | None = None
     self_closing: bool = False
     content_prefix: str | None = None
+    distribute: bool = False
 
 
 def parse_attrs(raw: str) -> dict[str, str]:
@@ -282,6 +286,18 @@ def _transform_tag(
 
         if selected is None:
             return _handle_unknown(node, content, unknown_tags)
+
+        if tag_def.distribute and "\n\n" in content:
+            base = (
+                tag_def.template_with_attr or tag_def.template
+                if node.attr is not None
+                else tag_def.template_no_attr or tag_def.template
+            )
+            if base is not None:
+                segments = [s for s in re.split(r"\n\n+", content) if s]
+                return "\n\n".join(
+                    _substitute(base, seg, node.attr) for seg in segments
+                )
 
         if tag_def.content_prefix is not None:
             content = _apply_prefix(content, tag_def.content_prefix)
