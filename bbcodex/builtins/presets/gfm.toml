@@ -1,3 +1,4 @@
+description = "GitHub Flavored Markdown"
 layers = ["commonmark"]
 
 # GFM has native strikethrough

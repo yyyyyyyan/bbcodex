@@ -77,7 +77,13 @@ ignore = [
     "TRY003",  # long exception messages
 ]
 
+[tool.ruff.lint.pylint]
+max-args = 6  # CLI commands inherently accept many typer parameters
+
 [tool.ruff.lint.per-file-ignores]
+"bbcodex/cli.py" = [
+    "FBT002",   # boolean default (typer flags require it)
+]
 "tests/**/*.py" = [
     "ARG001",   # unused function argument (pytest fixtures)
     "PLR2004",  # magic value in comparison (expected values in assertions)

@@ -1,3 +1,4 @@
+description = "Reddit Markdown"
 layers = ["commonmark"]
 
 # Reddit native strikethrough

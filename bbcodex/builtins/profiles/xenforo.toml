@@ -1,3 +1,4 @@
+description = "XenForo forum software"
 layers = ["common"]
 
 [tags.size]

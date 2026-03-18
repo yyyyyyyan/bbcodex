@@ -1,0 +1,125 @@
+"""Test the post-processing module for Markdown block spacing."""
+
+from __future__ import annotations
+
+from bbcodex.postprocess import normalize_block_spacing
+
+
+class TestNormalizeBlockSpacing:
+    """Normalize blank lines around block-level Markdown elements."""
+
+    def test_heading_gets_blank_lines(self) -> None:
+        """Insert blank lines before and after headings."""
+        text = "paragraph\n# Heading\nparagraph"
+        result = normalize_block_spacing(text)
+        assert result == "paragraph\n\n# Heading\n\nparagraph"
+
+    def test_fenced_code_block_gets_blank_lines(self) -> None:
+        """Insert blank lines before and after fenced code blocks."""
+        text = "paragraph\n```\ncode\n```\nparagraph"
+        result = normalize_block_spacing(text)
+        assert result == "paragraph\n\n```\ncode\n```\n\nparagraph"
+
+    def test_code_block_content_preserved(self) -> None:
+        """Preserve leading whitespace inside fenced code blocks."""
+        text = "```\n    indented\n  also indented\n```"
+        result = normalize_block_spacing(text)
+        assert "    indented" in result
+        assert "  also indented" in result
+
+    def test_blockquote_gets_blank_line_before(self) -> None:
+        """Insert blank line before blockquote."""
+        text = "paragraph\n> quote"
+        result = normalize_block_spacing(text)
+        assert result == "paragraph\n\n> quote"
+
+    def test_blockquote_gets_blank_line_after(self) -> None:
+        """Insert blank line after blockquote followed by paragraph."""
+        text = "> quote\nparagraph"
+        result = normalize_block_spacing(text)
+        assert result == "> quote\n\nparagraph"
+
+    def test_html_block_gets_blank_lines(self) -> None:
+        """Insert blank lines around HTML detail blocks."""
+        text = "paragraph\n<details>\ncontent\n</details>\nparagraph"
+        result = normalize_block_spacing(text)
+        assert "\n\n<details>\n" in result
+        assert "\n</details>\n\n" in result
+
+    def test_list_after_non_list_gets_blank_line(self) -> None:
+        """Insert blank line before list items preceded by non-list content."""
+        text = "paragraph\n- item 1\n- item 2"
+        result = normalize_block_spacing(text)
+        assert result == "paragraph\n\n- item 1\n- item 2"
+
+    def test_consecutive_list_items_no_extra_blank(self) -> None:
+        """Do not insert blank lines between consecutive list items."""
+        text = "- item 1\n- item 2\n- item 3"
+        result = normalize_block_spacing(text)
+        assert result == "- item 1\n- item 2\n- item 3"
+
+    def test_preserves_leading_whitespace(self) -> None:
+        """Preserve leading whitespace from non-code lines."""
+        text = "    some text\n  more text"
+        result = normalize_block_spacing(text)
+        assert result == "    some text\n  more text"
+
+    def test_strips_trailing_whitespace(self) -> None:
+        """Strip trailing whitespace from all lines."""
+        text = "some text   \nmore text  "
+        result = normalize_block_spacing(text)
+        assert result == "some text\nmore text"
+
+    def test_collapses_excess_blank_lines(self) -> None:
+        """Collapse 3+ consecutive blank lines to 2."""
+        text = "a\n\n\n\n\nb"
+        result = normalize_block_spacing(text)
+        assert result == "a\n\n\nb"
+
+    def test_empty_input(self) -> None:
+        """Return empty string for empty input."""
+        assert normalize_block_spacing("") == ""
+
+    def test_ordered_list_after_paragraph(self) -> None:
+        """Insert blank line before ordered list preceded by paragraph."""
+        text = "paragraph\n1. first\n1. second"
+        result = normalize_block_spacing(text)
+        assert result == "paragraph\n\n1. first\n1. second"
+
+    def test_heading_levels(self) -> None:
+        """Handle all heading levels."""
+        for level in range(1, 7):
+            prefix = "#" * level
+            text = f"text\n{prefix} Heading\ntext"
+            result = normalize_block_spacing(text)
+            assert f"\n\n{prefix} Heading\n\n" in result
+
+    def test_preserves_trailing_newline(self) -> None:
+        """Preserve trailing newline when requested."""
+        text = "paragraph\n# Heading"
+        result = normalize_block_spacing(text, trailing_newline=True)
+        assert result.endswith("\n")
+
+    def test_no_trailing_newline_by_default(self) -> None:
+        """Do not add trailing newline by default."""
+        text = "paragraph\n# Heading"
+        result = normalize_block_spacing(text)
+        assert not result.endswith("\n")
+
+    def test_preserves_interior_spaces(self) -> None:
+        """Preserve trailing spaces that separate inline content."""
+        text = "**Cell1** **Cell2** "
+        result = normalize_block_spacing(text)
+        assert result == "**Cell1** **Cell2**"
+
+    def test_preserves_fenced_content_verbatim(self) -> None:
+        """Preserve fenced code block content without any stripping."""
+        text = "```\n  code with trailing   \n```"
+        result = normalize_block_spacing(text)
+        assert "  code with trailing   " in result
+
+    def test_indented_fence_inside_code_block(self) -> None:
+        """Do not close fence on indented fence marker inside code block."""
+        text = "```\n    ```\n    code\n```"
+        result = normalize_block_spacing(text)
+        assert "    ```\n    code" in result

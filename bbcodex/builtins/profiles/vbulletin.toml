@@ -1,3 +1,4 @@
+description = "vBulletin forum software"
 layers = ["common"]
 
 [tags.size]

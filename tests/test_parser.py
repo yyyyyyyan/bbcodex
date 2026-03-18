@@ -478,13 +478,17 @@ class TestEdgeCases:
             TagNode("b", None, (TextNode("]", 4),), position=1),
         )
 
-    def test_brackets_in_attribute_truncate(self) -> None:
-        """Truncate attribute at first ``]`` when brackets appear in value."""
+    def test_brackets_in_attribute_balanced(self) -> None:
+        """Capture balanced brackets in attribute value."""
         tokens = _tokenize("[url=https://example.com/path?a[0]=1]link[/url]")
-        # Attribute captures up to the first ']': "https://example.com/path?a[0"
         assert tokens[0] == Token(
-            TokenKind.OPEN, "url", "https://example.com/path?a[0", 0
+            TokenKind.OPEN, "url", "https://example.com/path?a[0]=1", 0
         )
+
+    def test_brackets_in_hide_attribute(self) -> None:
+        """Capture balanced brackets in hide tag attribute."""
+        tokens = _tokenize("[hide=release[]]content[/hide]")
+        assert tokens[0] == Token(TokenKind.OPEN, "hide", "release[]", 0)
 
     def test_attribute_with_brackets(self) -> None:
         """Capture attribute value up to ``]``."""

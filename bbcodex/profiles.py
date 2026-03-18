@@ -168,7 +168,7 @@ def _find_toml_file(
     raise ProfileNotFoundError(name)
 
 
-_LAYER_ALLOWED_KEYS = frozenset({"layers", "tags"})
+_LAYER_ALLOWED_KEYS = frozenset({"description", "layers", "tags"})
 
 
 def _resolve_layers(
@@ -221,9 +221,10 @@ def _validate_layer_keys(layer_name: str, layer_data: dict[str, Any]) -> None:
     """
     unsupported = layer_data.keys() - _LAYER_ALLOWED_KEYS
     if unsupported:
+        allowed = sorted(_LAYER_ALLOWED_KEYS)
         msg = (
             f"Layer '{layer_name}' contains unsupported top-level keys: "
-            f"{sorted(unsupported)}. Layers only support 'layers' and 'tags'."
+            f"{sorted(unsupported)}. Layers only support {allowed}."
         )
         raise ValueError(msg)
 

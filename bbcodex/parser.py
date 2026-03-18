@@ -18,7 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 _TAG_RE = re.compile(
-    r"\[(?P<close>/)?(?P<name>[a-zA-Z0-9*#]+)(?:[= ](?P<attr>[^\]]*))?\]"
+    r"\[(?P<close>/)?(?P<name>[a-zA-Z0-9*#]+)"
+    r"(?:[= ](?P<attr>(?:[^\[\]]*|\[[^\]]*\])*))?\]"
 )
 
 

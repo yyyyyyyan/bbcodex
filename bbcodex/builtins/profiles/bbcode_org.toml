@@ -1,3 +1,4 @@
+description = "Tags defined by the bbcode.org specification"
 layers = ["common"]
 
 [tags.size]

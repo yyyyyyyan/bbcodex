@@ -580,6 +580,76 @@ class TestAttrKeySubstitution:
         assert transform(nodes, tags) == 'foo 0="bar"'
 
 
+class TestTemplateInline:
+    """Test inline template selection."""
+
+    def test_inline_template_used_when_preceded_by_text(self) -> None:
+        """Select ``template_inline`` when tag follows non-newline text."""
+        tags = {
+            "note": TagDef(
+                template="> **Note:**\n{content}",
+                template_inline="**{content}**",
+                content_prefix="> ",
+            ),
+        }
+        nodes = (
+            TextNode("some text ", 0),
+            TagNode("note", None, (TextNode("detail", 20),), position=10),
+        )
+        assert transform(nodes, tags) == "some text **detail**"
+
+    def test_block_template_used_at_start(self) -> None:
+        """Select block template when tag is at start of output."""
+        tags = {
+            "note": TagDef(
+                template="> **Note:**\n{content}",
+                template_inline="**{content}**",
+                content_prefix="> ",
+            ),
+        }
+        nodes = (TagNode("note", None, (TextNode("detail", 10),), position=0),)
+        assert transform(nodes, tags) == "> **Note:**\n> detail"
+
+    def test_block_template_used_after_newline(self) -> None:
+        """Select block template when tag follows a newline."""
+        tags = {
+            "note": TagDef(
+                template="> **Note:**\n{content}",
+                template_inline="**{content}**",
+                content_prefix="> ",
+            ),
+        }
+        nodes = (
+            TextNode("line\n", 0),
+            TagNode("note", None, (TextNode("detail", 15),), position=5),
+        )
+        assert transform(nodes, tags) == "line\n> **Note:**\n> detail"
+
+    def test_block_template_when_content_has_newlines(self) -> None:
+        """Select block template when inline content contains newlines."""
+        tags = {
+            "note": TagDef(
+                template="> **Note:**\n{content}",
+                template_inline="**{content}**",
+                content_prefix="> ",
+            ),
+        }
+        nodes = (
+            TextNode("text ", 0),
+            TagNode("note", None, (TextNode("a\nb", 15),), position=5),
+        )
+        assert transform(nodes, tags) == "text > **Note:**\n> a\n> b"
+
+    def test_no_inline_template_falls_back_to_default(self) -> None:
+        """Use default template when ``template_inline`` is not set."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (
+            TextNode("text ", 0),
+            TagNode("b", None, (TextNode("bold", 10),), position=5),
+        )
+        assert transform(nodes, tags) == "text **bold**"
+
+
 class TestDistribute:
     """Test ``distribute`` marker distribution across block boundaries."""
 
@@ -670,6 +740,33 @@ class TestDistribute:
         }
         nodes = (TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),)
         assert transform(nodes, tags) == "**a**\n\n**b**"
+
+    def test_distribute_with_attr_uses_template_with_attr(self) -> None:
+        """Select ``template_with_attr`` when distributing with an attribute."""
+        tags = {
+            "color": TagDef(
+                template="{content}",
+                template_with_attr='<span style="color:{attr}">{content}</span>',
+                distribute=True,
+            )
+        }
+        nodes = (TagNode("color", "red", (TextNode("a\n\nb", 9),), position=0),)
+        expected = (
+            '<span style="color:red">a</span>\n\n<span style="color:red">b</span>'
+        )
+        assert transform(nodes, tags) == expected
+
+    def test_distribute_without_attr_uses_template_no_attr(self) -> None:
+        """Select ``template_no_attr`` when distributing without an attribute."""
+        tags = {
+            "t": TagDef(
+                template="DEFAULT:{content}",
+                template_no_attr="NOATTR:{content}",
+                distribute=True,
+            )
+        }
+        nodes = (TagNode("t", None, (TextNode("a\n\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "NOATTR:a\n\nNOATTR:b"
 
     def test_issue_12_bold_across_mixed_blocks(self) -> None:
         """Distribute bold across paragraphs and list items (issue #12)."""

@@ -2,6 +2,7 @@
 # Layers on commonmark. HTML tags (<table>, <u>, <sub>, <sup>) are inherited
 # because Obsidian renders inline and block HTML elements.
 
+description = "Obsidian Markdown"
 layers = ["commonmark"]
 
 # Obsidian native strikethrough

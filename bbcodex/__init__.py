@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal
+from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.exceptions import (
@@ -20,11 +20,15 @@ from bbcodex.exceptions import (
     UnknownTagError,
 )
 from bbcodex.parser import parse
+from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import load_preset, load_profile
 from bbcodex.transform import apply_regex_tags, TagDef, transform, UnknownTagStrategy
 from bbcodex.validator import fix as _validator_fix
 from bbcodex.validator import validate as _validator_validate
 from bbcodex.validator import ValidationIssue
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
 
 __version__ = "0.1.0"
 
@@ -109,7 +113,7 @@ class BBCode:
         self,
         profile: str | None = None,
         preset: str | None = None,
-        profile_dirs: list[str | Path] | None = None,
+        profile_dirs: Sequence[str | Path] | None = None,
         unknown_tags: UnknownTagStrategy | None = None,
         extra_tags: dict[str, TagDef] | None = None,
     ) -> None:
@@ -175,9 +179,11 @@ class BBCode:
         :param text: The BBCode source text.
         :returns: The converted Markdown text.
         """
+        had_trailing_newline = text.endswith("\n")
         text = apply_regex_tags(text, self._config.tags_dict)
         nodes = parse(text, self._config.self_closing_set)
-        return transform(nodes, self._config.tags_dict, self._config.unknown_tags)
+        result = transform(nodes, self._config.tags_dict, self._config.unknown_tags)
+        return normalize_block_spacing(result, trailing_newline=had_trailing_newline)
 
     def validate(self, text: str) -> list[ValidationIssue]:
         """Validate BBCode text and return a list of issues.

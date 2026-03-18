@@ -1,0 +1,621 @@
+"""Provide the command-line interface for bbcodex.
+
+Expose subcommands for converting, validating, and fixing BBCode text,
+as well as listing and inspecting profiles and presets.
+"""
+
+from __future__ import annotations
+
+import os
+import sys
+import tomllib
+from pathlib import Path
+from typing import Annotated, Any, cast, TYPE_CHECKING
+
+try:
+    import typer
+    from rich.console import Console
+    from rich.table import Table
+    from rich.text import Text
+except ImportError:
+    raise SystemExit(
+        "CLI requires extra dependencies.\nInstall with: pip install bbcodex[cli]"
+    ) from None
+
+from bbcodex import BBCode
+from bbcodex.exceptions import BBCodexError, ProfileNotFoundError
+from bbcodex.profiles import (
+    _builtin_presets_path,
+    _builtin_profiles_path,
+    _find_profile_file,
+    load_preset,
+)
+
+if TYPE_CHECKING:
+    from bbcodex.transform import UnknownTagStrategy
+
+app = typer.Typer(
+    name="bbcodex",
+    help="BBCode to Markdown converter.",
+    no_args_is_help=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+
+profiles_app = typer.Typer(
+    name="profiles",
+    help="List and inspect BBCode profiles.",
+    no_args_is_help=True,
+    context_settings={"help_option_names": ["-h", "--help"]},
+)
+app.add_typer(profiles_app, name="profiles")
+
+out_console = Console()
+err_console = Console(stderr=True)
+
+_CONFIG_FILENAME = "config.toml"
+_CONFIG_DIR_NAME = "bbcodex"
+_PROFILES_SUBDIR = "profiles"
+
+_DEFAULT_PROFILE = "common"
+_DEFAULT_PRESET = "gfm"
+_DEFAULT_UNKNOWN_TAGS = "passthrough"
+
+
+def _load_user_config() -> dict[str, Any]:
+    """Load user configuration from ``~/.config/bbcodex/config.toml``.
+
+    Respect ``XDG_CONFIG_HOME`` if set. Return an empty dict when the
+    file does not exist.
+
+    :returns: Parsed TOML configuration or empty dict.
+    """
+    config_home = os.environ.get("XDG_CONFIG_HOME", "")
+    if config_home:
+        config_dir = Path(config_home) / _CONFIG_DIR_NAME
+    else:
+        config_dir = Path.home() / ".config" / _CONFIG_DIR_NAME
+
+    config_path = config_dir / _CONFIG_FILENAME
+    if not config_path.is_file():
+        return {}
+
+    with config_path.open("rb") as f:
+        return dict(tomllib.load(f))
+
+
+def _build_profile_dirs(extra_dir: Path | None) -> list[Path]:
+    """Build the profile search directory list.
+
+    Priority: ``extra_dir`` (highest) > user config dir > builtins
+    (handled internally by ``load_profile``).
+
+    :param extra_dir: Optional extra directory from ``--profile-dir`` flag.
+    :returns: Ordered list of directories to search.
+    """
+    dirs: list[Path] = []
+    if extra_dir is not None:
+        dirs.append(extra_dir)
+
+    config_home = os.environ.get("XDG_CONFIG_HOME", "")
+    if config_home:
+        user_profiles = Path(config_home) / _CONFIG_DIR_NAME / _PROFILES_SUBDIR
+    else:
+        user_profiles = Path.home() / ".config" / _CONFIG_DIR_NAME / _PROFILES_SUBDIR
+
+    if user_profiles.is_dir():
+        dirs.append(user_profiles)
+
+    return dirs
+
+
+def _read_input(file: Path | None) -> tuple[str, str]:
+    """Read input from a file or stdin.
+
+    :param file: Path to read from, or ``None`` for stdin.
+    :returns: Tuple of (content, display_name).
+    :raises SystemExit: If the file cannot be read.
+    """
+    if file is not None:
+        try:
+            return file.read_text(encoding="utf-8"), str(file)
+        except OSError as exc:
+            err_console.print(
+                Text.assemble(
+                    ("\u2717 ", "red"),
+                    ("Error: ", ""),
+                    (str(exc), ""),
+                )
+            )
+            raise SystemExit(1) from exc
+    return sys.stdin.read(), "<stdin>"
+
+
+def _write_output(text: str, output: Path | None) -> None:
+    """Write output to a file or stdout.
+
+    :param text: The text to write.
+    :param output: Path to write to, or ``None`` for stdout.
+    """
+    if output is not None:
+        output.write_text(text, encoding="utf-8")
+    else:
+        sys.stdout.write(text)
+
+
+def _resolve_settings(
+    profile: str | None,
+    preset: str | None,
+    unknown_tags: str | None,
+    profile_dir: Path | None,
+) -> tuple[str, str, UnknownTagStrategy, list[Path]]:
+    """Resolve effective settings from CLI flags, config file, and defaults.
+
+    Priority: CLI flag > config.toml > hardcoded default.
+
+    :param profile: Profile name from CLI flag.
+    :param preset: Preset name from CLI flag.
+    :param unknown_tags: Unknown tag strategy from CLI flag.
+    :param profile_dir: Extra profile directory from CLI flag.
+    :returns: Tuple of (profile, preset, unknown_tags, profile_dirs).
+    :raises SystemExit: If the unknown_tags value is invalid.
+    """
+    config = _load_user_config()
+
+    effective_profile = profile or config.get("default_profile", _DEFAULT_PROFILE)
+    effective_preset = preset or config.get("default_preset", _DEFAULT_PRESET)
+    effective_unknown_raw = unknown_tags or config.get(
+        "unknown_tags", _DEFAULT_UNKNOWN_TAGS
+    )
+
+    valid_strategies: set[str] = {"passthrough", "strip", "error"}
+    if effective_unknown_raw not in valid_strategies:
+        err_console.print(
+            Text.assemble(
+                ("\u2717 ", "red"),
+                ("Error: ", ""),
+                (
+                    f"Invalid unknown_tags value: {effective_unknown_raw!r}",
+                    "",
+                ),
+            )
+        )
+        raise SystemExit(1)
+
+    dirs = _build_profile_dirs(profile_dir)
+
+    return (
+        effective_profile,
+        effective_preset,
+        cast("UnknownTagStrategy", effective_unknown_raw),
+        dirs,
+    )
+
+
+def _handle_error(err: BBCodexError) -> None:
+    """Print a formatted error message to stderr and exit.
+
+    :param err: The exception to report.
+    :raises SystemExit: Always exits with code 1.
+    """
+    err_console.print(
+        Text.assemble(
+            ("\u2717 ", "red"),
+            ("Error: ", ""),
+            (str(err), ""),
+        )
+    )
+    raise SystemExit(1)
+
+
+def _offset_to_line(text: str, offset: int) -> int:
+    """Convert a character offset to a 1-based line number.
+
+    :param text: The source text.
+    :param offset: Character offset.
+    :returns: The 1-based line number.
+    """
+    return text[:offset].count("\n") + 1
+
+
+@app.command()
+def convert(
+    file: Annotated[
+        Path | None,
+        typer.Argument(help="Input file (reads stdin if omitted)."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Output file (writes stdout if omitted)."),
+    ] = None,
+    profile: Annotated[
+        str | None,
+        typer.Option("--profile", help="BBCode profile name."),
+    ] = None,
+    preset: Annotated[
+        str | None,
+        typer.Option("--preset", help="Markdown preset name."),
+    ] = None,
+    unknown_tags: Annotated[
+        str | None,
+        typer.Option(
+            "--unknown-tags",
+            help="Unknown tag handling: passthrough, strip, error.",
+        ),
+    ] = None,
+    profile_dir: Annotated[
+        Path | None,
+        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+    ] = None,
+) -> None:
+    """Convert BBCode to Markdown."""
+    effective_profile, effective_preset, effective_unknown, dirs = _resolve_settings(
+        profile, preset, unknown_tags, profile_dir
+    )
+
+    try:
+        text, _ = _read_input(file)
+        converter = BBCode(
+            profile=effective_profile,
+            preset=effective_preset,
+            profile_dirs=dirs,
+            unknown_tags=effective_unknown,
+        )
+        result = converter.convert(text)
+    except BBCodexError as exc:
+        _handle_error(exc)
+    else:
+        _write_output(result, output)
+
+
+@app.command()
+def validate(
+    file: Annotated[
+        Path | None,
+        typer.Argument(help="Input file (reads stdin if omitted)."),
+    ] = None,
+    profile: Annotated[
+        str | None,
+        typer.Option("--profile", help="BBCode profile name."),
+    ] = None,
+    profile_dir: Annotated[
+        Path | None,
+        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+    ] = None,
+) -> None:
+    """Validate BBCode and report issues."""
+    effective_profile, effective_preset, effective_unknown, dirs = _resolve_settings(
+        profile, None, None, profile_dir
+    )
+
+    try:
+        text, display_name = _read_input(file)
+        converter = BBCode(
+            profile=effective_profile,
+            preset=effective_preset,
+            profile_dirs=dirs,
+            unknown_tags=effective_unknown,
+        )
+        issues = converter.validate(text)
+    except BBCodexError as exc:
+        _handle_error(exc)
+    else:
+        if issues:
+            for issue in issues:
+                line = _offset_to_line(text, issue.position)
+                location = f"{display_name}:{line}"
+                err_console.print(
+                    Text.assemble(
+                        ("\u2717 ", "red"),
+                        (location, "dim"),
+                        ("  ", ""),
+                        (issue.message, ""),
+                    )
+                )
+            count = len(issues)
+            noun = "issue" if count == 1 else "issues"
+            err_console.print(
+                Text.assemble(
+                    (f"\n{count} {noun} found", "bold"),
+                )
+            )
+            raise SystemExit(1)
+        err_console.print(
+            Text.assemble(
+                ("\u2713 ", "green"),
+                ("No issues found", ""),
+            )
+        )
+
+
+@app.command()
+def fix(
+    file: Annotated[
+        Path | None,
+        typer.Argument(help="Input file (reads stdin if omitted)."),
+    ] = None,
+    output: Annotated[
+        Path | None,
+        typer.Option("--output", "-o", help="Output file (writes stdout if omitted)."),
+    ] = None,
+    inplace: Annotated[
+        bool,
+        typer.Option("--inplace", "-i", help="Fix file in place."),
+    ] = False,
+    profile: Annotated[
+        str | None,
+        typer.Option("--profile", help="BBCode profile name."),
+    ] = None,
+    profile_dir: Annotated[
+        Path | None,
+        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+    ] = None,
+) -> None:
+    """Fix structural issues in BBCode."""
+    if inplace and output is not None:
+        err_console.print(
+            Text.assemble(
+                ("\u2717 ", "red"),
+                ("Error: ", ""),
+                ("--inplace and --output are mutually exclusive", ""),
+            )
+        )
+        raise SystemExit(1)
+
+    if inplace and file is None:
+        err_console.print(
+            Text.assemble(
+                ("\u2717 ", "red"),
+                ("Error: ", ""),
+                ("--inplace requires a FILE argument", ""),
+            )
+        )
+        raise SystemExit(1)
+
+    effective_profile, effective_preset, effective_unknown, dirs = _resolve_settings(
+        profile, None, None, profile_dir
+    )
+
+    try:
+        text, _ = _read_input(file)
+        converter = BBCode(
+            profile=effective_profile,
+            preset=effective_preset,
+            profile_dirs=dirs,
+            unknown_tags=effective_unknown,
+        )
+        before_issues = converter.validate(text)
+        result = converter.fix(text)
+        after_issues = converter.validate(result)
+    except BBCodexError as exc:
+        _handle_error(exc)
+    else:
+        fixed_count = len(before_issues) - len(after_issues)
+        remaining_count = len(after_issues)
+
+        if inplace:
+            _write_output(result, file)
+        else:
+            _write_output(result, output)
+
+        if fixed_count > 0 and remaining_count > 0:
+            fixed_noun = "issue" if fixed_count == 1 else "issues"
+            remaining_noun = "issue" if remaining_count == 1 else "issues"
+            err_console.print(
+                Text.assemble(
+                    (f"Fixed {fixed_count} {fixed_noun}", ""),
+                    (f" ({remaining_count} {remaining_noun} remaining)", "dim"),
+                )
+            )
+        elif fixed_count > 0:
+            noun = "issue" if fixed_count == 1 else "issues"
+            err_console.print(
+                Text.assemble(
+                    ("\u2713 ", "green"),
+                    (f"Fixed {fixed_count} {noun}", ""),
+                )
+            )
+        elif remaining_count > 0:
+            noun = "issue" if remaining_count == 1 else "issues"
+            err_console.print(
+                Text.assemble(
+                    (f"{remaining_count} {noun} found (not auto-fixable)", "dim"),
+                )
+            )
+        else:
+            err_console.print(
+                Text.assemble(
+                    ("\u2713 ", "green"),
+                    ("No issues found", ""),
+                )
+            )
+
+
+def _discover_toml_files(dirs: list[Path]) -> dict[str, Path]:
+    """Discover TOML files across directories (first match wins).
+
+    :param dirs: Directories to scan, in priority order.
+    :returns: Mapping of stem name to file path.
+    """
+    found: dict[str, Path] = {}
+    for d in reversed(dirs):
+        if not d.is_dir():
+            continue
+        for toml_file in sorted(d.glob("*.toml")):
+            found[toml_file.stem] = toml_file
+    return dict(sorted(found.items()))
+
+
+def _read_description(path: Path) -> str:
+    """Read the ``description`` field from a TOML file.
+
+    :param path: Path to the TOML file.
+    :returns: The description string, or empty string if absent.
+    """
+    with path.open("rb") as f:
+        data = tomllib.load(f)
+    return str(data.get("description", ""))
+
+
+@profiles_app.command("list")
+def profiles_list(
+    profile_dir: Annotated[
+        Path | None,
+        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+    ] = None,
+) -> None:
+    """List available profiles and presets."""
+    dirs = _build_profile_dirs(profile_dir)
+    config = _load_user_config()
+    default_profile = config.get("default_profile", _DEFAULT_PROFILE)
+    default_preset = config.get("default_preset", _DEFAULT_PRESET)
+
+    # Discover profiles
+    profile_search_dirs = [*dirs, _builtin_profiles_path()]
+    profiles = _discover_toml_files(profile_search_dirs)
+
+    out_console.print(Text("PROFILES", style="bold"))
+    for name, path in profiles.items():
+        desc = _read_description(path)
+        suffix = " (default)" if name == default_profile else ""
+        out_console.print(
+            Text.assemble(
+                ("  ", ""),
+                (name, "cyan"),
+                (suffix, "dim"),
+                ("  ", ""),
+                (desc, "dim"),
+            )
+        )
+
+    out_console.print()
+
+    # Discover presets
+    presets = _discover_toml_files([_builtin_presets_path()])
+
+    out_console.print(Text("PRESETS", style="bold"))
+    for name, path in presets.items():
+        desc = _read_description(path)
+        suffix = " (default)" if name == default_preset else ""
+        out_console.print(
+            Text.assemble(
+                ("  ", ""),
+                (name, "cyan"),
+                (suffix, "dim"),
+                ("  ", ""),
+                (desc, "dim"),
+            )
+        )
+
+
+def _find_profile_or_preset(name: str, dirs: list[Path]) -> tuple[Path, bool]:
+    """Find a profile or preset TOML file by name.
+
+    Search profile directories first, then fall back to built-in presets.
+
+    :param name: Profile or preset name (without ``.toml`` extension).
+    :param dirs: Profile directories to search.
+    :returns: Tuple of (path, is_preset).
+    """
+    try:
+        return _find_profile_file(name, dirs), False
+    except BBCodexError:
+        preset_path = _builtin_presets_path() / f"{name}.toml"
+        if preset_path.is_file():
+            return preset_path, True
+        _handle_error(ProfileNotFoundError(name))
+        return preset_path, False  # unreachable, satisfies mypy
+
+
+def _print_profile_metadata(
+    name: str,
+    raw: dict[str, Any],
+    *,
+    is_preset: bool,
+) -> None:
+    """Print profile or preset metadata to stdout.
+
+    :param name: Profile or preset name.
+    :param raw: Parsed TOML data.
+    :param is_preset: Whether the item is a preset.
+    """
+    description = raw.get("description", "")
+    layers: list[str] = raw.get("layers", [])
+    markdown_preset = raw.get("markdown_preset", "")
+
+    out_console.print(Text(name, style="bold cyan"))
+    if description:
+        out_console.print(Text(description, style="dim"))
+    out_console.print()
+
+    if layers:
+        chain = [*layers, name]
+        out_console.print(
+            Text.assemble(
+                ("Layers: ", "bold"),
+                (" \u2192 ".join(chain), ""),
+            )
+        )
+    if markdown_preset:
+        out_console.print(
+            Text.assemble(
+                ("Preset: ", "bold"),
+                (markdown_preset, ""),
+            )
+        )
+    if not is_preset:
+        unknown_tags_val = raw.get("unknown_tags", _DEFAULT_UNKNOWN_TAGS)
+        out_console.print(
+            Text.assemble(
+                ("Unknown tags: ", "bold"),
+                (str(unknown_tags_val), ""),
+            )
+        )
+    out_console.print()
+
+
+@profiles_app.command("show")
+def profiles_show(
+    name: Annotated[str, typer.Argument(help="Profile or preset name.")],
+    profile_dir: Annotated[
+        Path | None,
+        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+    ] = None,
+) -> None:
+    """Show details of a profile or preset."""
+    dirs = _build_profile_dirs(profile_dir)
+    path, is_preset = _find_profile_or_preset(name, dirs)
+
+    with path.open("rb") as f:
+        raw = tomllib.load(f)
+
+    _print_profile_metadata(name, raw, is_preset=is_preset)
+
+    # Resolve and show tags
+    try:
+        if is_preset:
+            tags = load_preset(name)
+        else:
+            converter = BBCode(profile=name, profile_dirs=dirs)
+            tags = dict(converter.tags)
+    except BBCodexError as exc:
+        _handle_error(exc)
+        return  # unreachable
+
+    table = Table(box=None, show_header=True, pad_edge=False)
+    table.add_column("Name", style="cyan")
+    table.add_column("Type", style="dim")
+    table.add_column("Mapping")
+
+    for tag_name, tag_def in sorted(tags.items()):
+        if tag_def.pattern:
+            tag_type = "regex"
+            preview = f"/{tag_def.pattern}/ \u2192 {tag_def.replace}"
+        elif tag_def.self_closing and not tag_def.template:
+            tag_type = "self-closing"
+            preview = ""
+        else:
+            tag_type = "template"
+            preview = tag_def.template or tag_def.template_with_attr or ""
+        table.add_row(tag_name, tag_type, preview)
+
+    out_console.print(table)

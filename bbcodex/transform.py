@@ -21,7 +21,7 @@ _ATTR_KEY_RE = re.compile(r"\{attr\.([^}]+)\}")
 
 @dataclass(frozen=True, slots=True)
 class TagDef:
-    """Define how a BBCode tag maps to Markdown.
+    r"""Define how a BBCode tag maps to Markdown.
 
     Template mode and regex mode are mutually exclusive.
     Template mode uses ``{content}`` and ``{attr}`` placeholders.
@@ -33,6 +33,10 @@ class TagDef:
     :param template_no_attr: Template used when no attribute is present.
     :param template_with_attr: Template used when an attribute is present.
     :param template_block: Template used when content contains newlines.
+    :param template_inline: Template used when the tag appears in inline
+        context (not at start of output or preceded by ``\n``) and the
+        content contains no newlines. When set, ``content_prefix`` is
+        skipped for inline occurrences.
     :param pattern: Regex pattern for regex-mode tags.
     :param replace: Replacement string for regex-mode tags.
     :param sub_pattern: Secondary regex applied within each outer match.
@@ -52,6 +56,7 @@ class TagDef:
     template_no_attr: str | None = None
     template_with_attr: str | None = None
     template_block: str | None = None
+    template_inline: str | None = None
     pattern: str | None = None
     replace: str | None = None
     sub_pattern: str | None = None
@@ -256,12 +261,19 @@ def transform(
     :returns: The rendered Markdown text.
     """
     parts: list[str] = []
+    last_char = ""
 
     for node in nodes:
         if isinstance(node, TextNode):
             parts.append(node.text)
+            if node.text:
+                last_char = node.text[-1]
         elif isinstance(node, TagNode):
-            parts.append(_transform_tag(node, tags, unknown_tags))
+            is_inline = last_char not in ("", "\n")
+            result = _transform_tag(node, tags, unknown_tags, is_inline=is_inline)
+            parts.append(result)
+            if result:
+                last_char = result[-1]
 
     return "".join(parts)
 
@@ -270,18 +282,24 @@ def _transform_tag(
     node: TagNode,
     tags: dict[str, TagDef],
     unknown_tags: UnknownTagStrategy,
+    *,
+    is_inline: bool = False,
 ) -> str:
     """Transform a single tag node into Markdown.
 
     :param node: The tag node to transform.
     :param tags: Tag definitions.
     :param unknown_tags: How to handle unknown tags.
+    :param is_inline: Whether the tag appears in inline context.
     :returns: The rendered Markdown text for this tag.
     """
     content = transform(node.children, tags, unknown_tags)
     tag_def = tags.get(node.name)
 
     if tag_def is not None:
+        if is_inline and "\n" not in content and tag_def.template_inline is not None:
+            return _substitute(tag_def.template_inline, content, node.attr)
+
         selected = _select_template(tag_def, node.attr, content)
 
         if selected is None:

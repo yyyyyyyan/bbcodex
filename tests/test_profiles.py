@@ -1053,3 +1053,11 @@ class TestCalloutPresetInteraction:
         """Verify vbulletin with commonmark uses generic callout rendering."""
         bb = BBCode(profile="vbulletin", preset="commonmark")
         assert bb.convert("[note]Hello[/note]") == "> **Note:**\n> Hello"
+
+    def test_blockquote_followed_by_inline_gets_blank_line(self) -> None:
+        """Verify blank line inserted after blockquote before inline content."""
+        bb = BBCode(profile="red", preset="github")
+        result = bb.convert(
+            "[important]This endpoint is restricted[/important]\n[b]URL:[/b]"
+        )
+        assert result == "> [!IMPORTANT]\n> This endpoint is restricted\n\n**URL:**"

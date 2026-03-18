@@ -1,0 +1,355 @@
+"""Test the bbcodex command-line interface."""
+
+from __future__ import annotations
+
+from typing import TYPE_CHECKING
+
+from typer.testing import CliRunner
+
+from bbcodex.cli import app
+
+if TYPE_CHECKING:
+    from pathlib import Path
+
+    import pytest
+
+runner = CliRunner()
+
+
+class TestConvert:
+    """Test the ``convert`` command."""
+
+    def test_stdin_to_stdout(self) -> None:
+        """Convert BBCode from stdin to stdout."""
+        result = runner.invoke(app, ["convert"], input="[b]hello[/b]")
+        assert result.exit_code == 0
+        assert "**hello**" in result.output
+
+    def test_file_to_stdout(self, tmp_path: Path) -> None:
+        """Convert BBCode from a file to stdout."""
+        src = tmp_path / "input.txt"
+        src.write_text("[i]world[/i]", encoding="utf-8")
+        result = runner.invoke(app, ["convert", str(src)])
+        assert result.exit_code == 0
+        assert "*world*" in result.output
+
+    def test_output_flag(self, tmp_path: Path) -> None:
+        """Write converted output to a file with ``--output``."""
+        src = tmp_path / "input.txt"
+        dst = tmp_path / "output.md"
+        src.write_text("[b]test[/b]", encoding="utf-8")
+        result = runner.invoke(app, ["convert", str(src), "-o", str(dst)])
+        assert result.exit_code == 0
+        assert result.output == ""
+        assert dst.read_text(encoding="utf-8") == "**test**"
+
+    def test_profile_flag(self) -> None:
+        """Convert with an explicit ``--profile``."""
+        result = runner.invoke(
+            app, ["convert", "--profile", "phpbb"], input="[b]hi[/b]"
+        )
+        assert result.exit_code == 0
+        assert "**hi**" in result.output
+
+    def test_preset_flag(self) -> None:
+        """Convert with an explicit ``--preset``."""
+        result = runner.invoke(
+            app, ["convert", "--preset", "reddit"], input="[b]hi[/b]"
+        )
+        assert result.exit_code == 0
+        assert "**hi**" in result.output
+
+    def test_unknown_tags_flag(self) -> None:
+        """Convert with ``--unknown-tags strip``."""
+        result = runner.invoke(
+            app,
+            ["convert", "--unknown-tags", "strip"],
+            input="[custom]text[/custom]",
+        )
+        assert result.exit_code == 0
+        assert "text" in result.output
+
+    def test_missing_file_exits_1(self, tmp_path: Path) -> None:
+        """Exit 1 with clean error when input file does not exist."""
+        missing = tmp_path / "nope.txt"
+        result = runner.invoke(app, ["convert", str(missing)])
+        assert result.exit_code == 1
+        assert "Error" in result.output
+        assert "Traceback" not in result.output
+
+    def test_bad_profile_exits_1(self) -> None:
+        """Exit 1 when profile is not found."""
+        result = runner.invoke(
+            app, ["convert", "--profile", "nonexistent"], input="[b]x[/b]"
+        )
+        assert result.exit_code == 1
+
+
+class TestValidate:
+    """Test the ``validate`` command."""
+
+    def test_valid_input_exits_0(self) -> None:
+        """Exit 0 for valid BBCode."""
+        result = runner.invoke(app, ["validate"], input="[b]hello[/b]")
+        assert result.exit_code == 0
+
+    def test_valid_input_shows_success(self) -> None:
+        """Show success message for valid BBCode."""
+        result = runner.invoke(app, ["validate"], input="[b]hello[/b]")
+        assert "\u2713" in result.output
+        assert "No issues found" in result.output
+
+    def test_invalid_input_exits_1(self) -> None:
+        """Exit 1 for BBCode with structural issues."""
+        result = runner.invoke(app, ["validate"], input="[b]unclosed")
+        assert result.exit_code == 1
+
+    def test_invalid_input_shows_diagnostics(self) -> None:
+        """Show diagnostic lines and issue count for invalid BBCode."""
+        result = runner.invoke(app, ["validate"], input="[b]unclosed")
+        assert "\u2717" in result.output
+        assert "Unclosed tag" in result.output
+        assert "issue found" in result.output or "issues found" in result.output
+
+    def test_profile_flag(self) -> None:
+        """Accept ``--profile`` flag."""
+        result = runner.invoke(
+            app, ["validate", "--profile", "phpbb"], input="[b]ok[/b]"
+        )
+        assert result.exit_code == 0
+
+    def test_file_input(self, tmp_path: Path) -> None:
+        """Validate a file argument."""
+        src = tmp_path / "test.bbcode"
+        src.write_text("[b]hello[/b]", encoding="utf-8")
+        result = runner.invoke(app, ["validate", str(src)])
+        assert result.exit_code == 0
+
+    def test_diagnostics_show_filename(self, tmp_path: Path) -> None:
+        """Show filename in diagnostics when validating a file."""
+        src = tmp_path / "broken.bbcode"
+        src.write_text("[b]unclosed", encoding="utf-8")
+        result = runner.invoke(app, ["validate", str(src)])
+        assert result.exit_code == 1
+        assert "broken.bbcode" in result.output
+
+
+class TestFix:
+    """Test the ``fix`` command."""
+
+    def test_fix_stdin_to_stdout(self) -> None:
+        """Fix BBCode from stdin and write to stdout."""
+        result = runner.invoke(app, ["fix"], input="[b]unclosed")
+        assert result.exit_code == 0
+        assert "[b]unclosed[/b]" in result.output
+
+    def test_fix_output_flag(self, tmp_path: Path) -> None:
+        """Write fixed output to a file with ``--output``."""
+        dst = tmp_path / "fixed.txt"
+        result = runner.invoke(app, ["fix", "-o", str(dst)], input="[b]unclosed")
+        assert result.exit_code == 0
+        assert "[b]unclosed[/b]" in dst.read_text(encoding="utf-8")
+
+    def test_fix_inplace(self, tmp_path: Path) -> None:
+        """Fix a file in place with ``--inplace``."""
+        src = tmp_path / "input.txt"
+        src.write_text("[b]unclosed", encoding="utf-8")
+        result = runner.invoke(app, ["fix", str(src), "--inplace"])
+        assert result.exit_code == 0
+        assert "[b]unclosed[/b]" in src.read_text(encoding="utf-8")
+
+    def test_inplace_without_file_errors(self) -> None:
+        """Exit 1 when ``--inplace`` is used without a FILE argument."""
+        result = runner.invoke(app, ["fix", "--inplace"], input="[b]x")
+        assert result.exit_code == 1
+        assert "requires a FILE" in result.output
+
+    def test_inplace_with_output_errors(self, tmp_path: Path) -> None:
+        """Exit 1 when both ``--inplace`` and ``--output`` are given."""
+        src = tmp_path / "input.txt"
+        src.write_text("[b]x", encoding="utf-8")
+        dst = tmp_path / "output.txt"
+        result = runner.invoke(app, ["fix", str(src), "--inplace", "-o", str(dst)])
+        assert result.exit_code == 1
+        assert "mutually exclusive" in result.output
+
+    def test_valid_input_no_changes(self) -> None:
+        """Show no-issues message for valid BBCode."""
+        result = runner.invoke(app, ["fix"], input="[b]ok[/b]")
+        assert result.exit_code == 0
+        assert "No issues found" in result.output
+
+    def test_fix_shows_count(self) -> None:
+        """Show number of fixed issues."""
+        result = runner.invoke(app, ["fix"], input="[b]unclosed")
+        assert result.exit_code == 0
+        assert "Fixed" in result.output
+
+
+class TestProfilesList:
+    """Test the ``profiles list`` command."""
+
+    def test_lists_builtin_profiles(self) -> None:
+        """List all built-in profiles."""
+        result = runner.invoke(app, ["profiles", "list"])
+        assert result.exit_code == 0
+        assert "common" in result.output
+        assert "phpbb" in result.output
+        assert "xenforo" in result.output
+
+    def test_lists_builtin_presets(self) -> None:
+        """List all built-in presets."""
+        result = runner.invoke(app, ["profiles", "list"])
+        assert result.exit_code == 0
+        assert "gfm" in result.output
+        assert "commonmark" in result.output
+        assert "reddit" in result.output
+
+    def test_shows_section_headers(self) -> None:
+        """Show PROFILES and PRESETS section headers."""
+        result = runner.invoke(app, ["profiles", "list"])
+        assert "PROFILES" in result.output
+        assert "PRESETS" in result.output
+
+    def test_shows_default_marker(self) -> None:
+        """Mark default profile and preset with ``(default)``."""
+        result = runner.invoke(app, ["profiles", "list"])
+        assert "(default)" in result.output
+
+    def test_profile_dir_adds_custom(self, tmp_path: Path) -> None:
+        """Show custom profiles from ``--profile-dir``."""
+        custom = tmp_path / "myprofile.toml"
+        custom.write_text(
+            'description = "My custom profile"\n\n'
+            '[tags.b]\ntemplate = "**{content}**"\n',
+            encoding="utf-8",
+        )
+        result = runner.invoke(
+            app, ["profiles", "list", "--profile-dir", str(tmp_path)]
+        )
+        assert result.exit_code == 0
+        assert "myprofile" in result.output
+        assert "My custom profile" in result.output
+
+
+class TestProfilesShow:
+    """Test the ``profiles show`` command."""
+
+    def test_shows_profile_name(self) -> None:
+        """Show the profile name in output."""
+        result = runner.invoke(app, ["profiles", "show", "common"])
+        assert result.exit_code == 0
+        assert "common" in result.output
+
+    def test_shows_tags(self) -> None:
+        """Show resolved tags for a profile."""
+        result = runner.invoke(app, ["profiles", "show", "common"])
+        assert result.exit_code == 0
+        assert "template" in result.output
+
+    def test_shows_layers_chain(self) -> None:
+        """Show layers chain for a profile with layers."""
+        result = runner.invoke(app, ["profiles", "show", "phpbb"])
+        assert result.exit_code == 0
+        assert "common" in result.output
+
+    def test_unknown_profile_errors(self) -> None:
+        """Exit 1 for an unknown profile name."""
+        result = runner.invoke(app, ["profiles", "show", "nonexistent"])
+        assert result.exit_code == 1
+        assert "Error" in result.output
+
+    def test_shows_unknown_tags_setting(self) -> None:
+        """Show the unknown_tags setting."""
+        result = runner.invoke(app, ["profiles", "show", "common"])
+        assert "Unknown tags" in result.output
+
+    def test_shows_preset(self) -> None:
+        """Show a preset by name."""
+        result = runner.invoke(app, ["profiles", "show", "gfm"])
+        assert result.exit_code == 0
+        assert "gfm" in result.output
+
+    def test_shows_preset_specific_tags(self) -> None:
+        """Show preset-specific tag mappings without profile overrides."""
+        result = runner.invoke(app, ["profiles", "show", "reddit"])
+        assert result.exit_code == 0
+        assert ">!" in result.output
+
+
+class TestConfig:
+    """Test user configuration handling."""
+
+    def test_default_profile_from_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Use ``default_profile`` from config.toml."""
+        config_dir = tmp_path / "bbcodex"
+        config_dir.mkdir()
+        config_file = config_dir / "config.toml"
+        config_file.write_text('default_profile = "phpbb"\n', encoding="utf-8")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        result = runner.invoke(app, ["convert"], input="[b]hi[/b]")
+        assert result.exit_code == 0
+
+    def test_cli_flag_overrides_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """CLI flag takes precedence over config.toml setting."""
+        config_dir = tmp_path / "bbcodex"
+        config_dir.mkdir()
+        config_file = config_dir / "config.toml"
+        config_file.write_text('default_profile = "phpbb"\n', encoding="utf-8")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        result = runner.invoke(
+            app, ["convert", "--profile", "common"], input="[b]hi[/b]"
+        )
+        assert result.exit_code == 0
+
+    def test_missing_config_uses_defaults(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Use hardcoded defaults when config.toml is absent."""
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        result = runner.invoke(app, ["convert"], input="[b]hi[/b]")
+        assert result.exit_code == 0
+        assert "**hi**" in result.output
+
+
+class TestErrorPaths:
+    """Test error paths for uncovered CLI branches."""
+
+    def test_invalid_unknown_tags_value(self) -> None:
+        """Exit 1 when ``--unknown-tags`` receives an invalid value."""
+        result = runner.invoke(
+            app, ["convert", "--unknown-tags", "bogus"], input="[b]x[/b]"
+        )
+        assert result.exit_code == 1
+        assert "Invalid unknown_tags value" in result.output
+
+    def test_validate_bad_profile(self) -> None:
+        """Exit 1 when ``validate`` receives a nonexistent profile."""
+        result = runner.invoke(
+            app, ["validate", "--profile", "nonexistent"], input="[b]x[/b]"
+        )
+        assert result.exit_code == 1
+        assert "Error" in result.output
+
+    def test_fix_bad_profile(self) -> None:
+        """Exit 1 when ``fix`` receives a nonexistent profile."""
+        result = runner.invoke(
+            app, ["fix", "--profile", "nonexistent"], input="[b]x[/b]"
+        )
+        assert result.exit_code == 1
+        assert "Error" in result.output
+
+
+class TestNoColor:
+    """Test NO_COLOR behavior."""
+
+    def test_no_ansi_codes_with_no_color(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Suppress ANSI escape codes when NO_COLOR is set."""
+        monkeypatch.setenv("NO_COLOR", "1")
+        result = runner.invoke(app, ["profiles", "list"])
+        assert result.exit_code == 0
+        assert "\x1b[" not in result.output

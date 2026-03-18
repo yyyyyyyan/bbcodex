@@ -1,3 +1,5 @@
+description = "Strict CommonMark"
+
 # Inline formatting
 [tags.b]
 template = "**{content}**"
@@ -99,18 +101,22 @@ sub_replace = "1. {1}\n"
 # Callouts (generic blockquote rendering)
 [tags.note]
 template = "> **Note:**\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 [tags.warning]
 template = "> **Warning:**\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 [tags.important]
 template = "> **Important:**\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 [tags.alert]
 template = "> **Alert:**\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 # Email

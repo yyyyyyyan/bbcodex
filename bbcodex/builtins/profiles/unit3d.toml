@@ -1,6 +1,7 @@
 # UNIT3D engine — base profile for UNIT3D-powered trackers (e.g. Blutopia).
 # Layers on common for core tags (b, i, u, s, url, img, quote, code, color, hr).
 
+description = "UNIT3D-based torrent trackers"
 layers = ["common"]
 
 # Headings (h1–h6)

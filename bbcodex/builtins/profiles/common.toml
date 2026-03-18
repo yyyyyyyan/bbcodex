@@ -1,3 +1,5 @@
+description = "Universal BBCode tags shared by all platforms"
+
 [tags.b]
 template = "**{content}**"
 

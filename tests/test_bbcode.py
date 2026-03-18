@@ -270,7 +270,7 @@ class TestRedditPreset:
 
     def test_th_bold(self, bb: BBCode) -> None:
         """Render table header cells as bold text."""
-        assert bb.convert("[th]Header[/th]") == "**Header** "
+        assert bb.convert("[th]Header[/th]") == "**Header**"
 
     def test_strikethrough(self, bb: BBCode) -> None:
         """Verify strikethrough renders correctly."""
@@ -498,3 +498,45 @@ class TestUnknownTags:
         """Verify default unknown_tags is passthrough (from common profile)."""
         result = BBCode().convert("[foo]bar[/foo]")
         assert result == "[foo]bar[/foo]"
+
+
+class TestGazelleHeadings:
+    """Test gazelle heading regex patterns match exact ``=`` counts."""
+
+    @pytest.fixture
+    def bb(self) -> BBCode:
+        """Create a BBCode instance with gazelle profile."""
+        return BBCode(profile="gazelle")
+
+    def test_heading_2(self, bb: BBCode) -> None:
+        """Convert ``==text==`` to h2."""
+        assert bb.convert("==Hello World==") == "## Hello World"
+
+    def test_heading_3(self, bb: BBCode) -> None:
+        """Convert ``===text===`` to h3."""
+        assert (
+            bb.convert("===Adding Release to Collage===")
+            == "### Adding Release to Collage"
+        )
+
+    def test_heading_4(self, bb: BBCode) -> None:
+        """Convert ``====text====`` to h4."""
+        assert bb.convert("====Details====") == "#### Details"
+
+    def test_heading_3_no_stray_equals(self, bb: BBCode) -> None:
+        """Ensure ``===text===`` does not leave stray ``=`` from heading_2."""
+        result = bb.convert("===Adding Release to Collage===")
+        assert "=" not in result
+
+    def test_heading_4_no_stray_equals(self, bb: BBCode) -> None:
+        """Ensure ``====text====`` has no stray ``=`` from other headings."""
+        result = bb.convert("====Details====")
+        assert "=" not in result
+
+    def test_red_heading_3(self) -> None:
+        """Convert heading_3 with red profile."""
+        bb = BBCode(profile="red")
+        assert (
+            bb.convert("===Adding Release to Collage===")
+            == "### Adding Release to Collage"
+        )

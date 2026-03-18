@@ -1,34 +1,36 @@
+description = "Gazelle-based music trackers"
 layers = ["common"]
 
 # Heading syntax: ==text== (2-4 = signs) — regex pre-processing
+# Consume optional trailing newline; always emit \n to prevent merging
 [tags.heading_2]
-pattern = '={2}([^=]+)={2}'
-replace = '## {1}'
+pattern = '(?<!=)={2}([^=\n]+)={2}(?!=)\n?'
+replace = "## {1}\n"
 
 [tags.heading_3]
-pattern = '={3}([^=]+)={3}'
-replace = '### {1}'
+pattern = '(?<!=)={3}([^=\n]+)={3}(?!=)\n?'
+replace = "### {1}\n"
 
 [tags.heading_4]
-pattern = '={4}([^=]+)={4}'
-replace = '#### {1}'
+pattern = '(?<!=)={4}([^=\n]+)={4}(?!=)\n?'
+replace = "#### {1}\n"
 
 # Also [headline=N] tags
 [tags.headline_1]
-pattern = '\[headline=1\](.*?)\[/headline\]'
-replace = '# {1}'
+pattern = '\[headline=1\](.*?)\[/headline\]\n?'
+replace = "# {1}\n"
 
 [tags.headline_2]
-pattern = '\[headline=2\](.*?)\[/headline\]'
-replace = '## {1}'
+pattern = '\[headline=2\](.*?)\[/headline\]\n?'
+replace = "## {1}\n"
 
 [tags.headline_3]
-pattern = '\[headline=3\](.*?)\[/headline\]'
-replace = '### {1}'
+pattern = '\[headline=3\](.*?)\[/headline\]\n?'
+replace = "### {1}\n"
 
 [tags.headline_4]
-pattern = '\[headline=4\](.*?)\[/headline\]'
-replace = '#### {1}'
+pattern = '\[headline=4\](.*?)\[/headline\]\n?'
+replace = "#### {1}\n"
 
 # Hide / spoiler
 [tags.hide]
