@@ -530,3 +530,114 @@ class TestEdgeCases:
                 position=0,
             ),
         )
+
+
+class TestTokenizerRawTags:
+    """Tokenize raw tags without parsing inner content."""
+
+    def test_raw_tag_content_as_text(self) -> None:
+        """Treat content inside raw tag as single TEXT token."""
+        tokens = _tokenize("[code][b]text[/b][/code]", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", None, 0),
+            Token(TokenKind.TEXT, "[b]text[/b]", None, 6),
+            Token(TokenKind.CLOSE, "code", None, 17),
+        ]
+
+    def test_raw_tag_empty_content(self) -> None:
+        """Handle empty raw tag content."""
+        tokens = _tokenize("[code][/code]", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", None, 0),
+            Token(TokenKind.CLOSE, "code", None, 6),
+        ]
+
+    def test_raw_tag_with_attr(self) -> None:
+        """Preserve attribute on raw open tag."""
+        tokens = _tokenize("[code=python]x = 1[/code]", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", "python", 0),
+            Token(TokenKind.TEXT, "x = 1", None, 13),
+            Token(TokenKind.CLOSE, "code", None, 18),
+        ]
+
+    def test_raw_tag_case_insensitive_close(self) -> None:
+        """Find close tag case-insensitively."""
+        tokens = _tokenize("[code]text[/CODE]", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", None, 0),
+            Token(TokenKind.TEXT, "text", None, 6),
+            Token(TokenKind.CLOSE, "code", None, 10),
+        ]
+
+    def test_raw_tag_no_close_falls_through(self) -> None:
+        """Fall back to normal parsing when no close tag found."""
+        tokens = _tokenize("[code]text", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", None, 0),
+            Token(TokenKind.TEXT, "text", None, 6),
+        ]
+
+    def test_raw_tag_preserves_brackets(self) -> None:
+        """Preserve bracket-containing text like [MP3 / 320]."""
+        tokens = _tokenize("[php][MP3 / 320][/php]", raw_tags={"php"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "php", None, 0),
+            Token(TokenKind.TEXT, "[MP3 / 320]", None, 5),
+            Token(TokenKind.CLOSE, "php", None, 16),
+        ]
+
+    def test_raw_tag_does_not_nest(self) -> None:
+        """First close tag ends raw block (no nesting)."""
+        tokens = _tokenize("[code][code]inner[/code]outer[/code]", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", None, 0),
+            Token(TokenKind.TEXT, "[code]inner", None, 6),
+            Token(TokenKind.CLOSE, "code", None, 17),
+            Token(TokenKind.TEXT, "outer", None, 24),
+            Token(TokenKind.CLOSE, "code", None, 29),
+        ]
+
+    def test_text_before_raw_tag(self) -> None:
+        """Preserve text before raw tag."""
+        tokens = _tokenize("before[code]x[/code]", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.TEXT, "before", None, 0),
+            Token(TokenKind.OPEN, "code", None, 6),
+            Token(TokenKind.TEXT, "x", None, 12),
+            Token(TokenKind.CLOSE, "code", None, 13),
+        ]
+
+    def test_text_after_raw_tag(self) -> None:
+        """Preserve text after raw tag."""
+        tokens = _tokenize("[code]x[/code]after", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", None, 0),
+            Token(TokenKind.TEXT, "x", None, 6),
+            Token(TokenKind.CLOSE, "code", None, 7),
+            Token(TokenKind.TEXT, "after", None, 14),
+        ]
+
+    def test_none_raw_tags_default(self) -> None:
+        """Behave normally when raw_tags is None."""
+        tokens_default = _tokenize("[code][b]x[/b][/code]")
+        tokens_none = _tokenize("[code][b]x[/b][/code]", raw_tags=None)
+        assert tokens_default == tokens_none
+
+
+class TestParseRawTags:
+    """Parse raw tags into TagNode with literal TextNode children."""
+
+    def test_raw_tag_single_text_child(self) -> None:
+        """Parse [code][b]x[/b][/code] with raw code into TagNode with text child."""
+        result = parse("[code][b]x[/b][/code]", raw_tags={"code"})
+        assert result == (
+            TagNode("code", None, (TextNode("[b]x[/b]", 6),), position=0),
+        )
+
+    def test_raw_tag_brackets_preserved(self) -> None:
+        """Preserve [MP3 / 320] inside raw [php] tag."""
+        result = parse("[php][MP3 / 320][/php]", raw_tags={"php"})
+        assert result == (
+            TagNode("php", None, (TextNode("[MP3 / 320]", 5),), position=0),
+        )

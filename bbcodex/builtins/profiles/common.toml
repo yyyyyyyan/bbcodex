@@ -2,15 +2,19 @@ description = "Universal BBCode tags shared by all platforms"
 
 [tags.b]
 template = "**{content}**"
+distribute = true
 
 [tags.i]
 template = "*{content}*"
+distribute = true
 
 [tags.u]
 template = "<u>{content}</u>"
+distribute = true
 
 [tags.s]
 template = "~~{content}~~"
+distribute = true
 
 [tags.url]
 template = "[{content}]({attr})"
@@ -27,6 +31,7 @@ content_prefix = "> "
 [tags.code]
 template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
+raw = true
 
 [tags.spoiler]
 template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
@@ -36,4 +41,10 @@ template = "{content}"
 
 [tags.hr]
 template = "---"
+self_closing = true
+
+[tags."*"]
+self_closing = true
+
+[tags."#"]
 self_closing = true

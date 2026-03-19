@@ -2,6 +2,7 @@
 # Layers on gfm. Adds native GitHub Alerts for callout tags.
 # https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#alerts
 
+description = "GitHub Markdown with Alerts"
 layers = ["gfm"]
 
 # GitHub Alerts

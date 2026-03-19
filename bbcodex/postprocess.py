@@ -15,7 +15,7 @@ _ORDERED_LIST_RE = re.compile(r"^\d+\. ")
 _MAX_FENCE_INDENT = 3
 
 # Maximum consecutive blank lines allowed in output.
-_MAX_CONSECUTIVE_BLANKS = 2
+_MAX_CONSECUTIVE_BLANKS = 1
 
 
 def _is_list_item(line: str) -> bool:
@@ -36,27 +36,19 @@ def _is_blockquote(line: str) -> bool:
     return bool(_BLOCKQUOTE_RE.match(line))
 
 
-def _is_block_start(line: str) -> bool:
-    """Check whether a line starts a block element needing a blank line before.
+def _is_block_continuation(current: str, previous: str) -> bool:
+    """Check whether two consecutive lines belong to the same block context.
 
-    Headings, fenced code blocks, and HTML blocks always need a blank
-    before them (unless they are the first line).
+    Consecutive list items and consecutive blockquote lines are
+    continuations and should not be separated by blank lines.
 
-    :param line: The line to check.
-    :returns: Whether the line is a block-level start.
+    :param current: The current stripped line.
+    :param previous: The previous stripped line.
+    :returns: Whether the current line continues the previous block.
     """
-    return bool(
-        _HEADING_RE.match(line) or _FENCED_RE.match(line) or _HTML_BLOCK_RE.match(line)
-    )
-
-
-def _needs_blank_after(line: str) -> bool:
-    """Check whether a line needs a blank line after it.
-
-    :param line: The line to check.
-    :returns: Whether the line needs a blank line after it.
-    """
-    return bool(_HEADING_RE.match(line) or _HTML_BLOCK_RE.match(line))
+    if _is_list_item(current) and _is_list_item(previous):
+        return True
+    return bool(_is_blockquote(current) and _is_blockquote(previous))
 
 
 def _append_blank(result: list[str], blank_count: int) -> int:
@@ -94,7 +86,11 @@ def _ensure_blank_before(
     result: list[str],
     blank_count: int,
 ) -> int:
-    """Insert a blank line at block-level transitions if needed.
+    """Insert a blank line between consecutive non-blank lines.
+
+    In BBCode, single newlines are paragraph breaks. This function
+    ensures every line transition gets a blank line, except between
+    consecutive list items or consecutive blockquote lines.
 
     :param stripped: The stripped line to check.
     :param result: The result list built so far.
@@ -104,21 +100,12 @@ def _ensure_blank_before(
     if not result or blank_count > 0:
         return blank_count
 
-    if _is_block_start(stripped):
-        return _append_blank(result, blank_count)
-
     prev = result[-1].lstrip()
 
-    if _is_blockquote(stripped) and not _is_blockquote(prev):
-        return _append_blank(result, blank_count)
+    if _is_block_continuation(stripped, prev):
+        return blank_count
 
-    if not _is_blockquote(stripped) and _is_blockquote(prev):
-        return _append_blank(result, blank_count)
-
-    if _is_list_item(stripped) and not _is_list_item(prev):
-        return _append_blank(result, blank_count)
-
-    return blank_count
+    return _append_blank(result, blank_count)
 
 
 def _process_line(
@@ -150,12 +137,8 @@ def _process_line(
 
     blank_count = _ensure_blank_before(lstripped, result, blank_count)
     result.append(line)
-    blank_count = 0
 
-    if _needs_blank_after(lstripped):
-        blank_count = _append_blank(result, blank_count)
-
-    return blank_count, fence_marker, False
+    return 0, fence_marker, False
 
 
 def normalize_block_spacing(
@@ -165,11 +148,11 @@ def normalize_block_spacing(
 ) -> str:
     """Normalize blank lines around block-level Markdown elements.
 
-    Ensure blank lines before headings, fenced code blocks, blockquotes,
-    HTML blocks (``<details>``/``<summary>``), and list transitions.
-    Insert blank lines after headings and HTML blocks. Strip trailing
+    Treat every single newline as a paragraph break by inserting blank
+    lines between consecutive non-blank lines. Consecutive list items
+    and consecutive blockquote lines are kept together. Strip trailing
     whitespace from lines outside fenced code blocks. Collapse runs of
-    3+ blank lines to 2.
+    multiple consecutive blank lines to one.
 
     :param text: The raw Markdown text.
     :param trailing_newline: Whether to preserve a trailing newline.

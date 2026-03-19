@@ -77,17 +77,65 @@ class RecoveryInfo:
     position: int
 
 
-def _tokenize(text: str) -> list[Token]:
+def _find_raw_close(text: str, name: str, start: int) -> int:
+    """Find the position of a case-insensitive close tag in source text.
+
+    :param text: The full source text.
+    :param name: The tag name (lowercase) to match.
+    :param start: Position to start searching from.
+    :returns: Position of the close tag, or ``-1`` if not found.
+    """
+    close_re = re.compile(rf"\[/{re.escape(name)}\]", re.IGNORECASE)
+    m = close_re.search(text, start)
+    return m.start() if m is not None else -1
+
+
+def _emit_raw_content(
+    tokens: list[Token],
+    text: str,
+    name: str,
+    content_start: int,
+) -> int:
+    """Scan for the close tag and emit raw content as TEXT + CLOSE tokens.
+
+    :param tokens: Token list to append to (mutated in place).
+    :param text: The full source text.
+    :param name: The raw tag name (lowercase).
+    :param content_start: Position where the raw content begins.
+    :returns: Position after the close tag, or ``-1`` if no close tag found.
+    """
+    close_pos = _find_raw_close(text, name, content_start)
+    if close_pos == -1:
+        return -1
+    raw_content = text[content_start:close_pos]
+    if raw_content:
+        tokens.append(Token(TokenKind.TEXT, raw_content, None, content_start))
+    tokens.append(Token(TokenKind.CLOSE, name, None, close_pos))
+    return close_pos + len(name) + 3  # [/name]
+
+
+def _tokenize(text: str, raw_tags: set[str] | None = None) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
+    When a tag name appears in ``raw_tags``, the tokenizer scans forward
+    for the matching close tag and emits all content between as a single
+    TEXT token, without parsing inner BBCode.
+
     :param text: The raw BBCode string.
+    :param raw_tags: Tag names whose content should not be parsed.
     :returns: A list of tokens in source order.
     """
+    if raw_tags is None:
+        raw_tags = set()
+
     tokens: list[Token] = []
     last_end = 0
 
     for m in _TAG_RE.finditer(text):
         start = m.start()
+        if start < last_end:
+            continue
+
         if start > last_end:
             tokens.append(Token(TokenKind.TEXT, text[last_end:start], None, last_end))
 
@@ -99,6 +147,12 @@ def _tokenize(text: str) -> list[Token]:
                 tokens.append(Token(TokenKind.CLOSE, name, None, start))
         else:
             tokens.append(Token(TokenKind.OPEN, name, m.group("attr"), start))
+
+            if name in raw_tags:
+                end = _emit_raw_content(tokens, text, name, m.end())
+                if end != -1:
+                    last_end = end
+                    continue
 
         last_end = m.end()
 
@@ -241,6 +295,7 @@ def parse(
     text: str,
     self_closing_tags: set[str] | None = None,
     on_recovery: Callable[[RecoveryInfo], None] | None = None,
+    raw_tags: set[str] | None = None,
 ) -> tuple[Node, ...]:
     """Parse BBCode text into an AST.
 
@@ -250,6 +305,7 @@ def parse(
     :param text: The BBCode source text.
     :param self_closing_tags: Tag names that are self-closing (e.g. ``{"hr", "*"}``).
     :param on_recovery: Optional callback invoked at each recovery point.
+    :param raw_tags: Tag names whose content should not be parsed as BBCode.
     :returns: A tuple of top-level AST nodes.
     """
     if self_closing_tags is None:
@@ -257,7 +313,7 @@ def parse(
     else:
         self_closing_tags = {tag.lower() for tag in self_closing_tags}
 
-    tokens = _tokenize(text)
+    tokens = _tokenize(text, raw_tags)
 
     stack: list[_StackEntry] = []
     root: list[Node] = []

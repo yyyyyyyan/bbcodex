@@ -40,6 +40,7 @@ template = "`{content}`"
 [tags.code]
 template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
+raw = true
 
 # Inline spoiler
 [tags.ispoiler]
@@ -69,6 +70,7 @@ replace = '### {1}'
 # Plain (disable BBCode parsing — render as-is)
 [tags.plain]
 template = "{content}"
+raw = true
 
 # User mention
 [tags.user]

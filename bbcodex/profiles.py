@@ -32,12 +32,14 @@ class ResolvedProfile:
 
     :param tags: Immutable mapping of tag name to tag definition.
     :param self_closing_tags: Set of tag names that are self-closing.
+    :param raw_tags: Set of tag names whose content is not parsed as BBCode.
     :param unknown_tags: How to handle unknown tags: ``passthrough``,
         ``strip``, or ``error``.
     """
 
     tags: MappingProxyType[str, TagDef]
     self_closing_tags: frozenset[str]
+    raw_tags: frozenset[str]
     unknown_tags: UnknownTagStrategy
 
 
@@ -119,6 +121,7 @@ def resolve_profile(
     self_closing = frozenset(
         name for name, tag_def in tags.items() if tag_def.self_closing
     )
+    raw = frozenset(name for name, tag_def in tags.items() if tag_def.raw)
 
     unknown_tags = _validate_unknown_tags(
         profile_data.get("unknown_tags", "passthrough")
@@ -127,6 +130,7 @@ def resolve_profile(
     return ResolvedProfile(
         tags=MappingProxyType(tags),
         self_closing_tags=self_closing,
+        raw_tags=raw,
         unknown_tags=unknown_tags,
     )
 

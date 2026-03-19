@@ -50,11 +50,13 @@ template = "<th>{content}</th>"
 
 [tags.pre]
 template = "```\n{content}\n```"
+raw = true
 
 # Code with language
 [tags.code]
 template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
+raw = true
 
 # YouTube (embed as link)
 [tags.youtube]

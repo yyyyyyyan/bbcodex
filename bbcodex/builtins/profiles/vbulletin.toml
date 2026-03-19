@@ -43,14 +43,17 @@ template = "<td>{content}</td>"
 [tags.code]
 template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
+raw = true
 
 [tags.html]
 template = "`{content}`"
 template_block = "```html\n{content}\n```"
+raw = true
 
 [tags.php]
 template = "`{content}`"
 template_block = "```php\n{content}\n```"
+raw = true
 
 # Steps (ordered list)
 [tags.steps]

@@ -78,3 +78,4 @@ template = "<th>{content}</th>"
 
 [tags.pre]
 template = "```\n{content}\n```"
+raw = true

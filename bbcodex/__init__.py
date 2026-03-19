@@ -53,17 +53,21 @@ class _ResolvedConfig:
 
     :param tags: Immutable mapping of tag name to tag definition.
     :param self_closing_tags: Set of tag names that are self-closing.
+    :param raw_tags: Set of tag names whose content is not parsed as BBCode.
     :param unknown_tags: How to handle unknown tags.
     :param tags_dict: Cached plain dict view of tags for internal use.
     :param self_closing_set: Cached plain set view of self-closing tags
         for internal use.
+    :param raw_set: Cached plain set view of raw tags for internal use.
     """
 
     tags: MappingProxyType[str, TagDef]
     self_closing_tags: frozenset[str]
+    raw_tags: frozenset[str]
     unknown_tags: UnknownTagStrategy
     tags_dict: dict[str, TagDef]
     self_closing_set: set[str]
+    raw_set: set[str]
 
 
 def _merge_tags(*layers: dict[str, TagDef]) -> dict[str, TagDef]:
@@ -85,6 +89,15 @@ def _compute_self_closing(tags: dict[str, TagDef]) -> frozenset[str]:
     :returns: Frozen set of self-closing tag names.
     """
     return frozenset(name for name, tag_def in tags.items() if tag_def.self_closing)
+
+
+def _compute_raw_tags(tags: dict[str, TagDef]) -> frozenset[str]:
+    """Compute the set of raw tag names from tag definitions.
+
+    :param tags: Tag definitions to scan.
+    :returns: Frozen set of raw tag names.
+    """
+    return frozenset(name for name, tag_def in tags.items() if tag_def.raw)
 
 
 class BBCode:
@@ -135,12 +148,15 @@ class BBCode:
         )
 
         self_closing = _compute_self_closing(merged)
+        raw = _compute_raw_tags(merged)
         config = _ResolvedConfig(
             tags=MappingProxyType(merged),
             self_closing_tags=self_closing,
+            raw_tags=raw,
             unknown_tags=effective_unknown,
             tags_dict=merged,
             self_closing_set=set(self_closing),
+            raw_set=set(raw),
         )
         object.__setattr__(self, "_config", config)
 
@@ -157,13 +173,16 @@ class BBCode:
         """
         merged = _merge_tags(dict(self._config.tags), tags)
         self_closing = _compute_self_closing(merged)
+        raw = _compute_raw_tags(merged)
 
         config = _ResolvedConfig(
             tags=MappingProxyType(merged),
             self_closing_tags=self_closing,
+            raw_tags=raw,
             unknown_tags=self._config.unknown_tags,
             tags_dict=merged,
             self_closing_set=set(self_closing),
+            raw_set=set(raw),
         )
         new_instance = object.__new__(BBCode)
         object.__setattr__(new_instance, "_config", config)
@@ -181,7 +200,9 @@ class BBCode:
         """
         had_trailing_newline = text.endswith("\n")
         text = apply_regex_tags(text, self._config.tags_dict)
-        nodes = parse(text, self._config.self_closing_set)
+        nodes = parse(
+            text, self._config.self_closing_set, raw_tags=self._config.raw_set
+        )
         result = transform(nodes, self._config.tags_dict, self._config.unknown_tags)
         return normalize_block_spacing(result, trailing_newline=had_trailing_newline)
 
@@ -205,6 +226,7 @@ class BBCode:
             self._config.tags_dict,
             self._config.self_closing_set,
             validator_strategy,
+            raw_tags=self._config.raw_set,
         )
 
     def fix(self, text: str) -> str:
@@ -217,7 +239,9 @@ class BBCode:
         :param text: The BBCode source text.
         :returns: The fixed BBCode text.
         """
-        return _validator_fix(text, self._config.self_closing_set)
+        return _validator_fix(
+            text, self._config.self_closing_set, raw_tags=self._config.raw_set
+        )
 
     @property
     def tags(self) -> MappingProxyType[str, TagDef]:

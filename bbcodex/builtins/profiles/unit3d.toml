@@ -57,6 +57,7 @@ template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</detai
 # Pre (code block)
 [tags.pre]
 template = "```\n{content}\n```"
+raw = true
 
 # Lists (wrapper-based [list]...[/list]) — regex
 [tags.list_unordered]

@@ -32,6 +32,7 @@ def validate(
     tags: dict[str, TagDef],
     self_closing_tags: set[str] | None = None,
     unknown_tags: Literal["passthrough", "error"] = "passthrough",
+    raw_tags: set[str] | None = None,
 ) -> list[ValidationIssue]:
     """Validate BBCode text and return a list of issues.
 
@@ -43,6 +44,7 @@ def validate(
     :param tags: Known tag definitions (keys are tag names).
     :param self_closing_tags: Tag names that are self-closing.
     :param unknown_tags: How to handle unknown tags: ``"passthrough"`` or ``"error"``.
+    :param raw_tags: Tag names whose content should not be parsed as BBCode.
     :returns: A list of validation issues sorted by position.
     """
     issues: list[ValidationIssue] = []
@@ -50,7 +52,12 @@ def validate(
     def _collect(info: RecoveryInfo) -> None:
         issues.append(ValidationIssue(info.tag, info.message, info.position))
 
-    ast = parse(text, self_closing_tags=self_closing_tags, on_recovery=_collect)
+    ast = parse(
+        text,
+        self_closing_tags=self_closing_tags,
+        on_recovery=_collect,
+        raw_tags=raw_tags,
+    )
 
     if unknown_tags == "error":
         _check_unknown_tags(ast, tags, issues)
@@ -62,6 +69,7 @@ def validate(
 def fix(
     text: str,
     self_closing_tags: set[str] | None = None,
+    raw_tags: set[str] | None = None,
 ) -> str:
     """Fix structural issues in BBCode text.
 
@@ -78,9 +86,10 @@ def fix(
 
     :param text: The BBCode source text.
     :param self_closing_tags: Tag names that are self-closing.
+    :param raw_tags: Tag names whose content should not be parsed as BBCode.
     :returns: The fixed BBCode text.
     """
-    ast = parse(text, self_closing_tags=self_closing_tags)
+    ast = parse(text, self_closing_tags=self_closing_tags, raw_tags=raw_tags)
     return emit_bbcode(ast)
 
 

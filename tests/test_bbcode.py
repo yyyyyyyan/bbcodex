@@ -540,3 +540,60 @@ class TestGazelleHeadings:
             bb.convert("===Adding Release to Collage===")
             == "### Adding Release to Collage"
         )
+
+
+class TestDistributeProfilePresetMerge:
+    """Test that distribute flag survives profile+preset tag merge."""
+
+    def test_bold_distribute_survives_merge(self) -> None:
+        """Distribute flag must not be lost when profile overrides preset tags."""
+        bb = BBCode()
+        result = bb.convert("[b]para1\n\npara2[/b]")
+        assert result == "**para1**\n\n**para2**"
+
+    def test_italic_distribute_survives_merge(self) -> None:
+        """Distribute flag on italic must survive profile+preset merge."""
+        bb = BBCode()
+        result = bb.convert("[i]para1\n\npara2[/i]")
+        assert result == "*para1*\n\n*para2*"
+
+    def test_strikethrough_distribute_survives_merge(self) -> None:
+        """Distribute flag on strikethrough must survive profile+preset merge."""
+        bb = BBCode()
+        result = bb.convert("[s]para1\n\npara2[/s]")
+        assert result == "~~para1~~\n\n~~para2~~"
+
+
+class TestRawTagIntegration:
+    """Verify raw tags work end-to-end through BBCode class."""
+
+    def test_validate_no_false_positives_in_code(self) -> None:
+        """Report no issues for bracket text inside [code]."""
+        bb = BBCode(profile="red")
+        issues = bb.validate("[php][MP3 / 320][/php]")
+        assert issues == []
+
+    def test_validate_no_false_positives_bbcode_in_code(self) -> None:
+        """Report no issues for BBCode-like text inside [code]."""
+        bb = BBCode(profile="common")
+        issues = bb.validate("[code][b]not bold[/b][/code]")
+        assert issues == []
+
+    def test_convert_preserves_raw_content(self) -> None:
+        """Convert preserves literal text inside code block."""
+        bb = BBCode(profile="common")
+        result = bb.convert("[code][b]not bold[/b][/code]")
+        assert "[b]not bold[/b]" in result
+        assert "**not bold**" not in result
+
+    def test_convert_code_block_with_brackets(self) -> None:
+        """Convert preserves brackets in code block."""
+        bb = BBCode(profile="red")
+        result = bb.convert("[php]Ra - To Sirius [MP3 / 320][/php]")
+        assert "[MP3 / 320]" in result
+
+    def test_fix_raw_tag_round_trip(self) -> None:
+        """Fix preserves content inside raw tags."""
+        bb = BBCode(profile="common")
+        result = bb.fix("[code][b]text[/b][/code]")
+        assert "[b]text[/b]" in result

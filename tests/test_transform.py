@@ -301,6 +301,21 @@ class TestRegexTags:
         result = apply_regex_tags("[size=14]hello[/size]", tags)
         assert result == "hello"
 
+    def test_star_list_does_not_cross_newline(self) -> None:
+        """Ensure [*] items don't absorb content across newline boundaries."""
+        tags = {
+            "star_list": TagDef(
+                pattern=r"\[\*\][ \t]*(.*?)(?=\[\*\]|\[#\]|\n|\Z)",
+                replace="- {1}\n",
+            ),
+        }
+        text = "[*] First item.\n[u]Not a list item.[/u]\n[*] Second item."
+        result = apply_regex_tags(text, tags)
+        # The [u] line must NOT be absorbed into the first list item
+        assert "[u]Not a list item.[/u]" in result
+        assert result.startswith("- First item.\n")
+        assert "- Second item.\n" in result
+
 
 class TestSubPattern:
     """Test ``sub_pattern``/``sub_replace`` secondary regex within matches."""
@@ -773,5 +788,51 @@ class TestDistribute:
         tags = {"b": TagDef(template="**{content}**", distribute=True)}
         content = "First paragraph\n\n- list item\n\nSecond paragraph"
         nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
-        expected = "**First paragraph**\n\n**- list item**\n\n**Second paragraph**"
+        expected = "**First paragraph**\n\n- **list item**\n\n**Second paragraph**"
         assert transform(nodes, tags) == expected
+
+    def test_distribute_list_item_single_newline(self) -> None:
+        """Distribute bold across title and list item separated by single newline."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        content = "Title\n- item"
+        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
+        expected = "**Title**\n- **item**"
+        assert transform(nodes, tags) == expected
+
+    def test_distribute_ordered_list_item(self) -> None:
+        """Distribute bold across title and ordered list item."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        content = "Title\n1. item"
+        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
+        expected = "**Title**\n1. **item**"
+        assert transform(nodes, tags) == expected
+
+    def test_distribute_multiple_list_items(self) -> None:
+        """Distribute bold across multiple list items."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        content = "- a\n- b"
+        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
+        expected = "- **a**\n- **b**"
+        assert transform(nodes, tags) == expected
+
+    def test_distribute_mixed_list_and_paragraph(self) -> None:
+        """Distribute bold across text, list item, and paragraph."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        content = "text\n- item\n\npara"
+        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
+        expected = "**text**\n- **item**\n\n**para**"
+        assert transform(nodes, tags) == expected
+
+
+class TestTagDefRawField:
+    """Verify TagDef has a raw field."""
+
+    def test_default_false(self) -> None:
+        """Default raw to False."""
+        tag = TagDef(template="{content}")
+        assert tag.raw is False
+
+    def test_raw_true(self) -> None:
+        """Accept raw=True."""
+        tag = TagDef(template="`{content}`", raw=True)
+        assert tag.raw is True

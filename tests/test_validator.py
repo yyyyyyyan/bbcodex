@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from bbcodex import BBCode
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.emit import emit_bbcode
 from bbcodex.parser import parse, RecoveryInfo
@@ -300,3 +301,55 @@ class TestRecoveryInfo:
         """Parse without callback does not raise."""
         result = parse("[b]text")
         assert len(result) == 1
+
+
+class TestValidateSelfClosingListItems:
+    """Validate self-closing list item tags produce no false positives."""
+
+    def test_star_items_with_self_closing(self) -> None:
+        """Report no issues for ``[*]`` items when marked self-closing."""
+        issues = validate("[*]item1[*]item2", tags={}, self_closing_tags={"*"})
+        assert issues == []
+
+    def test_hash_items_with_self_closing(self) -> None:
+        """Report no issues for ``[#]`` items when marked self-closing."""
+        issues = validate("[#]item1[#]item2", tags={}, self_closing_tags={"#"})
+        assert issues == []
+
+    def test_red_profile_star_items(self) -> None:
+        """Report no issues for ``[*]`` items using red profile."""
+        bb = BBCode(profile="red")
+        issues = bb.validate("[*]item1[*]item2")
+        assert issues == []
+
+    def test_phpbb_profile_star_items_in_list(self) -> None:
+        """Report no issues for ``[*]`` items inside ``[list]`` using phpbb profile."""
+        bb = BBCode(profile="phpbb")
+        issues = bb.validate("[list][*]item1[*]item2[/list]")
+        assert issues == []
+
+
+class TestValidateRawTags:
+    """Validate that content inside raw tags does not trigger false positives."""
+
+    _CODE = TagDef(
+        template="`{content}`", template_block="```\n{content}\n```", raw=True
+    )
+
+    def test_brackets_inside_raw_tag_no_issues(self) -> None:
+        """Report no issues for bracket text inside raw tag."""
+        issues = validate(
+            "[code][MP3 / 320][/code]",
+            tags={"code": self._CODE},
+            raw_tags={"code"},
+        )
+        assert issues == []
+
+    def test_nested_bbcode_inside_raw_tag_no_issues(self) -> None:
+        """Report no issues for BBCode-like text inside raw tag."""
+        issues = validate(
+            "[code][b]bold[/b][/code]",
+            tags={"code": self._CODE, "b": _B},
+            raw_tags={"code"},
+        )
+        assert issues == []

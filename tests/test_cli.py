@@ -40,8 +40,16 @@ class TestConvert:
         src.write_text("[b]test[/b]", encoding="utf-8")
         result = runner.invoke(app, ["convert", str(src), "-o", str(dst)])
         assert result.exit_code == 0
-        assert result.output == ""
         assert dst.read_text(encoding="utf-8") == "**test**"
+        assert "\u2713" in result.output
+        assert f"Wrote {dst}" in result.output
+
+    def test_stdout_no_success_message(self) -> None:
+        """No success message when writing to stdout (no ``-o``)."""
+        result = runner.invoke(app, ["convert"], input="[b]hello[/b]")
+        assert result.exit_code == 0
+        assert "\u2713" not in result.output
+        assert "Wrote" not in result.output
 
     def test_profile_flag(self) -> None:
         """Convert with an explicit ``--profile``."""
@@ -132,6 +140,25 @@ class TestValidate:
         result = runner.invoke(app, ["validate", str(src)])
         assert result.exit_code == 1
         assert "broken.bbcode" in result.output
+
+    def test_verbose_shows_source_line(self) -> None:
+        """Show source line text when ``--verbose`` is passed."""
+        result = runner.invoke(app, ["validate", "--verbose"], input="[b]unclosed")
+        assert result.exit_code == 1
+        assert "[b]unclosed" in result.output
+
+    def test_verbose_multiline_shows_correct_line(self) -> None:
+        """Show correct source line for each issue in multi-line input."""
+        result = runner.invoke(app, ["validate", "-v"], input="[b]first\n[i]second")
+        assert result.exit_code == 1
+        assert "[b]first" in result.output
+        assert "[i]second" in result.output
+
+    def test_no_verbose_hides_source_line(self) -> None:
+        """Omit source line text without ``--verbose``."""
+        result = runner.invoke(app, ["validate"], input="[b]unclosed")
+        assert result.exit_code == 1
+        assert "[b]unclosed" not in result.output
 
 
 class TestFix:

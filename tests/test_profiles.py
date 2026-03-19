@@ -631,6 +631,7 @@ class TestResolvedProfile:
         rp = ResolvedProfile(
             tags=types.MappingProxyType({}),
             self_closing_tags=frozenset(),
+            raw_tags=frozenset(),
             unknown_tags="passthrough",
         )
         with pytest.raises(AttributeError):
@@ -827,6 +828,17 @@ class TestBuiltinProfilesAndPresets:
         """Verify hr is in self_closing_tags for common profile."""
         profile = load_profile("common", [])
         assert "hr" in profile.self_closing_tags
+
+    def test_common_profile_code_is_raw(self) -> None:
+        """Verify common profile marks [code] as raw."""
+        profile = load_profile("common", [])
+        assert "code" in profile.raw_tags
+
+    def test_red_profile_php_is_raw(self) -> None:
+        """Verify red profile marks [php] as raw."""
+        profile = load_profile("red", [])
+        assert "php" in profile.raw_tags
+        assert "code" in profile.raw_tags
 
     def test_preset_missing_layer_raises_preset_error(
         self,

@@ -39,9 +39,11 @@ template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</detai
 
 [tags.pre]
 template = "```\n{content}\n```"
+raw = true
 
 [tags.plain]
 template = "{content}"
+raw = true
 
 # No-trigger (same as plain)
 [tags.n]
@@ -62,11 +64,11 @@ template_no_attr = "<details><summary>Mature content</summary>\n\n{content}\n\n<
 
 # Inline lists (Gazelle-specific, no wrapper tag) — regex
 [tags.star_list]
-pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\[#\]|\n\n|\Z)'
+pattern = '\[\*\][ \t]*(.*?)(?=\[\*\]|\[#\]|\n|\Z)'
 replace = "- {1}\n"
 
 [tags.hash_list]
-pattern = '\[#\]\s*(.*?)(?=\[\*\]|\[#\]|\n\n|\Z)'
+pattern = '\[#\][ \t]*(.*?)(?=\[\*\]|\[#\]|\n|\Z)'
 replace = "1. {1}\n"
 
 # Entity links (render as plain text or markdown links)
@@ -105,3 +107,4 @@ template = "$${content}$$"
 [tags.code]
 template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
+raw = true

@@ -217,6 +217,20 @@ def _offset_to_line(text: str, offset: int) -> int:
     return text[:offset].count("\n") + 1
 
 
+def _offset_to_source_line(text: str, offset: int) -> str:
+    """Extract the full source line containing the given offset.
+
+    :param text: The source text.
+    :param offset: Character offset.
+    :returns: The stripped line text.
+    """
+    line_start = text.rfind("\n", 0, offset) + 1
+    line_end = text.find("\n", offset)
+    if line_end == -1:
+        line_end = len(text)
+    return text[line_start:line_end].strip()
+
+
 @app.command()
 def convert(
     file: Annotated[
@@ -265,6 +279,14 @@ def convert(
         _handle_error(exc)
     else:
         _write_output(result, output)
+        if output is not None:
+            err_console.print(
+                Text.assemble(
+                    ("\u2713 ", "green"),
+                    ("Wrote ", ""),
+                    (str(output), ""),
+                )
+            )
 
 
 @app.command()
@@ -281,6 +303,10 @@ def validate(
         Path | None,
         typer.Option("--profile-dir", help="Extra directory to search for profiles."),
     ] = None,
+    verbose: Annotated[
+        bool,
+        typer.Option("--verbose", "-v", help="Show the source line for each issue."),
+    ] = False,
 ) -> None:
     """Validate BBCode and report issues."""
     effective_profile, effective_preset, effective_unknown, dirs = _resolve_settings(
@@ -311,6 +337,9 @@ def validate(
                         (issue.message, ""),
                     )
                 )
+                if verbose:
+                    source_line = _offset_to_source_line(text, issue.position)
+                    err_console.print(Text.assemble(("  ", ""), (source_line, "dim")))
             count = len(issues)
             noun = "issue" if count == 1 else "issues"
             err_console.print(

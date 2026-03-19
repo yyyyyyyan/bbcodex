@@ -17,6 +17,7 @@ UnknownTagStrategy = Literal["passthrough", "strip", "error"]
 _NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _ATTR_KEY_RE = re.compile(r"\{attr\.([^}]+)\}")
+_LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 
 
 @dataclass(frozen=True, slots=True)
@@ -50,6 +51,9 @@ class TagDef:
     :param distribute: When ``True``, split multi-block content on paragraph
         boundaries and apply the template to each segment independently.
         Takes priority over ``template_block``.
+    :param raw: When ``True``, the tag's content is not parsed as BBCode.
+        The tokenizer treats everything between the open and close tag as
+        literal text. Useful for code blocks (``[code]``, ``[php]``).
     """
 
     template: str | None = None
@@ -64,6 +68,7 @@ class TagDef:
     self_closing: bool = False
     content_prefix: str | None = None
     distribute: bool = False
+    raw: bool = False
 
 
 def parse_attrs(raw: str) -> dict[str, str]:
@@ -305,17 +310,27 @@ def _transform_tag(
         if selected is None:
             return _handle_unknown(node, content, unknown_tags)
 
-        if tag_def.distribute and "\n\n" in content:
-            base = (
-                tag_def.template_with_attr or tag_def.template
-                if node.attr is not None
-                else tag_def.template_no_attr or tag_def.template
-            )
-            if base is not None:
-                segments = [s for s in re.split(r"\n\n+", content) if s]
-                return "\n\n".join(
-                    _substitute(base, seg, node.attr) for seg in segments
+        if tag_def.distribute and "\n" in content:
+            has_list = bool(_LIST_ITEM_RE.search(content))
+            if has_list:
+                base = (
+                    tag_def.template_with_attr or tag_def.template
+                    if node.attr is not None
+                    else tag_def.template_no_attr or tag_def.template
                 )
+                if base is not None:
+                    return _distribute_across_lines(base, content, node.attr)
+            elif "\n\n" in content:
+                base = (
+                    tag_def.template_with_attr or tag_def.template
+                    if node.attr is not None
+                    else tag_def.template_no_attr or tag_def.template
+                )
+                if base is not None:
+                    segments = [s for s in re.split(r"\n\n+", content) if s]
+                    return "\n\n".join(
+                        _substitute(base, seg, node.attr) for seg in segments
+                    )
 
         if tag_def.content_prefix is not None:
             content = _apply_prefix(content, tag_def.content_prefix)
@@ -323,6 +338,39 @@ def _transform_tag(
         return _substitute(selected, content, node.attr)
 
     return _handle_unknown(node, content, unknown_tags)
+
+
+def _distribute_across_lines(
+    template: str,
+    content: str,
+    attr: str | None,
+) -> str:
+    """Distribute a template across individual lines, respecting list markers.
+
+    For lines that start with a list marker (``- `` or ``1. ``), the template
+    wraps only the text after the marker so the marker remains at the start of
+    the line and Markdown recognises the list item.
+
+    :param template: The template string with ``{content}`` placeholder.
+    :param content: The raw content potentially containing list items.
+    :param attr: The tag attribute value (may be ``None``).
+    :returns: Content with the template distributed across each line.
+    """
+    lines = content.split("\n")
+    result: list[str] = []
+    list_marker_re = re.compile(r"^(- |\d+\. )")
+    for line in lines:
+        if not line:
+            result.append("")
+            continue
+        m = list_marker_re.match(line)
+        if m:
+            marker = m.group(1)
+            rest = line[m.end() :]
+            result.append(marker + _substitute(template, rest, attr))
+        else:
+            result.append(_substitute(template, line, attr))
+    return "\n".join(result)
 
 
 def _select_template(

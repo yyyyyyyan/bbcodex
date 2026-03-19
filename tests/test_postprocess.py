@@ -8,6 +8,18 @@ from bbcodex.postprocess import normalize_block_spacing
 class TestNormalizeBlockSpacing:
     """Normalize blank lines around block-level Markdown elements."""
 
+    def test_single_newline_becomes_paragraph_break(self) -> None:
+        """Insert blank line between consecutive non-blank lines."""
+        text = "line one\nline two\nline three"
+        result = normalize_block_spacing(text)
+        assert result == "line one\n\nline two\n\nline three"
+
+    def test_existing_blank_line_preserved(self) -> None:
+        """Do not double existing blank lines."""
+        text = "line one\n\nline two"
+        result = normalize_block_spacing(text)
+        assert result == "line one\n\nline two"
+
     def test_heading_gets_blank_lines(self) -> None:
         """Insert blank lines before and after headings."""
         text = "paragraph\n# Heading\nparagraph"
@@ -21,11 +33,10 @@ class TestNormalizeBlockSpacing:
         assert result == "paragraph\n\n```\ncode\n```\n\nparagraph"
 
     def test_code_block_content_preserved(self) -> None:
-        """Preserve leading whitespace inside fenced code blocks."""
+        """Preserve content inside fenced code blocks without inserting blanks."""
         text = "```\n    indented\n  also indented\n```"
         result = normalize_block_spacing(text)
-        assert "    indented" in result
-        assert "  also indented" in result
+        assert "    indented\n  also indented" in result
 
     def test_blockquote_gets_blank_line_before(self) -> None:
         """Insert blank line before blockquote."""
@@ -38,6 +49,12 @@ class TestNormalizeBlockSpacing:
         text = "> quote\nparagraph"
         result = normalize_block_spacing(text)
         assert result == "> quote\n\nparagraph"
+
+    def test_consecutive_blockquote_lines_no_extra_blank(self) -> None:
+        """Do not insert blank lines between consecutive blockquote lines."""
+        text = "> line 1\n> line 2\n> line 3"
+        result = normalize_block_spacing(text)
+        assert result == "> line 1\n> line 2\n> line 3"
 
     def test_html_block_gets_blank_lines(self) -> None:
         """Insert blank lines around HTML detail blocks."""
@@ -62,19 +79,20 @@ class TestNormalizeBlockSpacing:
         """Preserve leading whitespace from non-code lines."""
         text = "    some text\n  more text"
         result = normalize_block_spacing(text)
-        assert result == "    some text\n  more text"
+        assert "    some text" in result
+        assert "  more text" in result
 
     def test_strips_trailing_whitespace(self) -> None:
         """Strip trailing whitespace from all lines."""
         text = "some text   \nmore text  "
         result = normalize_block_spacing(text)
-        assert result == "some text\nmore text"
+        assert result == "some text\n\nmore text"
 
     def test_collapses_excess_blank_lines(self) -> None:
-        """Collapse 3+ consecutive blank lines to 2."""
+        """Collapse multiple consecutive blank lines to one."""
         text = "a\n\n\n\n\nb"
         result = normalize_block_spacing(text)
-        assert result == "a\n\n\nb"
+        assert result == "a\n\nb"
 
     def test_empty_input(self) -> None:
         """Return empty string for empty input."""
@@ -117,6 +135,12 @@ class TestNormalizeBlockSpacing:
         text = "```\n  code with trailing   \n```"
         result = normalize_block_spacing(text)
         assert "  code with trailing   " in result
+
+    def test_bold_inside_fenced_code_not_separated(self) -> None:
+        """Do not insert blank lines inside fenced code blocks."""
+        text = "```\n**bold**\n```"
+        result = normalize_block_spacing(text)
+        assert result == "```\n**bold**\n```"
 
     def test_indented_fence_inside_code_block(self) -> None:
         """Do not close fence on indented fence marker inside code block."""
