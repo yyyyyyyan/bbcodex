@@ -467,7 +467,7 @@ class TestTagsProperty:
         """Verify tags mapping is read-only."""
         bb = BBCode()
         with pytest.raises(TypeError):
-            bb.tags["x"] = TagDef(template="nope")  # type: ignore[index]
+            bb.tags["x"] = TagDef(template="nope")  # ty: ignore[invalid-assignment]
 
     def test_reflects_extra_tags(self) -> None:
         """Verify tags property includes ``extra_tags``."""

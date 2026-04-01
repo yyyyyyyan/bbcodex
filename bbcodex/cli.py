@@ -10,7 +10,7 @@ import os
 import sys
 import tomllib
 from pathlib import Path
-from typing import Annotated, Any, cast, TYPE_CHECKING
+from typing import Annotated, Any, cast, NoReturn, TYPE_CHECKING
 
 try:
     import typer
@@ -191,7 +191,7 @@ def _resolve_settings(
     )
 
 
-def _handle_error(err: BBCodexError) -> None:
+def _handle_error(err: BBCodexError) -> NoReturn:
     """Print a formatted error message to stderr and exit.
 
     :param err: The exception to report.
@@ -552,7 +552,6 @@ def _find_profile_or_preset(name: str, dirs: list[Path]) -> tuple[Path, bool]:
         if preset_path.is_file():
             return preset_path, True
         _handle_error(ProfileNotFoundError(name))
-        return preset_path, False  # unreachable, satisfies mypy
 
 
 def _print_profile_metadata(
@@ -628,7 +627,6 @@ def profiles_show(
             tags = dict(converter.tags)
     except BBCodexError as exc:
         _handle_error(exc)
-        return  # unreachable
 
     table = Table(box=None, show_header=True, pad_edge=False)
     table.add_column("Name", style="cyan")

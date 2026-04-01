@@ -7,7 +7,7 @@ format:
 	uv run --active ruff format bbcodex/ tests/
 
 typecheck:
-	uv run --active mypy bbcodex/
+	uv run --active ty check bbcodex/ tests/
 
 test:
 	uv run --active pytest -r a --cov -v

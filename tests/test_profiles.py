@@ -635,7 +635,7 @@ class TestResolvedProfile:
             unknown_tags="passthrough",
         )
         with pytest.raises(AttributeError):
-            rp.unknown_tags = "strip"  # type: ignore[misc]
+            rp.unknown_tags = "strip"  # ty: ignore[invalid-assignment]
 
 
 # --- Layer field validation ---

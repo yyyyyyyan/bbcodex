@@ -86,19 +86,19 @@ class TestFrozen:
         """Reject assignment to TextNode fields."""
         node = TextNode("hello", 0)
         with pytest.raises(dataclasses.FrozenInstanceError):
-            node.text = "bye"  # type: ignore[misc]
+            node.text = "bye"  # ty: ignore[invalid-assignment]
 
     def test_tag_node_name_frozen(self) -> None:
         """Reject assignment to TagNode.name."""
         node = TagNode("b", None, (), position=0)
         with pytest.raises(dataclasses.FrozenInstanceError):
-            node.name = "i"  # type: ignore[misc]
+            node.name = "i"  # ty: ignore[invalid-assignment]
 
     def test_tag_node_children_frozen(self) -> None:
         """Reject assignment to TagNode.children."""
         node = TagNode("b", None, (), position=0)
         with pytest.raises(dataclasses.FrozenInstanceError):
-            node.children = (TextNode("x", 0),)  # type: ignore[misc]
+            node.children = (TextNode("x", 0),)  # ty: ignore[invalid-assignment]
 
 
 class TestNesting:

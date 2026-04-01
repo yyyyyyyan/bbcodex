@@ -100,8 +100,8 @@ indent-style = "space"
 skip-magic-trailing-comma = false
 line-ending = "lf"
 
-[tool.mypy]
-strict = true
+[tool.ty.rules]
+"all" = "error"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
@@ -124,10 +124,10 @@ check-class-attributes = false
 
 [dependency-groups]
 dev = [
-    "mypy>=1.19.1",
     "pre-commit>=4.5.1",
     "pydoclint>=0.8.3",
     "pytest>=9.0.2",
     "pytest-cov>=7.0.0",
     "ruff>=0.15.5",
+    "ty>=0.0.27",
 ]
