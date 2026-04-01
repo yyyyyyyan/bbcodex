@@ -61,6 +61,48 @@ _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
 
 
+def _complete_profile(
+    ctx: Any,  # noqa: ARG001
+    args: list[str],  # noqa: ARG001
+    incomplete: str,  # noqa: ARG001
+) -> list[str]:
+    """Return profile names for shell completion.
+
+    Discover profiles from built-in and user config directories.
+
+    :param ctx: Click context (unused).
+    :param args: Previously supplied arguments (unused).
+    :param incomplete: Partial value being completed (filtered by Typer).
+    :returns: List of available profile names.
+    """
+    try:
+        dirs = _build_profile_dirs(None)
+        search_dirs = [*dirs, _builtin_profiles_path()]
+        return list(_discover_toml_files(search_dirs))
+    except OSError:
+        return []
+
+
+def _complete_preset(
+    ctx: Any,  # noqa: ARG001
+    args: list[str],  # noqa: ARG001
+    incomplete: str,  # noqa: ARG001
+) -> list[str]:
+    """Return preset names for shell completion.
+
+    Discover presets from the built-in presets directory.
+
+    :param ctx: Click context (unused).
+    :param args: Previously supplied arguments (unused).
+    :param incomplete: Partial value being completed (filtered by Typer).
+    :returns: List of available preset names.
+    """
+    try:
+        return list(_discover_toml_files([_builtin_presets_path()]))
+    except OSError:
+        return []
+
+
 def _load_user_config() -> dict[str, Any]:
     """Load user configuration from ``~/.config/bbcodex/config.toml``.
 
@@ -243,11 +285,15 @@ def convert(
     ] = None,
     profile: Annotated[
         str | None,
-        typer.Option("--profile", help="BBCode profile name."),
+        typer.Option(
+            "--profile", help="BBCode profile name.", autocompletion=_complete_profile
+        ),
     ] = None,
     preset: Annotated[
         str | None,
-        typer.Option("--preset", help="Markdown preset name."),
+        typer.Option(
+            "--preset", help="Markdown preset name.", autocompletion=_complete_preset
+        ),
     ] = None,
     unknown_tags: Annotated[
         str | None,
@@ -258,7 +304,12 @@ def convert(
     ] = None,
     profile_dir: Annotated[
         Path | None,
-        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+        typer.Option(
+            "--profile-dir",
+            help="Extra directory to search for profiles.",
+            file_okay=False,
+            dir_okay=True,
+        ),
     ] = None,
 ) -> None:
     """Convert BBCode to Markdown."""
@@ -297,11 +348,18 @@ def validate(
     ] = None,
     profile: Annotated[
         str | None,
-        typer.Option("--profile", help="BBCode profile name."),
+        typer.Option(
+            "--profile", help="BBCode profile name.", autocompletion=_complete_profile
+        ),
     ] = None,
     profile_dir: Annotated[
         Path | None,
-        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+        typer.Option(
+            "--profile-dir",
+            help="Extra directory to search for profiles.",
+            file_okay=False,
+            dir_okay=True,
+        ),
     ] = None,
     verbose: Annotated[
         bool,
@@ -372,11 +430,18 @@ def fix(
     ] = False,
     profile: Annotated[
         str | None,
-        typer.Option("--profile", help="BBCode profile name."),
+        typer.Option(
+            "--profile", help="BBCode profile name.", autocompletion=_complete_profile
+        ),
     ] = None,
     profile_dir: Annotated[
         Path | None,
-        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+        typer.Option(
+            "--profile-dir",
+            help="Extra directory to search for profiles.",
+            file_okay=False,
+            dir_okay=True,
+        ),
     ] = None,
 ) -> None:
     """Fix structural issues in BBCode."""
@@ -489,7 +554,12 @@ def _read_description(path: Path) -> str:
 def profiles_list(
     profile_dir: Annotated[
         Path | None,
-        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+        typer.Option(
+            "--profile-dir",
+            help="Extra directory to search for profiles.",
+            file_okay=False,
+            dir_okay=True,
+        ),
     ] = None,
 ) -> None:
     """List available profiles and presets."""
@@ -606,7 +676,12 @@ def profiles_show(
     name: Annotated[str, typer.Argument(help="Profile or preset name.")],
     profile_dir: Annotated[
         Path | None,
-        typer.Option("--profile-dir", help="Extra directory to search for profiles."),
+        typer.Option(
+            "--profile-dir",
+            help="Extra directory to search for profiles.",
+            file_okay=False,
+            dir_okay=True,
+        ),
     ] = None,
 ) -> None:
     """Show details of a profile or preset."""

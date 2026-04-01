@@ -6,7 +6,8 @@ from typing import TYPE_CHECKING
 
 from typer.testing import CliRunner
 
-from bbcodex.cli import app
+import bbcodex.cli
+from bbcodex.cli import _complete_preset, _complete_profile, app
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -369,6 +370,75 @@ class TestErrorPaths:
         )
         assert result.exit_code == 1
         assert "Error" in result.output
+
+
+class TestCompletion:
+    """Test shell completion callbacks."""
+
+    def test_complete_profile_returns_builtin_names(self) -> None:
+        """Return built-in profile names."""
+        results = _complete_profile(None, [], "")
+        assert "common" in results
+        assert "phpbb" in results
+        assert "xenforo" in results
+
+    def test_complete_profile_includes_user_profiles(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Include user config profiles in completion."""
+        profiles_dir = tmp_path / "bbcodex" / "profiles"
+        profiles_dir.mkdir(parents=True)
+        (profiles_dir / "myprofile.toml").write_text(
+            '[tags.b]\ntemplate = "**{content}**"\n', encoding="utf-8"
+        )
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+
+        results = _complete_profile(None, [], "")
+        assert "myprofile" in results
+        assert "common" in results
+
+    def test_complete_preset_returns_builtin_names(self) -> None:
+        """Return built-in preset names."""
+        results = _complete_preset(None, [], "")
+        assert "gfm" in results
+        assert "commonmark" in results
+        assert "reddit" in results
+
+    def test_complete_profile_with_nonexistent_config_dir(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Return builtins when user config directory does not exist."""
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "nonexistent"))
+
+        results = _complete_profile(None, [], "")
+        assert isinstance(results, list)
+        assert "common" in results
+
+    def test_complete_profile_returns_empty_on_oserror(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Return empty list when profile discovery raises OSError."""
+
+        def raise_oserror(dirs: list[Path]) -> dict[str, Path]:
+            raise OSError("simulated filesystem error")
+
+        monkeypatch.setattr(bbcodex.cli, "_discover_toml_files", raise_oserror)
+
+        results = _complete_profile(None, [], "")
+        assert results == []
+
+    def test_complete_preset_returns_empty_on_oserror(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Return empty list when preset discovery raises OSError."""
+
+        def raise_oserror(dirs: list[Path]) -> dict[str, Path]:
+            raise OSError("simulated filesystem error")
+
+        monkeypatch.setattr(bbcodex.cli, "_discover_toml_files", raise_oserror)
+
+        results = _complete_preset(None, [], "")
+        assert results == []
 
 
 class TestNoColor:
