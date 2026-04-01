@@ -160,18 +160,30 @@ class BBCode:
         )
         object.__setattr__(self, "_config", config)
 
-    def with_tags(self, **tags: TagDef) -> BBCode:
+    def with_tags(
+        self, tags: dict[str, TagDef] | None = None, /, **kw_tags: TagDef
+    ) -> BBCode:
         r"""Derive a new instance with additional or overridden tags.
 
         Return a new ``BBCode`` instance whose tag set is the union of
-        this instance's tags and the provided ``tags``. Where names
-        overlap, the new definitions win. The original instance is never
-        mutated.
+        this instance's tags and the provided tag definitions. Where
+        names overlap, the new definitions win. The original instance
+        is never mutated.
 
-        :param \**tags: Tag definitions to add or override.
+        Tag names that are not valid Python identifiers (e.g. ``*``,
+        ``#``) can be passed via the ``tags`` dict. When both ``tags``
+        and keyword arguments are provided, keyword arguments take
+        precedence on name collisions.
+
+        :param tags: Tag definitions to add or override (accepts any
+            tag name, including non-identifier names like ``*``).
+        :param \**kw_tags: Tag definitions to add or override (tag
+            names must be valid Python identifiers).
         :returns: A new ``BBCode`` instance with the merged tags.
         """
-        merged = _merge_tags(dict(self._config.tags), tags)
+        all_tags = dict(tags) if tags else {}
+        all_tags.update(kw_tags)
+        merged = _merge_tags(dict(self._config.tags), all_tags)
         self_closing = _compute_self_closing(merged)
         raw = _compute_raw_tags(merged)
 

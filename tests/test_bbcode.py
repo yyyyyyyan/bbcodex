@@ -382,6 +382,31 @@ class TestWithTags:
         with pytest.raises(UnknownTagError):
             custom.convert("[foo]bar[/foo]")
 
+    def test_dict_with_non_identifier_tag_name(self) -> None:
+        """Accept non-identifier tag names via the dict parameter."""
+        custom = BBCode().with_tags({"*": TagDef(template="- {content}")})
+        assert "*" in custom.tags
+        assert custom.convert("[*]item[/*]") == "- item"
+
+    def test_dict_and_kwargs_merged(self) -> None:
+        """Merge dict and kwargs, with kwargs winning on overlap."""
+        custom = BBCode().with_tags(
+            {"x": TagDef(template="DICT"), "y": TagDef(template="DICT")},
+            x=TagDef(template="KWARG"),
+        )
+        assert custom.convert("[x]a[/x]") == "KWARG"
+        assert custom.convert("[y]a[/y]") == "DICT"
+
+    def test_dict_none_default(self) -> None:
+        """Pass tags=None explicitly (same as omitting it)."""
+        custom = BBCode().with_tags(None, x=TagDef(template="[{content}]"))
+        assert "x" in custom.tags
+
+    def test_dict_only(self) -> None:
+        """Pass only the dict parameter with no kwargs."""
+        custom = BBCode().with_tags({"z": TagDef(template="Z:{content}")})
+        assert custom.convert("[z]hi[/z]") == "Z:hi"
+
 
 class TestValidate:
     """Test the validate() method."""
