@@ -215,6 +215,7 @@ class BBCode:
         :param text: The BBCode source text.
         :returns: A list of validation issues sorted by position.
         """
+        text = apply_regex_tags(text, self._config.tags_dict)
         validator_strategy: Literal["passthrough", "error"] = (
             "passthrough"
             if self._config.unknown_tags in ("passthrough", "strip")
@@ -239,6 +240,7 @@ class BBCode:
         :param text: The BBCode source text.
         :returns: The fixed BBCode text.
         """
+        text = apply_regex_tags(text, self._config.tags_dict)
         return _validator_fix(
             text, self._config.self_closing_set, raw_tags=self._config.raw_set
         )

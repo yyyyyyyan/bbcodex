@@ -412,6 +412,18 @@ class TestValidate:
         issues = BBCode(unknown_tags="strip").validate("[foo]x[/foo]")
         assert all(issue.tag != "foo" for issue in issues)
 
+    def test_no_false_positives_for_regex_markers(self) -> None:
+        """Return no issues for regex-handled list markers."""
+        bb = BBCode(profile="common", unknown_tags="error")
+        issues = bb.validate("[list][*]item one[*]item two[/list]")
+        assert issues == []
+
+    def test_no_false_positives_for_gazelle_markers(self) -> None:
+        """Return no issues for gazelle star/hash list markers."""
+        bb = BBCode(profile="gazelle", unknown_tags="error")
+        issues = bb.validate("[*]item one\n[*]item two")
+        assert issues == []
+
 
 class TestFix:
     """Test the fix() method."""
@@ -432,6 +444,16 @@ class TestFix:
     def test_already_valid(self) -> None:
         """Return valid BBCode unchanged."""
         assert BBCode().fix("[b]text[/b]") == "[b]text[/b]"
+
+    def test_no_mangling_of_regex_markers(self) -> None:
+        """Run regex preprocessing before fixing."""
+        bb = BBCode(profile="common")
+        text = "[list][*]a[*]b[/list]"
+        result = bb.fix(text)
+        assert "[list]" not in result
+        assert "[*]" not in result
+        assert "- a\n" in result
+        assert "- b\n" in result
 
 
 class TestTagsProperty:
