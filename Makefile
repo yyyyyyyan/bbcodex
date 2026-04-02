@@ -1,4 +1,4 @@
-.PHONY: lint format typecheck test check pre-commit
+.PHONY: lint format typecheck test check pre-commit docs docs-serve
 
 lint:
 	uv run --active ruff check bbcodex/ tests/
@@ -16,3 +16,9 @@ pre-commit:
 	uv run --active pre-commit run --all-files
 
 check: pre-commit typecheck test
+
+docs:
+	uv run --group docs --active mkdocs build --strict
+
+docs-serve:
+	uv run --group docs --active mkdocs serve

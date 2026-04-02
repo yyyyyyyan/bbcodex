@@ -1,0 +1,69 @@
+# Configuration
+
+bbcodex can be configured through a TOML configuration file and environment
+variables. Configuration sets defaults for the CLI --- the Python library
+accepts all options directly via constructor parameters.
+
+## Configuration file
+
+Create a configuration file at:
+
+```
+~/.config/bbcodex/config.toml
+```
+
+If `XDG_CONFIG_HOME` is set, the config file is read from:
+
+```
+$XDG_CONFIG_HOME/bbcodex/config.toml
+```
+
+### Available settings
+
+```toml
+# Default profile (used when --profile is not specified)
+default_profile = "common"
+
+# Default Markdown preset (used when --preset is not specified)
+default_preset = "gfm"
+
+# How to handle unknown tags: "passthrough", "strip", or "error"
+unknown_tags = "passthrough"
+```
+
+All settings are optional. CLI flags always take precedence over the
+configuration file.
+
+## Custom profile directory
+
+Place custom profiles in:
+
+```
+~/.config/bbcodex/profiles/
+```
+
+Profiles in this directory are automatically discovered and can be used by
+name, just like built-in profiles.
+
+You can also specify an additional profile directory with `--profile-dir`:
+
+```bash
+bbcodex convert --profile myprofile --profile-dir ./my-profiles input.bbcode
+```
+
+### Profile search order
+
+When resolving a profile name, bbcodex searches directories in this order:
+
+1. `--profile-dir` (CLI flag, highest priority)
+2. `~/.config/bbcodex/profiles/` (user config directory)
+3. Built-in profiles (bundled with bbcodex)
+
+The first match wins.
+
+## Environment variables
+
+| Variable | Description |
+|----------|-------------|
+| `XDG_CONFIG_HOME` | Override the default config directory (`~/.config`) |
+| `NO_COLOR` | Disable colored CLI output (any value) |

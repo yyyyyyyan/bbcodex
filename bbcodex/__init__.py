@@ -177,7 +177,7 @@ class BBCode:
 
         :param tags: Tag definitions to add or override (accepts any
             tag name, including non-identifier names like ``*``).
-        :param \**kw_tags: Tag definitions to add or override (tag
+        :param **kw_tags: Tag definitions to add or override (tag
             names must be valid Python identifiers).
         :returns: A new ``BBCode`` instance with the merged tags.
         """
