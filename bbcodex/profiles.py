@@ -383,7 +383,7 @@ def _validate_string_list(data: dict[str, Any], key: str) -> list[str]:
             f"'{key}' must be a list of strings, got {type(value).__name__}: {value!r}"
         )
         raise TypeError(msg)
-    return value
+    return cast("list[str]", value)
 
 
 def _validate_unknown_tags(value: object) -> UnknownTagStrategy:

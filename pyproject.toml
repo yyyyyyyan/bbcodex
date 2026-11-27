@@ -156,4 +156,5 @@ docs = [
     "mkdocstrings[python]>=1.0.3",
     "mkdocs-autorefs>=1.4.4",
     "mkdocs-git-revision-date-localized-plugin>=1.5.1",
+    "rumdl>=0.3.5",
 ]

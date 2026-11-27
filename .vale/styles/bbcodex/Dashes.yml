@@ -1,0 +1,8 @@
+extends: existence
+message: "No dash asides ('%s'). Use a comma, a colon, parentheses, or two sentences."
+level: error
+nonword: true
+tokens:
+  - '—'
+  - '\s–\s'
+  - '(?<=\S) -{2,3} (?=\S)'

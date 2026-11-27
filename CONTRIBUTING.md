@@ -51,6 +51,8 @@ make typecheck   # ty check
 make test        # pytest with coverage
 make pre-commit  # run all commit hooks, via prek (installed by uv sync)
 make pre-push    # run the pre-push hooks (ty, gitleaks over the full history)
+make docs-lint   # Vale and rumdl on the pages listed in DOCS_LINT_PATHS
+make docs-fmt    # rumdl fmt on the same pages
 make secrets     # scan the full history for secrets, as CI does
 ```
 

@@ -1,4 +1,4 @@
-.PHONY: lint format typecheck test check pre-commit pre-push secrets docs docs-serve
+.PHONY: lint format typecheck test check pre-commit pre-push secrets docs docs-fmt docs-lint docs-serve
 
 lint:
 	uv run --locked ruff check bbcodex/ tests/ scripts/
@@ -25,6 +25,21 @@ check: pre-commit typecheck test
 
 docs:
 	uv run --locked --group docs mkdocs build --strict
+
+DOCS_LINT_PATHS = docs/writing-standard.md docs/adr/0009-profiles-map-tags-to-roles.md
+VALE = .vale/bin/vale
+
+$(VALE): scripts/install_vale.sh
+	bash scripts/install_vale.sh --force
+	touch $(VALE)
+
+docs-fmt:
+	uv run --locked --group docs rumdl fmt $(DOCS_LINT_PATHS)
+
+docs-lint: $(VALE)
+	@for page in $(DOCS_LINT_PATHS); do test -f "$$page" || { echo "docs-lint: $$page does not exist" >&2; exit 1; }; done
+	uv run --locked --group docs rumdl check $(DOCS_LINT_PATHS)
+	$(VALE) $(DOCS_LINT_PATHS)
 
 docs-serve:
 	uv run --locked --group docs mkdocs serve

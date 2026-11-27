@@ -186,7 +186,9 @@ class BBCode:
         unknown_tags: UnknownTagStrategy | None = None,
         extra_tags: dict[str, TagDef] | None = None,
     ) -> None:
-        resolved_dirs = [Path(d) for d in profile_dirs] if profile_dirs else []
+        resolved_dirs = (
+            [Path(d) for d in profile_dirs] if profile_dirs is not None else []
+        )
 
         resolved_profile = load_profile(profile or "common", resolved_dirs)
 
@@ -240,7 +242,7 @@ class BBCode:
             names must be valid Python identifiers).
         :returns: A new ``BBCode`` instance with the merged tags.
         """
-        all_tags = dict(tags) if tags else {}
+        all_tags = dict(tags) if tags is not None else {}
         all_tags.update(kw_tags)
         merged = _merge_tags(
             dict(self._config.tags),

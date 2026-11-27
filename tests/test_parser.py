@@ -657,12 +657,13 @@ def _depth(nodes: tuple[Node, ...]) -> int:
     :returns: The number of nested tag levels along the first tag child.
     """
     depth = 0
+    current = nodes
     while True:
-        tags = [node for node in nodes if isinstance(node, TagNode)]
+        tags = [node for node in current if isinstance(node, TagNode)]
         if not tags:
             return depth
         depth += 1
-        nodes = tags[0].children
+        current = tags[0].children
 
 
 class TestNestingCap:

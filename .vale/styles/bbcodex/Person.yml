@@ -1,0 +1,11 @@
+extends: existence
+message: "'%s': address the reader as 'you' and name the project 'bbcodex'. No 'we', 'I', 'let's' or exclamation marks."
+level: error
+nonword: true
+tokens:
+  - '\b[Ww]e\b'
+  - "\\b[Ww]e'(?:re|ve|ll|d)\\b"
+  - '\b[Oo]ur\b'
+  - "\\b[Ll]et's\\b"
+  - '\bI\b(?!/O)'
+  - '\w!(?=\s|$)'

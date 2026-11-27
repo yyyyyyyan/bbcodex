@@ -1,0 +1,49 @@
+extends: existence
+message: "'%s' is filler or stock phrasing. Delete it or say the specific thing."
+level: error
+ignorecase: true
+tokens:
+  - delv(?:e|es|ing)
+  - leverag(?:e|es|ing)
+  - utiliz(?:e|es|ing)
+  - harness(?:es|ing)?
+  - streamlin(?:e|es|ed|ing)
+  - showcas(?:e|es|ing)
+  - underscor(?:es|ing)
+  - foster(?:s|ing)?
+  - empower(?:s|ing)?
+  - unlock(?:s|ing)?
+  - elevat(?:e|es|ing)
+  - tapestry
+  - testament
+  - pivotal
+  - crucial(?:ly)?
+  - vibrant
+  - meticulous(?:ly)?
+  - multifaceted
+  - game[- ]chang(?:er|ing)
+  - deep dive
+  - dive into
+  - under the hood
+  - at its core
+  - it(?:'s| is) worth (?:noting|mentioning)
+  - it(?:'s| is) important to (?:note|remember|understand)
+  - (?:please )?note that
+  - keep in mind
+  - needless to say
+  - as mentioned (?:above|earlier|before)
+  - in (?:conclusion|summary|short|essence)
+  - to (?:summarize|sum up|recap)
+  - when it comes to
+  - a (?:wide|broad|diverse) (?:range|variety|array) of
+  - and (?:much )?more
+  - whether you(?:'re| are)
+  - look no further
+  - let(?:'s| us) (?:dive|break|explore|unpack|take a look|get started)
+  - here(?:'s| is) the (?:thing|catch|kicker|deal)
+  - think of it as
+  - everything you need
+  - up and running
+  - without further ado
+  - (?:I|we) hope this helps
+  - happy (?:coding|converting|hacking)

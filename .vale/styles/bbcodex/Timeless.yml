@@ -1,0 +1,15 @@
+extends: existence
+message: "'%s' dates the page. Describe what the released version does."
+level: error
+ignorecase: true
+tokens:
+  - currently
+  - at the moment
+  - as of (?:now|this writing|today)
+  - coming soon
+  - in (?:a|the) (?:future|upcoming|next) (?:release|version)
+  - will be (?:added|supported|available|implemented)
+  - not yet (?:supported|implemented|available)
+  - on the roadmap
+  - newly
+  - recently

@@ -1,0 +1,7 @@
+extends: existence
+message: "Bold text ('%s'). bbcodex docs don't use bold for emphasis or as a label."
+level: error
+nonword: true
+scope: strong
+tokens:
+  - '\S.*'

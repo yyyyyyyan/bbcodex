@@ -3,3 +3,9 @@
 nclude = "nclude"
 # Regex fragment "[Ss]cripts" in the generated .gitignore virtualenv section.
 cripts = "cripts"
+
+[files]
+extend-exclude = [
+  # Vale rule files hold regex fragments such as "utiliz(?:e|es|ing)" that are not words.
+  ".vale/styles/",
+]

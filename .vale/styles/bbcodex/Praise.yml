@@ -1,0 +1,28 @@
+extends: existence
+message: "Remove '%s' and state the fact: what it does, a number, or a link."
+level: error
+ignorecase: true
+tokens:
+  - eas(?:y|ily|ier)
+  - simpl(?:e|y|er)
+  - powerful
+  - seamless(?:ly)?
+  - straightforward
+  - robust
+  - elegant(?:ly)?
+  - effortless(?:ly)?
+  - intuitive(?:ly)?
+  - comprehensive
+  - polished
+  - blazing(?:ly)?
+  - lightning[- ]fast
+  - feature[- ]rich
+  - best[- ]in[- ]class
+  - state[- ]of[- ]the[- ]art
+  - cutting[- ]edge
+  - world[- ]class
+  - battle[- ]tested
+  - first[- ]class
+  - out[- ]of[- ]the[- ]box
+  - beautiful(?:ly)?
+  - delightful(?:ly)?

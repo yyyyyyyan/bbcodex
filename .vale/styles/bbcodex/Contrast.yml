@@ -1,0 +1,10 @@
+extends: existence
+message: "'%s' is the 'not X, but Y' formula. State what the thing is."
+level: error
+ignorecase: true
+tokens:
+  - not (?:just|only|merely|simply)
+  - (?:isn't|aren't|doesn't|don't) (?:just|only|merely|simply)
+  - more than (?:just|a mere)
+  - it(?:'s| is) not (?:about )?[^.,;:]{1,40}[.,;:] it(?:'s| is)
+  - this (?:isn't|is not) [^.,;:]{1,40}[.,;:] it(?:'s| is)

@@ -1,0 +1,15 @@
+extends: existence
+message: "Heading '%s' announces a recap or a preamble. Cut the section or name its content."
+level: error
+ignorecase: true
+scope: heading
+tokens:
+  - conclusions?
+  - summary
+  - wrapping up
+  - final thoughts
+  - key takeaways
+  - tl;dr
+  - introduction
+  - overview
+  - why (?:choose|use) \w+

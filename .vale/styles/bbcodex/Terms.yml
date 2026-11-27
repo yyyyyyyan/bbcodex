@@ -1,0 +1,15 @@
+extends: substitution
+message: "Use '%s', not '%s'."
+level: error
+ignorecase: false
+swap:
+  'BBcode|Bbcode|bbcode(?![._]org)|BB code|BB-code': BBCode
+  'markdown|MarkDown': Markdown
+  'BBCodex|Bbcodex|BBcodex': bbcodex
+  'Github': GitHub
+  'Pypi|pypi|PYPI': PyPI
+  '[Aa]llows you to': lets you
+  '[Ee]nables you to': lets you
+  'via': through, with or by
+  '[Cc]onfig file': configuration file
+  '[Aa]uto-?fix(?:es|ing)?': fix

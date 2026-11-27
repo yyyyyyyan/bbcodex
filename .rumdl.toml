@@ -1,0 +1,8 @@
+[global]
+flavor = "mkdocs"
+exclude = ["docs/adr/template.md", "tests/fixtures/**"]
+
+[MD013]
+line-length = 0
+reflow = true
+reflow-mode = "normalize"

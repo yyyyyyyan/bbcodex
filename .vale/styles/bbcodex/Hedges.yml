@@ -1,0 +1,22 @@
+extends: existence
+message: "Remove '%s'. It adds no information."
+level: warning
+ignorecase: true
+tokens:
+  - basically
+  - essentially
+  - actually
+  - really
+  - very
+  - quite
+  - fairly
+  - of course
+  - obviously
+  - clearly
+  - naturally
+  - arguably
+  - fundamentally
+  - generally speaking
+  - in order to
+  - please
+  - just

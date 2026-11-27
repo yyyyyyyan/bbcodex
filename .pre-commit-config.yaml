@@ -49,6 +49,18 @@ repos:
         types: [python]
         pass_filenames: false
         stages: [pre-push]
+      - id: docs-fmt
+        name: docs format (rumdl)
+        language: system
+        entry: make docs-fmt
+        pass_filenames: false
+        files: &docs_lint_files ^(.*\.md|\.vale\.ini|\.vale/styles/.*|\.rumdl\.toml|Makefile|pyproject\.toml|uv\.lock|scripts/install_vale\.sh)$
+      - id: docs-lint
+        name: docs lint (vale, rumdl)
+        language: system
+        entry: make docs-lint
+        pass_filenames: false
+        files: *docs_lint_files
 
   - repo: https://github.com/crate-ci/typos
     rev: 276087d9a4f06398b3e04825487805e2d7375888  # frozen: v1.52.2

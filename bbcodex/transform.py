@@ -225,7 +225,7 @@ def _build_replacer(tmpl: str) -> Callable[[re.Match[str]], str]:
 
     def replacer(m: re.Match[str]) -> str:
         result = tmpl
-        for i in range(1, m.lastindex + 1 if m.lastindex else 1):
+        for i in range(1, m.lastindex + 1 if m.lastindex is not None else 1):
             result = result.replace(f"{{{i}}}", m.group(i))
         return result
 
@@ -250,7 +250,7 @@ def _build_sub_replacer(
 
     def replacer(m: re.Match[str]) -> str:
         result = outer_tmpl
-        for i in range(1, m.lastindex + 1 if m.lastindex else 1):
+        for i in range(1, m.lastindex + 1 if m.lastindex is not None else 1):
             group_text = m.group(i)
             transformed = sub_compiled.sub(sub_replacer, group_text)
             result = result.replace(f"{{{i}}}", transformed)
@@ -323,7 +323,7 @@ def transform(
         elif isinstance(node, TextNode):
             if node.text:
                 frame.parts.append(node.text)
-        elif isinstance(node, TagNode):
+        else:
             is_inline = _last_char(frame.parts) not in ("", "\n")
             stack.append(_Frame(iter(node.children), [], node, is_inline=is_inline))
 

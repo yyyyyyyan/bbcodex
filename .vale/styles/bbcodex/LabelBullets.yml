@@ -1,0 +1,7 @@
+extends: existence
+message: "Bullet opens with a bold label ('%s'). Write a sentence, or use a table."
+level: error
+nonword: true
+scope: raw
+tokens:
+  - '(?m)^[ \t]*[-*+] \*\*[^*\n]{1,60}\*\*'

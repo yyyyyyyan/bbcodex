@@ -1259,7 +1259,9 @@ class TestBuiltinRoleInvariants:
     @pytest.mark.parametrize("name", _ALL_PROFILES)
     def test_profile_roles_are_in_vocabulary(self, name: str) -> None:
         """Use only built-in roles, so every preset can render the profile."""
-        roles = {d.role for d in load_profile(name, []).tags.values() if d.role}
+        roles = {
+            d.role for d in load_profile(name, []).tags.values() if d.role is not None
+        }
         assert roles <= _ROLE_VOCABULARY
 
     @pytest.mark.parametrize("name", _ALL_PROFILES)

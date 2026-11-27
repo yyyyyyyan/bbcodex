@@ -42,6 +42,7 @@ updates:
           - "mkdocs-*"
           - "mkdocstrings*"
           - "pymdown-extensions"
+          - "rumdl"
 
   - package-ecosystem: "github-actions"
     directory: "/"

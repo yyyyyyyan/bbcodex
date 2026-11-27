@@ -33,7 +33,7 @@ def emit_bbcode(nodes: tuple[Node, ...]) -> str:
                 parts.append(f"[/{parent.name}]")
         elif isinstance(node, TextNode):
             parts.append(node.text)
-        elif isinstance(node, TagNode):
+        else:
             parts.append(_open_tag(node))
             if not node.self_closing:
                 stack.append((iter(node.children), node))

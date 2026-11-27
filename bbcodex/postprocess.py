@@ -126,7 +126,7 @@ def _process_line(
 
     fence_match = _FENCED_RE.match(lstripped)
     if fence_match:
-        new_marker = fence_match.group(1)
+        new_marker = str(fence_match.group(1))
         if result and blank_count == 0:
             blank_count = _append_blank(result, blank_count)
         result.append(line)

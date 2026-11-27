@@ -201,7 +201,7 @@ def _read_input(file: Path | None) -> tuple[str, str]:
                 )
             )
             raise SystemExit(1) from exc
-    return sys.stdin.read(), "<stdin>"
+    return str(sys.stdin.read()), "<stdin>"
 
 
 def _write_output(text: str, output: Path | None) -> None:
@@ -248,7 +248,9 @@ def _resolve_settings(
     """
     config = _load_user_config()
 
-    effective_profile = profile or config.get("default_profile", _DEFAULT_PROFILE)
+    effective_profile = profile or cast(
+        "str", config.get("default_profile", _DEFAULT_PROFILE)
+    )
     dirs = _build_profile_dirs(profile_dir)
 
     valid_strategies: set[str] = {"passthrough", "strip", "error"}
@@ -320,10 +322,10 @@ def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -
     :param profile_dirs: Directories to search for the profile.
     :returns: The preset name.
     """
-    if preset:
+    if preset is not None and preset != "":
         return preset
     profile_default = load_profile(profile, profile_dirs).default_preset
-    if profile_default:
+    if profile_default is not None and profile_default != "":
         return profile_default
     return str(_load_user_config().get("default_preset", _DEFAULT_PRESET))
 
@@ -717,7 +719,7 @@ def _print_profile_metadata(
     :param unknown_tags: Effective unknown tag strategy, shown for profiles.
     """
     description = raw.get("description", "")
-    layers: list[str] = raw.get("layers", [])
+    layers = cast("list[str]", raw.get("layers", []))
     markdown_preset = raw.get("markdown_preset", "")
 
     out_console.print(Text(name, style="bold cyan"))
@@ -777,7 +779,7 @@ def profiles_show(
             tags = load_preset(name)
         else:
             resolved = load_profile(name, dirs)
-            roles = {n: d.role for n, d in resolved.tags.items() if d.role}
+            roles = {n: d.role for n, d in resolved.tags.items() if d.role is not None}
             preset_name = _choose_preset(None, name, dirs)
             converter = BBCode(profile=name, preset=preset_name, profile_dirs=dirs)
             tags = dict(converter.tags)
@@ -801,10 +803,10 @@ def profiles_show(
     table.add_column("Mapping")
 
     for tag_name, tag_def in sorted(tags.items()):
-        if tag_def.pattern:
+        if tag_def.pattern not in (None, ""):
             tag_type = "regex"
             preview = f"/{tag_def.pattern}/ \u2192 {tag_def.replace}"
-        elif tag_def.self_closing and not tag_def.template:
+        elif tag_def.self_closing and tag_def.template in (None, ""):
             tag_type = "self-closing"
             preview = ""
         else:
