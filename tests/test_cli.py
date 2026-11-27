@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,6 +16,14 @@ if TYPE_CHECKING:
     from pathlib import Path
 
 runner = CliRunner()
+
+
+@pytest.fixture(autouse=True)
+def _isolated_user_config(
+    tmp_path_factory: pytest.TempPathFactory, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Point the CLI at an empty config directory instead of the real one."""
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg")))
 
 
 class TestConvert:
@@ -96,6 +105,83 @@ class TestConvert:
 
 class TestValidate:
     """Test the ``validate`` command."""
+
+    def test_unknown_tags_error_reports_issue(self) -> None:
+        """Report an unknown tag as an issue with ``--unknown-tags error``."""
+        result = runner.invoke(
+            app, ["validate", "--unknown-tags", "error"], input="[zzz]q[/zzz]"
+        )
+        assert result.exit_code == 1
+        assert "Unknown tag" in result.output
+        assert "1 issue found" in result.output
+
+    def test_unknown_tags_ignored_by_default(self) -> None:
+        """Ignore unknown tags when no strategy is chosen."""
+        result = runner.invoke(app, ["validate"], input="[zzz]q[/zzz]")
+        assert result.exit_code == 0
+        assert "No issues found" in result.output
+
+    @pytest.mark.parametrize("value", ["passthrough", "strip"])
+    def test_unknown_tags_non_error_values_ignore_them(self, value: str) -> None:
+        """Ignore unknown tags with ``passthrough`` and ``strip``."""
+        result = runner.invoke(
+            app, ["validate", "--unknown-tags", value], input="[zzz]q[/zzz]"
+        )
+        assert result.exit_code == 0
+        assert "No issues found" in result.output
+
+    @pytest.mark.parametrize("command", ["convert", "validate"])
+    def test_unknown_tags_empty_value_exits_1(self, command: str) -> None:
+        """Reject an explicitly empty ``--unknown-tags`` value."""
+        result = runner.invoke(
+            app, [command, "--unknown-tags", ""], input="[zzz]q[/zzz]"
+        )
+        assert result.exit_code == 1
+        assert "Invalid unknown_tags value: ''" in result.output
+
+    def test_help_lists_unknown_tags(self) -> None:
+        """List ``--unknown-tags`` in the ``validate`` help."""
+        result = runner.invoke(app, ["validate", "--help"])
+        assert result.exit_code == 0
+        plain = re.sub(r"\x1b\[[0-9;]*m", "", result.output)
+        assert "--unknown-tags" in plain
+
+    def test_unknown_tags_invalid_value_exits_1(self) -> None:
+        """Exit 1 when ``--unknown-tags`` receives an invalid value."""
+        result = runner.invoke(
+            app, ["validate", "--unknown-tags", "bogus"], input="[zzz]q[/zzz]"
+        )
+        assert result.exit_code == 1
+        assert "Invalid unknown_tags value: 'bogus'" in result.output
+
+    def test_unknown_tags_flag_overrides_profile_and_config(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Let the flag win over the profile's and the config's setting."""
+        config_dir = tmp_path / "config" / "bbcodex"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.toml").write_text(
+            'unknown_tags = "error"\n', encoding="utf-8"
+        )
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        (tmp_path / "strict.toml").write_text(
+            'unknown_tags = "error"\n', encoding="utf-8"
+        )
+        result = runner.invoke(
+            app,
+            [
+                "validate",
+                "--profile",
+                "strict",
+                "--profile-dir",
+                str(tmp_path),
+                "--unknown-tags",
+                "passthrough",
+            ],
+            input="[zzz]q[/zzz]",
+        )
+        assert result.exit_code == 0, result.output
+        assert "No issues found" in result.output
 
     def test_valid_input_exits_0(self) -> None:
         """Exit 0 for valid BBCode."""

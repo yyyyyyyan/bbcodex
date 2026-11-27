@@ -225,7 +225,7 @@ def _resolve_settings(
     valid_strategies: set[str] = {"passthrough", "strip", "error"}
     config_unknown = config.get("unknown_tags", _DEFAULT_UNKNOWN_TAGS)
     for candidate in (unknown_tags, config_unknown):
-        if candidate and candidate not in valid_strategies:
+        if candidate is not None and candidate not in valid_strategies:
             err_console.print(
                 Text.assemble(
                     ("\u2717 ", "red"),
@@ -235,7 +235,7 @@ def _resolve_settings(
             )
             raise SystemExit(1)
 
-    if unknown_tags:
+    if unknown_tags is not None:
         effective_unknown = unknown_tags
     elif _profile_sets_unknown_tags(effective_profile, dirs):
         return effective_profile, None, dirs
@@ -409,6 +409,16 @@ def validate(
             "--profile", help="BBCode profile name.", autocompletion=_complete_profile
         ),
     ] = None,
+    unknown_tags: Annotated[
+        str | None,
+        typer.Option(
+            "--unknown-tags",
+            help=(
+                "Unknown tag handling: error reports them as issues; "
+                "passthrough and strip ignore them."
+            ),
+        ),
+    ] = None,
     profile_dir: Annotated[
         Path | None,
         typer.Option(
@@ -424,7 +434,7 @@ def validate(
     ] = False,
 ) -> None:
     """Validate BBCode and report issues."""
-    converter = _build_converter(profile, None, None, profile_dir)
+    converter = _build_converter(profile, None, unknown_tags, profile_dir)
     text, display_name = _read_input(file)
     try:
         issues = converter.validate(text)

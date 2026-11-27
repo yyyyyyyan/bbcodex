@@ -61,8 +61,13 @@ bbcodex validate [FILE] [OPTIONS]
 |--------|-------------|
 | `FILE` | Input file (reads stdin if omitted) |
 | `--profile NAME` | BBCode profile name |
+| `--unknown-tags VALUE` | `error` reports unknown tags as issues; `passthrough` and `strip` ignore them |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `-v`, `--verbose` | Show the source line for each issue |
+
+Unknown tags are resolved the same way as for `convert`: the flag, then the
+profile's own setting, then the configuration file, then `passthrough` (see
+[Configuration](guide/configuration.md#available-settings)).
 
 Exits with code 1 if issues are found.
 
