@@ -4,7 +4,6 @@
 [![Python](https://img.shields.io/pypi/pyversions/bbcodex?style=flat-square)](https://pypi.org/project/bbcodex/)
 [![License](https://img.shields.io/github/license/yyyyyyyan/bbcodex?style=flat-square)](COPYING)
 [![CI](https://img.shields.io/github/actions/workflow/status/yyyyyyyan/bbcodex/ci.yml?style=flat-square&label=CI)](https://github.com/yyyyyyyan/bbcodex/actions/workflows/ci.yml)
-[![Docs](https://img.shields.io/github/actions/workflow/status/yyyyyyyan/bbcodex/docs.yml?style=flat-square&label=docs)](https://yyyyyyyan.github.io/bbcodex)
 
 BBCode to Markdown converter for Python.
 
@@ -66,6 +65,7 @@ bbcodex fix input.bbcode --inplace
 | `gazelle` | Gazelle-based music trackers |
 | `ops` | OPS music tracker |
 | `red` | RED music tracker |
+| `ggn` | GGn gaming tracker |
 | `unit3d` | UNIT3D-based torrent trackers |
 
 ## Built-in presets

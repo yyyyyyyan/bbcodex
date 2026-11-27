@@ -14,6 +14,7 @@ definitions.
 | `xenforo` | `common` | XenForo forum software |
 | `vbulletin` | `common` | vBulletin forum software |
 | `gazelle` | `common` | Gazelle tracker platform |
+| `ggn` | `gazelle` | GGn (Gazelle-based) |
 | `ops` | `gazelle` | OPS (Gazelle-based) |
 | `red` | `gazelle` | RED (Gazelle-based) |
 | `unit3d` | `common` | UNIT3D tracker platform |

@@ -14,7 +14,8 @@ bbcodex uses [uv](https://docs.astral.sh/uv/) for dependency management.
    cd bbcodex
    ```
 
-2. Install dev dependencies:
+2. Install dev dependencies. uv creates the project-local `.venv` and the
+   `Makefile` targets use it automatically:
 
    ```bash
    uv sync --dev --extra cli
@@ -23,8 +24,14 @@ bbcodex uses [uv](https://docs.astral.sh/uv/) for dependency management.
 3. Install pre-commit hooks:
 
    ```bash
-   pre-commit install
+   uv run pre-commit install
    ```
+
+4. Optional: with [direnv](https://direnv.net/) installed, run
+   `direnv allow` in each checkout or worktree, and again after `.envrc`
+   changes, so that `.venv/bin` is on your `PATH` inside the repository. The
+   committed `.envrc` only sets `VIRTUAL_ENV` and `PATH` once `.venv` exists;
+   it never installs anything, so run step 2 yourself.
 
 ## Running checks
 
@@ -38,6 +45,11 @@ make typecheck   # ty check
 make test        # pytest with coverage
 make pre-commit  # run all pre-commit hooks
 ```
+
+The targets run `uv run --locked`, so they fail instead of rewriting
+`uv.lock` when it is out of date with `pyproject.toml`. After changing
+dependencies with `uv add` or `uv remove` (or editing `pyproject.toml` and
+running `uv lock`), commit the updated `uv.lock`.
 
 All checks must pass before a PR can be merged.
 

@@ -111,6 +111,8 @@ addopts = ["--import-mode=importlib"]
 omit = ["**/__init__.py"]
 
 [tool.coverage.report]
+fail_under = 99
+precision = 1
 show_missing = true
 skip_empty = true
 

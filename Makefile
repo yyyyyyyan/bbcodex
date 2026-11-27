@@ -1,24 +1,24 @@
 .PHONY: lint format typecheck test check pre-commit docs docs-serve
 
 lint:
-	uv run --active ruff check bbcodex/ tests/
+	uv run --locked ruff check bbcodex/ tests/
 
 format:
-	uv run --active ruff format bbcodex/ tests/
+	uv run --locked ruff format bbcodex/ tests/
 
 typecheck:
-	uv run --active ty check bbcodex/ tests/
+	uv run --locked --extra cli ty check bbcodex/ tests/
 
 test:
-	uv run --active pytest -r a --cov -v
+	uv run --locked --extra cli pytest -r a --cov -v
 
 pre-commit:
-	uv run --active pre-commit run --all-files
+	uv run --locked pre-commit run --all-files
 
 check: pre-commit typecheck test
 
 docs:
-	uv run --group docs --active mkdocs build --strict
+	uv run --locked --group docs mkdocs build --strict
 
 docs-serve:
-	uv run --group docs --active mkdocs serve
+	uv run --locked --group docs mkdocs serve

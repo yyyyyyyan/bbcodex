@@ -764,6 +764,7 @@ _ALL_PROFILES = [
     "xenforo",
     "vbulletin",
     "gazelle",
+    "ggn",
     "unit3d",
     "red",
     "ops",

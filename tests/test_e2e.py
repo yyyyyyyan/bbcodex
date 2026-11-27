@@ -90,6 +90,16 @@ class TestGoldenProfiles:
 
     @pytest.mark.parametrize(
         ("bbcode_input", "expected"),
+        golden_pairs("ggn"),
+        ids=golden_ids("ggn"),
+    )
+    def test_golden_ggn(self, bbcode_input: str, expected: str) -> None:
+        """Convert ggn profile fixture and match expected output."""
+        bb = BBCode(profile="ggn", preset="gfm")
+        assert bb.convert(bbcode_input) == expected
+
+    @pytest.mark.parametrize(
+        ("bbcode_input", "expected"),
         golden_pairs("unit3d"),
         ids=golden_ids("unit3d"),
     )
