@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import os
 from typing import TYPE_CHECKING
 
+import pytest
 from typer.testing import CliRunner
 
 import bbcodex.cli
@@ -11,8 +13,6 @@ from bbcodex.cli import _complete_preset, _complete_profile, app
 
 if TYPE_CHECKING:
     from pathlib import Path
-
-    import pytest
 
 runner = CliRunner()
 
@@ -292,6 +292,31 @@ class TestProfilesShow:
         result = runner.invoke(app, ["profiles", "show", "common"])
         assert "Unknown tags" in result.output
 
+    def test_shows_effective_unknown_tags(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Show the value that applies: the profile's own, else config.toml."""
+        config_dir = tmp_path / "config" / "bbcodex"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.toml").write_text(
+            'unknown_tags = "strip"\n', encoding="utf-8"
+        )
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        (tmp_path / "plain.toml").write_text("", encoding="utf-8")
+        (tmp_path / "strict.toml").write_text(
+            'unknown_tags = "error"\n', encoding="utf-8"
+        )
+
+        def shown(name: str) -> str:
+            result = runner.invoke(
+                app, ["profiles", "show", name, "--profile-dir", str(tmp_path)]
+            )
+            assert result.exit_code == 0, result.output
+            return result.output
+
+        assert "Unknown tags: strip" in shown("plain")
+        assert "Unknown tags: error" in shown("strict")
+
     def test_shows_preset(self) -> None:
         """Show a preset by name."""
         result = runner.invoke(app, ["profiles", "show", "gfm"])
@@ -395,6 +420,96 @@ class TestConfig:
         assert convert("--profile", "redditish") == "^(2)"
         assert convert("--profile", "redditish", "--preset", "gfm") == "<sup>2</sup>"
 
+    def test_unknown_tags_precedence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Choose flag, then profile setting, then config, then default."""
+        config_dir = tmp_path / "config" / "bbcodex"
+        config_dir.mkdir(parents=True)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        profiles = tmp_path / "profiles"
+        profiles.mkdir()
+        (profiles / "plain.toml").write_text("", encoding="utf-8")
+        (profiles / "stripper.toml").write_text(
+            'unknown_tags = "strip"\n', encoding="utf-8"
+        )
+
+        def convert(*args: str) -> str:
+            result = runner.invoke(
+                app,
+                ["convert", "--profile-dir", str(profiles), *args],
+                input="[zzz]q[/zzz]",
+            )
+            assert result.exit_code == 0, result.output
+            return result.output
+
+        assert convert("--profile", "plain") == "[zzz]q[/zzz]"
+        (config_dir / "config.toml").write_text(
+            'unknown_tags = "strip"\n', encoding="utf-8"
+        )
+        assert convert("--profile", "plain") == "q"
+        (config_dir / "config.toml").write_text(
+            'unknown_tags = "passthrough"\n', encoding="utf-8"
+        )
+        assert convert("--profile", "stripper") == "q"
+        assert (
+            convert("--profile", "stripper", "--unknown-tags", "passthrough")
+            == "[zzz]q[/zzz]"
+        )
+
+    def test_profile_unknown_tags_honoured_by_validate(self, tmp_path: Path) -> None:
+        """Apply a profile's ``unknown_tags = "error"`` when validating."""
+        (tmp_path / "strict.toml").write_text(
+            'unknown_tags = "error"\n', encoding="utf-8"
+        )
+        result = runner.invoke(
+            app,
+            ["validate", "--profile", "strict", "--profile-dir", str(tmp_path)],
+            input="[zzz]q[/zzz]",
+        )
+        assert result.exit_code == 1
+        assert "Unknown tag" in result.output
+
+    def test_profile_unknown_tags_honoured_by_fix(self, tmp_path: Path) -> None:
+        """Apply a profile's ``unknown_tags = "error"`` when fixing."""
+        (tmp_path / "strict.toml").write_text(
+            'unknown_tags = "error"\n', encoding="utf-8"
+        )
+        (tmp_path / "lax.toml").write_text("", encoding="utf-8")
+
+        def fix(profile: str) -> str:
+            result = runner.invoke(
+                app,
+                ["fix", "--profile", profile, "--profile-dir", str(tmp_path)],
+                input="[zzz]q[/zzz]",
+            )
+            assert result.exit_code == 0, result.output
+            return result.output
+
+        assert "1 issue found (not auto-fixable)" in fix("strict")
+        assert "No issues found" in fix("lax")
+
+    def test_invalid_config_unknown_tags_rejected_despite_profile_setting(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reject an invalid config value even when the profile sets its own."""
+        config_dir = tmp_path / "config" / "bbcodex"
+        config_dir.mkdir(parents=True)
+        (config_dir / "config.toml").write_text(
+            'unknown_tags = "bogus"\n', encoding="utf-8"
+        )
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        (tmp_path / "stripper.toml").write_text(
+            'unknown_tags = "strip"\n', encoding="utf-8"
+        )
+        result = runner.invoke(
+            app,
+            ["convert", "--profile", "stripper", "--profile-dir", str(tmp_path)],
+            input="[zzz]q[/zzz]",
+        )
+        assert result.exit_code == 1
+        assert "Invalid unknown_tags value: 'bogus'" in result.output
+
     def test_missing_config_uses_defaults(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
@@ -415,6 +530,92 @@ class TestErrorPaths:
         )
         assert result.exit_code == 1
         assert "Invalid unknown_tags value" in result.output
+
+    def test_layer_with_unsupported_keys_exits_1(self, tmp_path: Path) -> None:
+        """Exit 1 with a one-line error when a layer sets profile-only keys."""
+        (tmp_path / "bad_layer.toml").write_text(
+            'exclude_tags = ["b"]\n', encoding="utf-8"
+        )
+        (tmp_path / "child.toml").write_text(
+            'layers = ["bad_layer"]\n', encoding="utf-8"
+        )
+        for command in ("convert", "validate", "fix"):
+            result = runner.invoke(
+                app,
+                [command, "--profile", "child", "--profile-dir", str(tmp_path)],
+                input="[b]x[/b]",
+            )
+            assert result.exit_code == 1, command
+            assert "Error" in result.output
+            assert "unsupported top-level keys" in result.output
+            assert "Traceback" not in result.output
+
+    def test_show_layer_with_unsupported_keys_exits_1(self, tmp_path: Path) -> None:
+        """Exit 1 with a one-line error when ``profiles show`` hits a bad layer."""
+        (tmp_path / "bad_layer.toml").write_text(
+            'unknown_tags = "strip"\n', encoding="utf-8"
+        )
+        (tmp_path / "child.toml").write_text(
+            'layers = ["bad_layer"]\n', encoding="utf-8"
+        )
+        result = runner.invoke(
+            app, ["profiles", "show", "child", "--profile-dir", str(tmp_path)]
+        )
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "unsupported top-level keys" in result.output
+
+    def test_internal_errors_are_not_reported_as_user_errors(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Let a bug inside the conversion surface with its traceback."""
+
+        def broken(self: bbcodex.BBCode, text: str) -> str:
+            msg = "boom"
+            raise TypeError(msg)
+
+        monkeypatch.setattr(bbcodex.BBCode, "convert", broken)
+        result = runner.invoke(app, ["convert"], input="[b]x[/b]")
+        assert isinstance(result.exception, TypeError)
+
+    def test_unreadable_profile_exits_1(self, tmp_path: Path) -> None:
+        """Exit 1 with a one-line error when a profile file cannot be read."""
+        profile = tmp_path / "locked.toml"
+        profile.write_text("", encoding="utf-8")
+        profile.chmod(0)
+        try:
+            if os.access(profile, os.R_OK):
+                pytest.skip("file permissions are not enforced for this user")
+            result = runner.invoke(
+                app,
+                ["convert", "--profile", "locked", "--profile-dir", str(tmp_path)],
+                input="[b]x[/b]",
+            )
+        finally:
+            profile.chmod(0o644)
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Error" in result.output
+
+    def test_show_malformed_profile_exits_1(self, tmp_path: Path) -> None:
+        """Exit 1 with a one-line error when a profile is not valid TOML."""
+        (tmp_path / "broken.toml").write_text("unknown_tags = \n", encoding="utf-8")
+        result = runner.invoke(
+            app, ["profiles", "show", "broken", "--profile-dir", str(tmp_path)]
+        )
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Error" in result.output
+
+    def test_show_non_string_layer_exits_1(self, tmp_path: Path) -> None:
+        """Exit 1 with a one-line error when a layer name is not a string."""
+        (tmp_path / "odd.toml").write_text("layers = [1]\n", encoding="utf-8")
+        result = runner.invoke(
+            app, ["profiles", "show", "odd", "--profile-dir", str(tmp_path)]
+        )
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert "Error" in result.output
 
     def test_validate_bad_profile(self) -> None:
         """Exit 1 when ``validate`` receives a nonexistent profile."""

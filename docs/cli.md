@@ -25,6 +25,10 @@ bbcodex convert [FILE] [OPTIONS]
 | `--unknown-tags VALUE` | Unknown tag handling: `passthrough`, `strip`, `error` |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 
+When `--preset` or `--unknown-tags` is omitted, the profile's own setting
+applies, then the configuration file, then the built-in default. See
+[Configuration](guide/configuration.md#available-settings).
+
 ### Examples
 
 Convert a file:

@@ -61,6 +61,8 @@ _DEFAULT_PROFILE = "common"
 _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
 
+_SETUP_ERRORS = (BBCodexError, ValueError, TypeError, OSError)
+
 
 def _complete_profile(
     ctx: Any,  # noqa: ARG001
@@ -185,14 +187,27 @@ def _write_output(text: str, output: Path | None) -> None:
         sys.stdout.write(text)
 
 
+def _profile_sets_unknown_tags(profile: str, profile_dirs: list[Path]) -> bool:
+    """Report whether a profile's own TOML sets ``unknown_tags``.
+
+    :param profile: Profile name.
+    :param profile_dirs: Directories to search for the profile.
+    :returns: ``True`` if the profile file declares ``unknown_tags``.
+    """
+    with _find_profile_file(profile, profile_dirs).open("rb") as f:
+        return "unknown_tags" in tomllib.load(f)
+
+
 def _resolve_settings(
     profile: str | None,
     unknown_tags: str | None,
     profile_dir: Path | None,
-) -> tuple[str, UnknownTagStrategy, list[Path]]:
+) -> tuple[str, UnknownTagStrategy | None, list[Path]]:
     """Resolve effective settings from CLI flags, config file, and defaults.
 
-    Priority: CLI flag > config.toml > hardcoded default. The preset is
+    Priority for ``unknown_tags``: CLI flag > the profile's own setting >
+    config.toml > hardcoded default. When the profile's own setting wins,
+    ``None`` is returned so that the library applies it. The preset is
     chosen separately by ``_choose_preset``, because a profile's own
     default sits between the flag and config.toml.
 
@@ -205,31 +220,64 @@ def _resolve_settings(
     config = _load_user_config()
 
     effective_profile = profile or config.get("default_profile", _DEFAULT_PROFILE)
-    effective_unknown_raw = unknown_tags or config.get(
-        "unknown_tags", _DEFAULT_UNKNOWN_TAGS
-    )
+    dirs = _build_profile_dirs(profile_dir)
 
     valid_strategies: set[str] = {"passthrough", "strip", "error"}
-    if effective_unknown_raw not in valid_strategies:
-        err_console.print(
-            Text.assemble(
-                ("\u2717 ", "red"),
-                ("Error: ", ""),
-                (
-                    f"Invalid unknown_tags value: {effective_unknown_raw!r}",
-                    "",
-                ),
+    config_unknown = config.get("unknown_tags", _DEFAULT_UNKNOWN_TAGS)
+    for candidate in (unknown_tags, config_unknown):
+        if candidate and candidate not in valid_strategies:
+            err_console.print(
+                Text.assemble(
+                    ("\u2717 ", "red"),
+                    ("Error: ", ""),
+                    (f"Invalid unknown_tags value: {candidate!r}", ""),
+                )
             )
-        )
-        raise SystemExit(1)
+            raise SystemExit(1)
 
-    dirs = _build_profile_dirs(profile_dir)
+    if unknown_tags:
+        effective_unknown = unknown_tags
+    elif _profile_sets_unknown_tags(effective_profile, dirs):
+        return effective_profile, None, dirs
+    else:
+        effective_unknown = config_unknown
 
     return (
         effective_profile,
-        cast("UnknownTagStrategy", effective_unknown_raw),
+        cast("UnknownTagStrategy", effective_unknown),
         dirs,
     )
+
+
+def _build_converter(
+    profile: str | None,
+    preset: str | None,
+    unknown_tags: str | None,
+    profile_dir: Path | None,
+) -> BBCode:
+    """Build the converter from CLI flags, config file, and defaults.
+
+    Report any failure to load the configuration or profile as a one-line
+    error, including malformed profile files and unreadable files.
+
+    :param profile: Profile name from CLI flag.
+    :param preset: Preset name from CLI flag.
+    :param unknown_tags: Unknown tag strategy from CLI flag.
+    :param profile_dir: Extra profile directory from CLI flag.
+    :returns: The configured converter.
+    """
+    try:
+        effective_profile, effective_unknown, dirs = _resolve_settings(
+            profile, unknown_tags, profile_dir
+        )
+        return BBCode(
+            profile=effective_profile,
+            preset=_choose_preset(preset, effective_profile, dirs),
+            profile_dirs=dirs,
+            unknown_tags=effective_unknown,
+        )
+    except _SETUP_ERRORS as exc:
+        _handle_error(exc)
 
 
 def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -> str:
@@ -251,7 +299,7 @@ def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -
     return str(_load_user_config().get("default_preset", _DEFAULT_PRESET))
 
 
-def _handle_error(err: BBCodexError) -> NoReturn:
+def _handle_error(err: Exception) -> NoReturn:
     """Print a formatted error message to stderr and exit.
 
     :param err: The exception to report.
@@ -331,18 +379,9 @@ def convert(
     ] = None,
 ) -> None:
     """Convert BBCode to Markdown."""
-    effective_profile, effective_unknown, dirs = _resolve_settings(
-        profile, unknown_tags, profile_dir
-    )
-
+    converter = _build_converter(profile, preset, unknown_tags, profile_dir)
+    text, _ = _read_input(file)
     try:
-        text, _ = _read_input(file)
-        converter = BBCode(
-            profile=effective_profile,
-            preset=_choose_preset(preset, effective_profile, dirs),
-            profile_dirs=dirs,
-            unknown_tags=effective_unknown,
-        )
         result = converter.convert(text)
     except BBCodexError as exc:
         _handle_error(exc)
@@ -385,18 +424,9 @@ def validate(
     ] = False,
 ) -> None:
     """Validate BBCode and report issues."""
-    effective_profile, effective_unknown, dirs = _resolve_settings(
-        profile, None, profile_dir
-    )
-
+    converter = _build_converter(profile, None, None, profile_dir)
+    text, display_name = _read_input(file)
     try:
-        text, display_name = _read_input(file)
-        converter = BBCode(
-            profile=effective_profile,
-            preset=_choose_preset(None, effective_profile, dirs),
-            profile_dirs=dirs,
-            unknown_tags=effective_unknown,
-        )
         issues = converter.validate(text)
     except BBCodexError as exc:
         _handle_error(exc)
@@ -483,18 +513,9 @@ def fix(
         )
         raise SystemExit(1)
 
-    effective_profile, effective_unknown, dirs = _resolve_settings(
-        profile, None, profile_dir
-    )
-
+    converter = _build_converter(profile, None, None, profile_dir)
+    text, _ = _read_input(file)
     try:
-        text, _ = _read_input(file)
-        converter = BBCode(
-            profile=effective_profile,
-            preset=_choose_preset(None, effective_profile, dirs),
-            profile_dirs=dirs,
-            unknown_tags=effective_unknown,
-        )
         before_issues = converter.validate(text)
         result = converter.fix(text)
         after_issues = converter.validate(result)
@@ -647,12 +668,14 @@ def _print_profile_metadata(
     raw: dict[str, Any],
     *,
     is_preset: bool,
+    unknown_tags: str,
 ) -> None:
     """Print profile or preset metadata to stdout.
 
     :param name: Profile or preset name.
     :param raw: Parsed TOML data.
     :param is_preset: Whether the item is a preset.
+    :param unknown_tags: Effective unknown tag strategy, shown for profiles.
     """
     description = raw.get("description", "")
     layers: list[str] = raw.get("layers", [])
@@ -679,11 +702,10 @@ def _print_profile_metadata(
             )
         )
     if not is_preset:
-        unknown_tags_val = raw.get("unknown_tags", _DEFAULT_UNKNOWN_TAGS)
         out_console.print(
             Text.assemble(
                 ("Unknown tags: ", "bold"),
-                (str(unknown_tags_val), ""),
+                (unknown_tags, ""),
             )
         )
     out_console.print()
@@ -706,13 +728,12 @@ def profiles_show(
     dirs = _build_profile_dirs(profile_dir)
     path, is_preset = _find_profile_or_preset(name, dirs)
 
-    with path.open("rb") as f:
-        raw = tomllib.load(f)
-
-    _print_profile_metadata(name, raw, is_preset=is_preset)
-
     roles: dict[str, str] = {}
+    preset_name = ""
+    unknown_tags = ""
     try:
+        with path.open("rb") as f:
+            raw = tomllib.load(f)
         if is_preset:
             tags = load_preset(name)
         else:
@@ -721,14 +742,17 @@ def profiles_show(
             preset_name = _choose_preset(None, name, dirs)
             converter = BBCode(profile=name, preset=preset_name, profile_dirs=dirs)
             tags = dict(converter.tags)
-            out_console.print(
-                Text.assemble(
-                    ("Role mappings rendered with preset: ", "bold"), preset_name
-                )
-            )
-            out_console.print()
-    except BBCodexError as exc:
+            _, chosen_unknown, _ = _resolve_settings(name, None, profile_dir)
+            unknown_tags = chosen_unknown or resolved.unknown_tags
+    except _SETUP_ERRORS as exc:
         _handle_error(exc)
+
+    _print_profile_metadata(name, raw, is_preset=is_preset, unknown_tags=unknown_tags)
+    if not is_preset:
+        out_console.print(
+            Text.assemble(("Role mappings rendered with preset: ", "bold"), preset_name)
+        )
+        out_console.print()
 
     table = Table(box=None, show_header=True, pad_edge=False)
     table.add_column("Role" if is_preset else "Name", style="cyan")

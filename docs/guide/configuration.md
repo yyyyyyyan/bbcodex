@@ -32,8 +32,16 @@ default_preset = "gfm"
 unknown_tags = "passthrough"
 ```
 
-All settings are optional. CLI flags always take precedence over the
-configuration file.
+All settings are optional. For `unknown_tags` and the Markdown preset the
+effective value is, from highest to lowest priority:
+
+1. the CLI flag (`--unknown-tags`, `--preset`)
+2. the profile's own `unknown_tags` / `markdown_preset` setting
+3. the configuration file
+4. the built-in default (`passthrough`, `gfm`)
+
+For every other setting, CLI flags take precedence over the configuration
+file.
 
 A profile's `markdown_preset` takes precedence over `default_preset`. See [Which preset applies](presets.md#which-preset-applies).
 

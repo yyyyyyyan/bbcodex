@@ -50,6 +50,10 @@ raw = true
 Layers are resolved recursively. When multiple layers define the same tag,
 the last one wins (last-writer-wins semantics).
 
+A layer file may only contain `description`, `layers`, and `tags`. Profile-level
+settings such as `exclude_tags`, `markdown_preset`, and `unknown_tags` belong in
+the profile that uses the layer; a layer that sets them is rejected.
+
 ## Excluding tags
 
 A profile can exclude tags inherited from its layers using `exclude_tags`:
