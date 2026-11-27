@@ -12,6 +12,7 @@ from bbcodex.parser import (
     parse,
     raw_content_spans,
     RecoveryInfo,
+    Repair,
     Token,
     TokenKind,
 )
@@ -494,7 +495,7 @@ class TestRecoveryMismatched:
 
     def test_misnested_close_reopens_the_inner_tag_on_request(self) -> None:
         """Open ``[i]`` again after ``[/b]``, so the late ``[/i]`` is not an orphan."""
-        result = parse("[b][i]one[/b]two[/i]", reopen_misnested=True)
+        result = parse("[b][i]one[/b]two[/i]", repair=Repair.REOPEN)
         first = TagNode(
             "b",
             None,
@@ -507,7 +508,7 @@ class TestRecoveryMismatched:
     def test_reopened_empty_tag_is_not_reported_as_unclosed(self) -> None:
         """Report no unclosed tag for a reopened tag that is dropped as empty."""
         issues: list[RecoveryInfo] = []
-        parse("[b][i]x[/b]", on_recovery=issues.append, reopen_misnested=True)
+        parse("[b][i]x[/b]", on_recovery=issues.append, repair=Repair.REOPEN)
         assert [issue.message for issue in issues] == [
             "Auto-closed due to nesting mismatch"
         ]
@@ -970,7 +971,7 @@ class TestNestingCap:
         """Add text closing tags for unclosed tags past the cap."""
         n = MAX_NESTING_DEPTH
         source = "[b]" * n + "[i][u]x"
-        nodes = parse(source, close_text_tags=True)
+        nodes = parse(source, repair=Repair.CLOSE_TEXT)
         innermost = nodes[0]
         for _ in range(n - 1):
             assert isinstance(innermost, TagNode)
@@ -998,3 +999,49 @@ class TestNestingCap:
         nodes = parse(source, on_recovery=events.append)
         assert _depth(nodes) == n
         assert [event.message for event in events][-1] == "Orphan closing tag"
+
+
+class TestKnownTags:
+    """Keep every tag that is not a known tag as text, exactly as written."""
+
+    def test_known_tag_names_match_in_any_case(self) -> None:
+        """Compare known names in lowercase, as the tokenizer lowercases tags."""
+        nodes = parse("[b]x[/b]", known_tags={"B"})
+        assert nodes == (TagNode("b", None, (TextNode("x", 3),), position=0),)
+
+    def test_unknown_tags_are_text(self) -> None:
+        """Leave an unknown opening and closing tag out of the tree."""
+        nodes = parse("[Foo=1]x[/FOO] [b]y[/b]", known_tags={"b"})
+        assert nodes == (
+            TextNode("[Foo=1]", 0),
+            TextNode("x", 7),
+            TextNode("[/FOO]", 8),
+            TextNode(" ", 14),
+            TagNode("b", None, (TextNode("y", 18),), position=15),
+        )
+
+    def test_unknown_tags_are_not_reported(self) -> None:
+        """Report no recovery for an unknown tag that is never closed."""
+        issues: list[RecoveryInfo] = []
+        parse("[foo]x", on_recovery=issues.append, known_tags={"b"})
+        assert issues == []
+
+    def test_every_tag_is_known_by_default(self) -> None:
+        """Parse any tag when no set of known tags is given."""
+        assert parse("[foo]x[/foo]") == (TagNode("foo", None, (TextNode("x", 5),)),)
+
+
+class TestTrailingWhitespace:
+    """Keep the whitespace that ends the text out of the open tags."""
+
+    def test_trailing_whitespace_follows_the_closed_tags(self) -> None:
+        """Close the open tags before the whitespace, which stays at the root."""
+        nodes = parse("[b]x \n")
+        assert nodes == (
+            TagNode("b", None, (TextNode("x", 3),)),
+            TextNode(" \n", 4),
+        )
+
+    def test_whitespace_only_text(self) -> None:
+        """Parse text made of whitespace as one text node."""
+        assert parse(" \n") == (TextNode(" \n", 0),)

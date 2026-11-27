@@ -7,7 +7,7 @@ from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TextNode
 from bbcodex.emit import emit_bbcode
-from bbcodex.parser import parse, RecoveryInfo
+from bbcodex.parser import parse, RecoveryInfo, Repair
 
 if TYPE_CHECKING:
     from bbcodex.transform import TagDef
@@ -33,6 +33,7 @@ def validate(
     self_closing_tags: set[str] | None = None,
     unknown_tags: Literal["passthrough", "error"] = "passthrough",
     raw_tags: set[str] | None = None,
+    known_tags: set[str] | None = None,
 ) -> list[ValidationIssue]:
     """Validate BBCode text and return a list of issues.
 
@@ -45,6 +46,9 @@ def validate(
     :param self_closing_tags: Tag names that are self-closing.
     :param unknown_tags: How to handle unknown tags: ``"passthrough"`` or ``"error"``.
     :param raw_tags: Tag names whose content should not be parsed as BBCode.
+    :param known_tags: Tag names that structure the text. Any other tag is
+        text, as written, and is not reported. ``None`` means that every
+        tag structures the text.
     :returns: A list of validation issues sorted by position.
     """
     issues: list[ValidationIssue] = []
@@ -56,6 +60,8 @@ def validate(
         text,
         self_closing_tags=self_closing_tags,
         on_recovery=_collect,
+        repair=Repair.REOPEN,
+        known_tags=known_tags,
         raw_tags=raw_tags,
     )
 
@@ -70,6 +76,7 @@ def fix(
     text: str,
     self_closing_tags: set[str] | None = None,
     raw_tags: set[str] | None = None,
+    known_tags: set[str] | None = None,
 ) -> str:
     """Fix structural issues in BBCode text.
 
@@ -81,6 +88,7 @@ def fix(
     the length of the text. An orphan closing tag, one that matches no
     tag that is open at that point, is preserved as literal text, so it
     round-trips faithfully: ``[b]x[/b][/b]`` keeps its second ``[/b]``.
+    Closing tags go before the whitespace that ends the text.
     Unclosed tags past the nesting cap are closed too, so fixing the
     output again changes nothing.
 
@@ -93,14 +101,17 @@ def fix(
     :param text: The BBCode source text.
     :param self_closing_tags: Tag names that are self-closing.
     :param raw_tags: Tag names whose content should not be parsed as BBCode.
+    :param known_tags: Tag names that structure the text. Any other tag is
+        text, as written, and is left alone. ``None`` means that every tag
+        structures the text.
     :returns: The fixed BBCode text.
     """
     ast = parse(
         text,
         self_closing_tags=self_closing_tags,
         raw_tags=raw_tags,
-        close_text_tags=True,
-        reopen_misnested=True,
+        repair=Repair.REOPEN | Repair.CLOSE_TEXT,
+        known_tags=known_tags,
     )
     return emit_bbcode(ast)
 

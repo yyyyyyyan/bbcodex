@@ -6,3 +6,4 @@ syntax = ["strikethrough", "tables"]
 [roles.strikethrough]
 template = "~~{content}~~"
 distribute = true
+skip_blank = true

@@ -4,18 +4,22 @@ description = "Strict CommonMark"
 [roles.bold]
 template = "**{content}**"
 distribute = true
+skip_blank = true
 
 [roles.italic]
 template = "*{content}*"
 distribute = true
+skip_blank = true
 
 [roles.underline]
 template = "<u>{content}</u>"
 distribute = true
+skip_blank = true
 
 [roles.strikethrough]
 template = "<del>{content}</del>"
 distribute = true
+skip_blank = true
 
 # Links and images
 [roles.link]
@@ -51,13 +55,16 @@ self_closing = true
 # Sub/sup (HTML)
 [roles.subscript]
 template = "<sub>{content}</sub>"
+skip_blank = true
 
 [roles.superscript]
 template = "<sup>{content}</sup>"
+skip_blank = true
 
 # Highlight (HTML mark element)
 [roles.highlight]
 template = "<mark>{content}</mark>"
+skip_blank = true
 
 # Tables (HTML fallback)
 [roles.table]

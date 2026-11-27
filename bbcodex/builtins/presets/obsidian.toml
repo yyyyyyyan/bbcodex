@@ -18,10 +18,12 @@ syntax = [
 [roles.strikethrough]
 template = "~~{content}~~"
 distribute = true
+skip_blank = true
 
 # Obsidian highlight syntax
 [roles.highlight]
 template = "=={content}=="
+skip_blank = true
 distribute = true
 
 # Obsidian callout-based spoiler (collapsed by default).

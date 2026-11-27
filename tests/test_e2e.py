@@ -667,6 +667,22 @@ class TestUserConfig:
 # ===================================================================
 
 
+_UNKNOWN_TAG_SOURCES = [
+    'AT&T support said "use [brackets] carefully".',
+    "[[Wiki]] text",
+    "[Foo=1]x [FOO]y",
+    "[foo]x [/FOO] y",
+    "[b]bold[/b] [foo]",
+]
+_UNKNOWN_TAG_IDS = [
+    "brackets",
+    "wiki-link",
+    "mixed-case",
+    "stray-close",
+    "after-known-tag",
+]
+
+
 class TestUnknownTags:
     """Verify the three ``unknown_tags`` strategies."""
 
@@ -675,6 +691,50 @@ class TestUnknownTags:
         bb = BBCode(profile="common", unknown_tags="passthrough")
         result = bb.convert("[custom]text[/custom]")
         assert result == r"\[custom\]text\[/custom\]"
+
+    @pytest.mark.parametrize("source", _UNKNOWN_TAG_SOURCES, ids=_UNKNOWN_TAG_IDS)
+    def test_passthrough_convert_keeps_unknown_tags_as_written(
+        self, source: str
+    ) -> None:
+        """Keep an unknown tag as text: no closing tag added, case unchanged."""
+        bb = BBCode(profile="common", unknown_tags="passthrough")
+        written = source.replace("[b]bold[/b]", "**bold**")
+        assert bb.convert(source) == written.replace("[", r"\[").replace("]", r"\]")
+
+    @pytest.mark.parametrize("source", _UNKNOWN_TAG_SOURCES, ids=_UNKNOWN_TAG_IDS)
+    def test_passthrough_validate_reports_no_unknown_tag(self, source: str) -> None:
+        """Report no unclosed tag for an unknown tag, which is text."""
+        bb = BBCode(profile="common", unknown_tags="passthrough")
+        assert bb.validate(source) == []
+
+    @pytest.mark.parametrize("source", _UNKNOWN_TAG_SOURCES, ids=_UNKNOWN_TAG_IDS)
+    def test_passthrough_fix_leaves_unknown_tags_alone(self, source: str) -> None:
+        """Add no closing tag to an unknown tag."""
+        bb = BBCode(profile="common", unknown_tags="passthrough")
+        assert bb.fix(source) == source
+
+    def test_an_unknown_tag_still_ends_an_unclosed_raw_tag(self) -> None:
+        """End the raw content at the closing tag of an unknown tag around it."""
+        bb = BBCode(profile="common", unknown_tags="passthrough")
+        source = "[foo][code]a[/foo] after [b]bold[/b]"
+        assert bb.convert(source) == r"\[foo\]`a`\[/foo\] after **bold**"
+        assert bb.fix(source) == "[foo][code]a[/code][/foo] after [b]bold[/b]"
+        assert [(i.tag, i.message) for i in bb.validate(source)] == [
+            ("code", "Unclosed tag")
+        ]
+
+    def test_a_tag_that_is_only_a_regex_pattern_is_not_a_known_tag(self) -> None:
+        """Keep a tag as written when only a regex pattern defines its name."""
+        bb = BBCode(
+            profile="common",
+            extra_tags={
+                "youtube": TagDef(
+                    pattern=r"\[youtube\](.*?)\[/youtube\]", replace="Y{1}"
+                )
+            },
+        )
+        assert bb.convert("[YouTube]abc") == r"\[YouTube\]abc"
+        assert bb.fix("[YouTube]abc") == "[YouTube]abc"
 
     def test_strip_removes_tags_keeps_content(self) -> None:
         """Strip mode removes unknown tag markup but keeps inner text."""

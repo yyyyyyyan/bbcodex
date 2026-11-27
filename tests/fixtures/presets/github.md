@@ -164,13 +164,13 @@ Head
 
 *spaced*  and ~~struck~~
 
-** **between
+ between
 
 **one** **two**
 
 **four spaces**
 
-**     **only spaces
+   only spaces
 
 <mark> marked </mark>text
 

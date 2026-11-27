@@ -114,13 +114,13 @@ more text
 
 *spaced*  and ~~struck~~
 
-** **between
+ between
 
 **one** **two**
 
 **four spaces**
 
-**     **only spaces
+   only spaces
 
  marked text
 

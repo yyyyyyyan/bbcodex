@@ -163,6 +163,10 @@ class TagDef:
         The template also hugs its content: leading and trailing whitespace
         moves outside it, as one space, because delimiters such as ``**``
         do not open or close next to whitespace.
+    :param skip_blank: When ``True``, a tag whose content is empty or only
+        whitespace renders that content alone, with no template. Set it on
+        an inline marking such as bold: ``****`` is a thematic break and
+        ``~~~~`` is a code fence, and ``** **`` marks nothing.
     :param single_line: When ``True``, join the lines of ``{content}`` with
         single spaces, for markup such as a link's text that cannot span
         paragraphs. Content that holds a block (a fence, a quote or a list
@@ -196,6 +200,8 @@ class TagDef:
     self_closing: bool = False
     content_prefix: str | None = None
     distribute: bool = False
+    skip_blank: bool = False
+
     single_line: bool = False
     raw: bool = False
     role: str | None = None
@@ -1131,6 +1137,8 @@ def _render_tag(
         parent's ``{text}``, or ``None`` when the tag is unknown.
     """
     tag_def = walk.tags.get(node.name)
+    if tag_def is not None and tag_def.skip_blank and not content.strip(_BLANK_OR_MARK):
+        return content, text
     if (
         tag_def is None
         or not tag_def.distribute

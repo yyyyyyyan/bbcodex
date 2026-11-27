@@ -6,6 +6,7 @@ syntax = ["strikethrough", "tables", "superscript", "reddit_spoiler"]
 [roles.strikethrough]
 template = "~~{content}~~"
 distribute = true
+skip_blank = true
 
 # Reddit spoiler syntax, applied to each paragraph separately
 [roles.spoiler]
@@ -16,6 +17,7 @@ distribute = true
 # Reddit superscript
 [roles.superscript]
 template = "^({content})"
+skip_blank = true
 
 # No underline in Reddit markdown
 [roles.underline]

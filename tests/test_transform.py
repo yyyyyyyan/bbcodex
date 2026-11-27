@@ -1363,6 +1363,40 @@ class TestTemplateInline:
         assert transform(nodes, tags) == "text **bold**"
 
 
+class TestSkipBlank:
+    """Test ``skip_blank``, which drops the template around blank content."""
+
+    @pytest.mark.parametrize("content", ["", " ", "\n", " \n\t"])
+    def test_blank_content_renders_alone(self, content: str) -> None:
+        """Render empty or whitespace-only content without the template."""
+        tags = {"b": TagDef(template="**{content}**", skip_blank=True)}
+        children = (TextNode(content, 3),) if content else ()
+        nodes = (TagNode("b", None, children, position=0),)
+        assert transform(nodes, tags) == content
+
+    def test_content_with_text_keeps_the_template(self) -> None:
+        """Wrap content that is not blank."""
+        tags = {"b": TagDef(template="**{content}**", skip_blank=True)}
+        nodes = (TagNode("b", None, (TextNode(" x ", 3),), position=0),)
+        assert transform(nodes, tags) == "** x **"
+
+    def test_default_keeps_the_template(self) -> None:
+        """Wrap blank content when ``skip_blank`` is not set."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (TagNode("b", None, (), position=0),)
+        assert transform(nodes, tags) == "****"
+
+    def test_blank_tag_adds_nothing_to_the_parent_text(self) -> None:
+        """Pass the blank content up as the tag's text."""
+        tags = {
+            "a": TagDef(template="[{content}]({text})"),
+            "b": TagDef(template="**{content}**", skip_blank=True),
+        }
+        blank = TagNode("b", None, (TextNode(" ", 6),), position=3)
+        nodes = (TagNode("a", None, (TextNode("x", 3), blank), position=0),)
+        assert transform(nodes, tags) == "[x ](x )"
+
+
 class TestSingleLine:
     """Join the lines of a ``single_line`` tag's content with spaces."""
 

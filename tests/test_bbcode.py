@@ -627,6 +627,45 @@ class TestDistributeProfilePresetMerge:
         assert result == "~~para1~~\n\n~~para2~~"
 
 
+class TestBlankInlineRoles:
+    """Test that an inline role with empty or whitespace-only content marks nothing."""
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize("tag", ["b", "i", "u", "s", "sub", "sup", "highlight"])
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [("", ""), ("\n", "\n\n"), ("  ", "  ")],
+        ids=["empty", "newline", "spaces"],
+    )
+    def test_blank_content_renders_without_markup(
+        self, preset: str, tag: str, content: str, expected: str
+    ) -> None:
+        """Render the blank content alone, in every inline role of every preset."""
+        bb = BBCode(preset=preset)
+        assert bb.convert(f"a[{tag}]{content}[/{tag}]b") == f"a{expected}b"
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_unclosed_bold_before_a_newline_is_not_a_thematic_break(
+        self, preset: str
+    ) -> None:
+        """Keep ``[b]`` followed by a line break from rendering as ``****``."""
+        assert BBCode(preset=preset).convert("[b]\n") == ""
+
+
+class TestFinalNewlinePastNestingCap:
+    """Test the final newline of a text that ends in a raw tag's opening tag."""
+
+    def test_raw_tag_past_the_cap_is_text_and_keeps_the_newline(self) -> None:
+        """Keep the final newline, since the raw tag past the cap is plain text."""
+        text = "[b]" * MAX_NESTING_DEPTH + "[code]x\n"
+        assert BBCode().convert(text).endswith("\n")
+
+    def test_raw_tag_below_the_cap_drops_the_newline(self) -> None:
+        """Drop the final newline, since it is content of the unclosed raw tag."""
+        text = "[b]" * (MAX_NESTING_DEPTH - 2) + "[code]x\n"
+        assert not BBCode().convert(text).endswith("\n")
+
+
 class TestRawTagIntegration:
     """Verify raw tags work end-to-end through BBCode class."""
 
@@ -754,7 +793,7 @@ class TestRoles:
     def test_tags_property_shows_bound_definition(self) -> None:
         """Expose the preset's rendering for role tags in ``tags``."""
         bb = BBCode(preset="reddit").with_tags(up=TagDef(role="superscript"))
-        assert bb.tags["up"] == TagDef(template="^({content})")
+        assert bb.tags["up"] == TagDef(template="^({content})", skip_blank=True)
 
     @pytest.mark.parametrize(
         ("preset", "expected"),

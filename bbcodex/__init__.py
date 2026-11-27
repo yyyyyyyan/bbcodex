@@ -27,7 +27,7 @@ from bbcodex.exceptions import (
     ProfileNotFoundError,
     UnknownTagError,
 )
-from bbcodex.parser import parse
+from bbcodex.parser import parse, Repair
 from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import load_profile, resolve_preset
 from bbcodex.transform import apply_regex_tags, TagDef, transform, UnknownTagStrategy
@@ -103,6 +103,9 @@ class _ResolvedConfig:
     :param self_closing_set: Cached plain set view of self-closing tags
         for internal use.
     :param raw_set: Cached plain set view of raw tags for internal use.
+    :param known_set: The names of the tags that structure the text, or
+        ``None`` if every tag does. Set only when ``unknown_tags`` is
+        ``passthrough``, where any other tag is text, written as it is.
     :param preset: Name of the active preset.
     :param roles: Role definitions of the active preset, used to bind
         tags added later through ``with_tags()``.
@@ -118,6 +121,7 @@ class _ResolvedConfig:
     tags_dict: dict[str, TagDef]
     self_closing_set: set[str]
     raw_set: set[str]
+    known_set: set[str] | None
     preset: str
     roles: MappingProxyType[str, TagDef]
     max_output_ratio: float
@@ -138,6 +142,22 @@ def _check_output_ratio(ratio: object) -> None:
     if (isinstance(ratio, float) and not math.isfinite(ratio)) or ratio <= 0:
         msg = f"max_output_ratio must be a positive, finite number, not {ratio!r}"
         raise ValueError(msg)
+
+
+def _ends_in_raw_tag(nodes: tuple[Node, ...], raw_tags: set[str]) -> bool:
+    """Tell whether the last node's last descendants include an open raw tag.
+
+    Past the nesting cap a raw tag's opening tag is plain text, so only a
+    raw tag in the tree counts.
+    """
+    node = nodes[-1]
+    while isinstance(node, TagNode):
+        if node.name in raw_tags:
+            return True
+        if not node.children:
+            return False
+        node = node.children[-1]
+    return False
 
 
 def _output_limit(ratio: float, input_size: int) -> int:
@@ -210,6 +230,25 @@ def _compute_raw_tags(tags: dict[str, TagDef]) -> frozenset[str]:
     :returns: Frozen set of raw tag names.
     """
     return frozenset(name for name, tag_def in tags.items() if tag_def.raw)
+
+
+def _compute_known_tags(
+    tags: dict[str, TagDef], unknown_tags: UnknownTagStrategy
+) -> set[str] | None:
+    """Compute the names of the tags that structure the text, if only they do.
+
+    A tag defined only by a regex pattern is rewritten before the text is
+    parsed, so it is not a tag of the parser.
+
+    :param tags: Tag definitions to scan.
+    :param unknown_tags: How unknown tags are handled.
+    :returns: The names of the tags with a template or a role, or ``None``
+        when an unknown tag has to be parsed because it is stripped or
+        reported.
+    """
+    if unknown_tags != "passthrough":
+        return None
+    return {name for name, tag_def in tags.items() if tag_def.pattern is None}
 
 
 class BBCode:
@@ -301,6 +340,7 @@ class BBCode:
             tags_dict=merged,
             self_closing_set=set(self_closing),
             raw_set=set(raw),
+            known_set=_compute_known_tags(merged, effective_unknown),
             preset=preset_name,
             roles=roles,
             max_output_ratio=max_output_ratio,
@@ -348,6 +388,7 @@ class BBCode:
             tags_dict=merged,
             self_closing_set=set(self_closing),
             raw_set=set(raw),
+            known_set=_compute_known_tags(merged, self._config.unknown_tags),
             preset=self._config.preset,
             roles=self._config.roles,
             max_output_ratio=self._config.max_output_ratio,
@@ -376,6 +417,14 @@ class BBCode:
         text, so ``unknown_tags`` does not apply to them. The cap bounds
         how much work and output deep nesting can cause.
 
+        The final newline of the text is kept, unless it is the content of a
+        raw tag that is never closed: there it is part of the content.
+
+        A closing tag that ends the tags opened inside it opens them again
+        after it, as ``fix()`` does, so ``[b][i]x[/b]y[/i]`` renders ``y``
+        in italics too. With ``unknown_tags="passthrough"``, a tag that the
+        profile does not define is text, written as it is.
+
         The output is limited to ``max_output_ratio`` characters per input
         character, and never to fewer than ``MIN_OUTPUT_LIMIT``. The limit
         is checked while the tags render, before each tag builds its
@@ -395,8 +444,14 @@ class BBCode:
         if len(text) > limit:
             raise OutputTooLargeError(limit)
         nodes = parse(
-            text, self._config.self_closing_set, raw_tags=self._config.raw_set
+            text,
+            self._config.self_closing_set,
+            raw_tags=self._config.raw_set,
+            repair=Repair.REOPEN,
+            known_tags=self._config.known_set,
         )
+        if text.endswith("\n") and _ends_in_raw_tag(nodes, self._config.raw_set):
+            had_trailing_newline = False
         result = transform(
             nodes,
             self._config.tags_dict,
@@ -436,6 +491,7 @@ class BBCode:
             self._config.self_closing_set,
             validator_strategy,
             raw_tags=self._config.raw_set,
+            known_tags=self._config.known_set,
         )
 
     def fix(self, text: str) -> str:
@@ -445,16 +501,27 @@ class BBCode:
         version. Unclosed tags are closed. A misnested tag is closed where
         its enclosing tag ends and opened again after it, so
         ``[b][i]x[/b][/i]`` becomes ``[b][i]x[/i][/b]``. A closing tag that
-        matches no opening tag is kept as text. Tags nested past 100 levels
-        are kept as written, and any of them left unclosed get a closing
-        tag; see ``convert()``.
+        matches no opening tag is kept as text. Closing tags go before the
+        whitespace that ends the text. Tags nested past 100 levels are kept
+        as written, and any of them left unclosed get a closing tag; see
+        ``convert()``.
+
+        Below that nesting depth, and for a profile without regex tags,
+        fixing changes nothing that ``convert()`` renders:
+        ``convert(text) == convert(fix(text))``. ``fix()`` applies the regex
+        tags first, which can leave a newline that ``convert()`` would not
+        keep, and with ``unknown_tags="strip"`` it closes a tag that exists
+        only as a regex pattern, which completes the pattern.
 
         :param text: The BBCode source text.
         :returns: The fixed BBCode text.
         """
         text = apply_regex_tags(text, self._config.tags_dict)
         return _validator_fix(
-            text, self._config.self_closing_set, raw_tags=self._config.raw_set
+            text,
+            self._config.self_closing_set,
+            raw_tags=self._config.raw_set,
+            known_tags=self._config.known_set,
         )
 
     @property

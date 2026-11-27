@@ -21,9 +21,11 @@ repos:
       - id: detect-private-key
       - id: end-of-file-fixer
         stages: [pre-commit]
+        exclude: ^tests/fixtures/
       - id: fix-byte-order-marker
       - id: trailing-whitespace
         stages: [pre-commit]
+        exclude: ^tests/fixtures/
 
   - repo: local
     hooks:

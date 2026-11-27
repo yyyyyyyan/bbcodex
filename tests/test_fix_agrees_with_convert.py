@@ -1,0 +1,259 @@
+"""Verify that ``fix()`` changes what ``convert()`` shows by nothing at all."""
+
+from __future__ import annotations
+
+import functools
+from typing import TYPE_CHECKING
+
+import pytest
+
+from bbcodex import BBCode
+from tests.conftest import ALL_PROFILES
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+    from bbcodex.transform import UnknownTagStrategy
+
+_OPENERS = ("[b]", "[i]", "[quote]", "[code]", "[url=http://x]", "[Foo=1]", "[foo]")
+_FILLERS = ("x", "\n", " ")
+_SHORT_PIECES = 3
+_LONG_PIECES = 4
+_ORPHAN = "Orphan closing tag"
+_REGEX_PATTERN_REASON = (
+    "a tag that is only a regex pattern is parsed as unknown, "
+    "and closing it completes the pattern"
+)
+
+
+def _closer(opener: str) -> str:
+    """Return the closing tag of an opening tag.
+
+    :param opener: An opening tag such as ``[url=http://x]``.
+    :returns: Its closing tag, such as ``[/url]``.
+    """
+    name = opener.removeprefix("[").removesuffix("]").split("=")[0]
+    return f"[/{name}]"
+
+
+def _documents(max_pieces: int) -> tuple[str, ...]:
+    """Yield every document of up to ``max_pieces`` pieces, in a fixed order.
+
+    A piece is an opening tag, a closing tag of a tag that is open at that
+    point (the innermost one or an outer one, so tags misnest), or a
+    filler. The documents cover unclosed tags, misnested tags, text and
+    newlines, in every order up to that length. A closing tag inside a raw
+    tag matches nothing, which makes it an orphan.
+
+    :param max_pieces: The most pieces in a document.
+    :returns: The documents, shortest first.
+    """
+    level: list[tuple[str, tuple[str, ...]]] = [("", ())]
+    documents: list[str] = []
+    for _ in range(max_pieces):
+        following: list[tuple[str, tuple[str, ...]]] = []
+        for text, stack in level:
+            following.extend((text + piece, stack) for piece in _FILLERS)
+            following.extend((text + opener, (*stack, opener)) for opener in _OPENERS)
+            for opener in dict.fromkeys(stack):
+                index = stack.index(opener)
+                following.append(
+                    (text + _closer(opener), (*stack[:index], *stack[index + 1 :]))
+                )
+        level = following
+        documents.extend(text for text, _ in level)
+    return tuple(sorted(documents, key=len))
+
+
+def _orphans(bb: BBCode, text: str) -> int:
+    """Count the orphan closing tags that ``validate()`` reports.
+
+    :param bb: The converter to use.
+    :param text: The BBCode source text.
+    :returns: The number of orphan closing tag issues.
+    """
+    return sum(issue.message == _ORPHAN for issue in bb.validate(text))
+
+
+_RULES: dict[str, Callable[[BBCode, str, str], bool]] = {
+    "convert": lambda bb, text, fixed: bb.convert(text) == bb.convert(fixed),
+    "validate": lambda bb, text, fixed: (
+        len(bb.validate(fixed)) == _orphans(bb, text) == _orphans(bb, fixed)
+    ),
+    "idempotent": lambda bb, text, fixed: bb.fix(bb.fix(text)) == fixed,
+}
+
+
+@functools.cache
+def _broken(
+    profile: str, unknown_tags: UnknownTagStrategy, pieces: int
+) -> dict[str, tuple[str, ...]]:
+    """Find the documents that break each rule, once for all the tests.
+
+    :param profile: The profile to convert with.
+    :param unknown_tags: How unknown tags are handled.
+    :param pieces: The most pieces in a document.
+    :returns: For each rule, up to five of the shortest documents that break it.
+    """
+    bb = BBCode(profile=profile, unknown_tags=unknown_tags)
+    broken: dict[str, list[str]] = {rule: [] for rule in _RULES}
+    for text in _documents(pieces):
+        fixed = bb.fix(text)
+        for rule, holds in _RULES.items():
+            if len(broken[rule]) < 5 and not holds(bb, text, fixed):
+                broken[rule].append(text)
+    return {rule: tuple(texts) for rule, texts in broken.items()}
+
+
+class TestFixAgreesWithConvert:
+    """Verify fixing a document leaves its rendering, and its validity, settled.
+
+    The ``convert`` rule is ``convert(x) == convert(fix(x))``. The
+    ``validate`` rule is that ``validate(fix(x))`` reports nothing but the
+    orphan closing tags of ``x``, which ``fix`` keeps as written. The
+    ``idempotent`` rule is ``fix(fix(x)) == fix(x)``. They hold below the
+    nesting cap, for a profile without regex tags: past the cap ``fix()``
+    adds text closing tags, which ``convert()`` shows and ``validate()``
+    reports.
+    """
+
+    @pytest.mark.parametrize("rule", _RULES)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_every_short_document(self, profile: str, rule: str) -> None:
+        """Hold one rule for every document of up to three pieces."""
+        assert _broken(profile, "passthrough", _SHORT_PIECES)[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_every_longer_document(self, rule: str) -> None:
+        """Hold one rule for every document of up to four pieces."""
+        assert _broken("common", "passthrough", _LONG_PIECES)[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_unknown_tags_that_are_stripped(self, rule: str) -> None:
+        """Hold one rule when unknown tags are parsed and stripped."""
+        assert _broken("common", "strip", _SHORT_PIECES)[rule] == ()
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "[b][i]one[/b]two[/i]\n",
+            "[quote][code]x[/quote]\n\n",
+            "[b]x[/i][/b] [u]y\n",
+            "[b][i][u]a[/i]b[/b]c[/u]",
+            "[foo][code]a[/foo] after [b]bold[/b]",
+            "[quote][code]x\n",
+        ],
+    )
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_longer_misnested_documents(self, source: str, rule: str) -> None:
+        """Hold one rule for documents that are too long to enumerate."""
+        bb = BBCode(profile="common")
+        assert _RULES[rule](bb, source, bb.fix(source))
+
+
+class TestRegexTagsBreakTheRules:
+    """Record where a profile's regex tags make ``fix()`` change the rendering."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="fix() runs the regex pass, and its Markdown ends in a newline",
+    )
+    @pytest.mark.parametrize(
+        ("profile", "source"),
+        [("gazelle", "[*]"), ("common", "[b][list][*]a[/b][/list]")],
+    )
+    def test_convert_of_the_fixed_text_matches(self, profile: str, source: str) -> None:
+        """Render the fixed text as the original, with a regex tag in it."""
+        bb = BBCode(profile=profile)
+        assert bb.convert(source) == bb.convert(bb.fix(source))
+
+    @pytest.mark.xfail(strict=True, reason=_REGEX_PATTERN_REASON)
+    @pytest.mark.parametrize("source", ["[list]", "[list][*]a"])
+    def test_strip_mode_fix_is_idempotent_for_a_regex_tag(self, source: str) -> None:
+        """Fix a regex tag's name once, and fix the result to itself."""
+        bb = BBCode(profile="common", unknown_tags="strip")
+        fixed = bb.fix(source)
+        assert bb.fix(fixed) == fixed
+
+    @pytest.mark.xfail(strict=True, reason=_REGEX_PATTERN_REASON)
+    def test_strip_mode_convert_of_the_fixed_text_matches(self) -> None:
+        """Render the fixed text as the original, in strip mode."""
+        bb = BBCode(profile="gazelle", unknown_tags="strip")
+        source = "[headline=1]Title"
+        assert bb.convert(source) == bb.convert(bb.fix(source))
+
+
+class TestClosingTagsGoBeforeTrailingWhitespace:
+    """Close the tags in front of the whitespace that ends the text."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("[b]x\n", "[b]x[/b]\n"),
+            ("[quote]a\n\n", "[quote]a[/quote]\n\n"),
+            ("[b][i]x \n", "[b][i]x[/i][/b] \n"),
+            ("[b]\n", "[b][/b]\n"),
+            ("[b]x \r\n", "[b]x[/b] \r\n"),
+            ("\n\n", "\n\n"),
+        ],
+    )
+    def test_fix_closes_before_the_whitespace(self, source: str, expected: str) -> None:
+        """Put the closing tags in front of the whitespace, carriage return too."""
+        assert BBCode(profile="common").fix(source) == expected
+
+    def test_fix_keeps_a_no_break_space_inside_the_tag(self) -> None:
+        """Treat a no-break space as content, as the author typed it."""
+        assert BBCode(profile="common").fix("[b]x\xa0") == "[b]x\xa0[/b]"
+
+    def test_convert_renders_the_no_break_space_as_in_the_closed_tag(self) -> None:
+        """Render a no-break space at the end of the text as the closed tag does."""
+        bbcode = BBCode(profile="common")
+        assert bbcode.convert("[b]x\xa0") == bbcode.convert("[b]x\xa0[/b]")
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("[code]a\n", "[code]a\n[/code]"),
+            ("[pre]x\n  ", "[pre]x\n  [/pre]"),
+            ("[quote][code]x\n\n", "[quote][code]x\n\n[/code][/quote]"),
+        ],
+    )
+    def test_an_unclosed_raw_tag_keeps_the_whitespace(
+        self, source: str, expected: str
+    ) -> None:
+        """Leave the whitespace in the content of a raw tag that is not closed."""
+        assert BBCode(profile="common").fix(source) == expected
+
+    def test_an_unclosed_raw_tag_stays_a_block(self) -> None:
+        """Render a raw tag that ends with a newline as a block, not inline code."""
+        assert BBCode(profile="common").convert("[code]x\n") == "```\nx\n```"
+
+
+class TestBracketsInProse:
+    """Leave square brackets in ordinary prose as they are."""
+
+    @pytest.mark.parametrize(
+        "source",
+        ["He said [sic] it was fine.", "Footnote [1] here.", "Choose [A] or [C]."],
+    )
+    def test_fix_changes_nothing(self, source: str) -> None:
+        """Add no closing tag, and keep the case of a name."""
+        assert BBCode(profile="common").fix(source) == source
+
+
+class TestValidateSeesTheTreeConvertSees:
+    """Report the structure that ``convert()`` renders, reopened tags included."""
+
+    def test_a_reopened_tag_is_not_an_orphan(self) -> None:
+        """Report only the auto-closed tag, since its late close finds its tag."""
+        issues = BBCode(profile="common").validate("[b][i]x[/b]y[/i]")
+        assert [(issue.tag, issue.message) for issue in issues] == [
+            ("i", "Auto-closed due to nesting mismatch")
+        ]
+
+    def test_a_reopened_tag_left_open_is_reported_once(self) -> None:
+        """Report the auto-closed tag, and not again that it is unclosed."""
+        issues = BBCode(profile="common").validate("[b][i]x[/b]y")
+        assert [(issue.tag, issue.message) for issue in issues] == [
+            ("i", "Auto-closed due to nesting mismatch")
+        ]

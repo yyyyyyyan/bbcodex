@@ -45,7 +45,7 @@ a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
 
 - \# heading
 
-[a \[x\](http://evil) b\[/x\]](https://example.com)
+[a \[x\](http://evil) b](https://example.com)
 
 <table>
 
@@ -106,5 +106,3 @@ x
 </details> *y* `&lt;b&gt;x&lt;/b&gt;`
 
 **x\\** y
-
-\[/docs\]

@@ -10,6 +10,7 @@ syntax = ["math"]
 [roles.underline]
 template = "<ins>{content}</ins>"
 distribute = true
+skip_blank = true
 
 # GitHub Alerts (exactly five types)
 [roles.note]
