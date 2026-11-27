@@ -1,47 +1,107 @@
 description = "Universal BBCode tags shared by all platforms"
 
+# Rendered by the active preset.
 [tags.b]
-template = "**{content}**"
-distribute = true
+role = "bold"
 
 [tags.i]
-template = "*{content}*"
-distribute = true
+role = "italic"
 
 [tags.u]
-template = "<u>{content}</u>"
-distribute = true
+role = "underline"
 
 [tags.s]
-template = "~~{content}~~"
-distribute = true
+role = "strikethrough"
 
 [tags.url]
-template = "[{content}]({attr})"
-template_no_attr = "<{content}>"
+role = "link"
 
 [tags.img]
-template = "![image]({content})"
+role = "image"
 
 [tags.quote]
-template = "{content}"
-template_with_attr = "**{attr.0}:**\n{content}"
-content_prefix = "> "
+role = "quote"
 
 [tags.code]
-template = "`{content}`"
-template_block = "```{attr}\n{content}\n```"
+role = "code"
 raw = true
 
 [tags.spoiler]
-template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
+role = "spoiler"
 
+[tags.hr]
+role = "hr"
+self_closing = true
+
+[tags.sub]
+role = "subscript"
+
+[tags.sup]
+role = "superscript"
+
+[tags.highlight]
+role = "highlight"
+
+[tags.email]
+role = "email"
+
+[tags.pre]
+role = "preformatted"
+
+[tags.note]
+role = "note"
+
+[tags.important]
+role = "important"
+
+[tags.warning]
+role = "warning"
+
+[tags.alert]
+role = "warning"
+
+[tags.table]
+role = "table"
+
+[tags.tr]
+role = "table_row"
+
+[tags.th]
+role = "table_header"
+
+[tags.td]
+role = "table_cell"
+
+# No Markdown equivalent in any flavor: keep the content.
 [tags.color]
 template = "{content}"
 
-[tags.hr]
-template = "---"
-self_closing = true
+[tags.size]
+template = "{content}"
+
+[tags.font]
+template = "{content}"
+
+[tags.center]
+template = "{content}"
+
+[tags.left]
+template = "{content}"
+
+[tags.right]
+template = "{content}"
+
+[tags.list_unordered]
+pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
+replace = '{1}'
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "- {1}\n"
+
+[tags.list_ordered]
+pattern = '\[list=1\]\s*([\s\S]*?)\[/list\]'
+replace = '{1}'
+sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_replace = "1. {1}\n"
 
 [tags."*"]
 self_closing = true

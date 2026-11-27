@@ -299,10 +299,36 @@ class TestProfilesShow:
         assert "gfm" in result.output
 
     def test_shows_preset_specific_tags(self) -> None:
-        """Show preset-specific tag mappings without profile overrides."""
+        """Show preset-specific role mappings without profile overrides."""
         result = runner.invoke(app, ["profiles", "show", "reddit"])
         assert result.exit_code == 0
         assert ">!" in result.output
+        assert "spoiler" in result.output
+
+    def test_shows_role_column_with_bound_template(self) -> None:
+        """Show each role tag's role and the preset's rendering of it."""
+        result = runner.invoke(app, ["profiles", "show", "common"])
+        assert result.exit_code == 0
+        assert "Role" in result.output
+        sup_line = next(
+            line for line in result.output.splitlines() if line.startswith("sup ")
+        )
+        assert "superscript" in sup_line
+        assert "<sup>{content}</sup>" in sup_line
+        assert "rendered with preset: gfm" in result.output
+
+    def test_shows_profile_default_preset(self, tmp_path: Path) -> None:
+        """Render role mappings with the profile's own default preset."""
+        (tmp_path / "mine.toml").write_text(
+            'markdown_preset = "reddit"\n\n[tags.sup]\nrole = "superscript"\n',
+            encoding="utf-8",
+        )
+        result = runner.invoke(
+            app, ["profiles", "show", "mine", "--profile-dir", str(tmp_path)]
+        )
+        assert result.exit_code == 0
+        assert "Default preset: reddit" in result.output
+        assert "^({content})" in result.output
 
 
 class TestConfig:
@@ -333,6 +359,41 @@ class TestConfig:
             app, ["convert", "--profile", "common"], input="[b]hi[/b]"
         )
         assert result.exit_code == 0
+
+    def test_preset_precedence(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Choose ``--preset``, then profile default, then config, then gfm."""
+        config_dir = tmp_path / "config" / "bbcodex"
+        config_dir.mkdir(parents=True)
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        profiles = tmp_path / "profiles"
+        profiles.mkdir()
+        role_tag = '[tags.sup]\nrole = "superscript"\n'
+        (profiles / "plain.toml").write_text(role_tag, encoding="utf-8")
+        (profiles / "redditish.toml").write_text(
+            f'markdown_preset = "reddit"\n\n{role_tag}', encoding="utf-8"
+        )
+
+        def convert(*args: str) -> str:
+            result = runner.invoke(
+                app,
+                ["convert", "--profile-dir", str(profiles), *args],
+                input="[sup]2[/sup]",
+            )
+            assert result.exit_code == 0, result.output
+            return result.output
+
+        assert convert("--profile", "plain") == "<sup>2</sup>"
+        (config_dir / "config.toml").write_text(
+            'default_preset = "reddit"\n', encoding="utf-8"
+        )
+        assert convert("--profile", "plain") == "^(2)"
+        (config_dir / "config.toml").write_text(
+            'default_preset = "gfm"\n', encoding="utf-8"
+        )
+        assert convert("--profile", "redditish") == "^(2)"
+        assert convert("--profile", "redditish", "--preset", "gfm") == "<sup>2</sup>"
 
     def test_missing_config_uses_defaults(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch

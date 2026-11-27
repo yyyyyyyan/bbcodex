@@ -2,6 +2,6 @@ description = "GitHub Flavored Markdown"
 layers = ["commonmark"]
 
 # GFM has native strikethrough
-[tags.s]
+[roles.strikethrough]
 template = "~~{content}~~"
 distribute = true

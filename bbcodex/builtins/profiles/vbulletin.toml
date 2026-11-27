@@ -29,20 +29,19 @@ replace = '{1}'
 sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "1. {1}\n"
 
-# Tables (HTML, no th in vBulletin)
+# Tables (no th in vBulletin)
 [tags.table]
-template = "<table>\n{content}</table>"
+role = "table"
 
 [tags.tr]
-template = "<tr>\n{content}</tr>\n"
+role = "table_row"
 
 [tags.td]
-template = "<td>{content}</td>"
+role = "table_cell"
 
 # Code variants with syntax highlighting
 [tags.code]
-template = "`{content}`"
-template_block = "```{attr}\n{content}\n```"
+role = "code"
 raw = true
 
 [tags.html]

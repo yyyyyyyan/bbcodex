@@ -8,7 +8,7 @@
 
 #### Heading 4
 
-<details><summary>Hidden</summary>
+<details><summary>Spoiler</summary>
 
 hidden content
 

@@ -34,11 +34,10 @@ replace = "#### {1}\n"
 
 # Hide / spoiler
 [tags.hide]
-template = "<details><summary>Hidden</summary>\n\n{content}\n\n</details>"
-template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</details>"
+role = "spoiler"
 
 [tags.pre]
-template = "```\n{content}\n```"
+role = "preformatted"
 raw = true
 
 [tags.plain]
@@ -105,6 +104,5 @@ template = "$${content}$$"
 
 # Code with language
 [tags.code]
-template = "`{content}`"
-template_block = "```{attr}\n{content}\n```"
+role = "code"
 raw = true

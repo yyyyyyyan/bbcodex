@@ -8,8 +8,7 @@ template = "{content}"
 template = "{content}"
 
 [tags.email]
-template = "[{content}](mailto:{attr})"
-template_no_attr = "[{content}](mailto:{content})"
+role = "email"
 
 [tags.center]
 template = "{content}"
@@ -34,22 +33,20 @@ template = "{content}"
 
 # Inline code (XenForo-specific)
 [tags.icode]
-template = "`{content}`"
+role = "code"
 
 # Code with language
 [tags.code]
-template = "`{content}`"
-template_block = "```{attr}\n{content}\n```"
+role = "code"
 raw = true
 
 # Inline spoiler
 [tags.ispoiler]
-template = "||{content}||"
+role = "spoiler"
 
 # Spoiler with title
 [tags.spoiler]
-template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
-template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</details>"
+role = "spoiler"
 
 [tags.indent]
 template = "  {content}"
@@ -89,15 +86,15 @@ replace = '{1}'
 sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "1. {1}\n"
 
-# Tables (HTML)
+# Tables
 [tags.table]
-template = "<table>\n{content}</table>"
+role = "table"
 
 [tags.tr]
-template = "<tr>\n{content}</tr>\n"
+role = "table_row"
 
 [tags.td]
-template = "<td>{content}</td>"
+role = "table_cell"
 
 [tags.th]
-template = "<th>{content}</th>"
+role = "table_header"

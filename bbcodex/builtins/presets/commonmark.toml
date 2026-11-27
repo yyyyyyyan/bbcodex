@@ -1,129 +1,106 @@
 description = "Strict CommonMark"
 
 # Inline formatting
-[tags.b]
+[roles.bold]
 template = "**{content}**"
 distribute = true
 
-[tags.i]
+[roles.italic]
 template = "*{content}*"
 distribute = true
 
-[tags.u]
+[roles.underline]
 template = "<u>{content}</u>"
 distribute = true
 
-[tags.s]
+[roles.strikethrough]
 template = "<del>{content}</del>"
 distribute = true
 
 # Links and images
-[tags.url]
+[roles.link]
 template = "[{content}]({attr})"
 template_no_attr = "<{content}>"
 
-[tags.img]
+[roles.image]
 template = "![image]({content})"
 
 # Quotes
-[tags.quote]
+[roles.quote]
 template = "{content}"
 template_with_attr = "**{attr.0}:**\n{content}"
 content_prefix = "> "
 
 # Code
-[tags.code]
+[roles.code]
 template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
 
 # Spoiler (HTML details element — valid in CommonMark)
-[tags.spoiler]
+[roles.spoiler]
 template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
+template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</details>"
 
 # Horizontal rule
-[tags.hr]
+[roles.hr]
 template = "---"
 self_closing = true
 
-# Stripping tags (no Markdown equivalent, just pass through content)
-[tags.color]
-template = "{content}"
-
-[tags.size]
-template = "{content}"
-
-[tags.font]
-template = "{content}"
-
-# Alignment (no Markdown equivalent, strip)
-[tags.center]
-template = "{content}"
-
-[tags.left]
-template = "{content}"
-
-[tags.right]
-template = "{content}"
-
 # Sub/sup (HTML)
-[tags.sub]
+[roles.subscript]
 template = "<sub>{content}</sub>"
 
-[tags.sup]
+[roles.superscript]
 template = "<sup>{content}</sup>"
 
+# Highlight (HTML mark element)
+[roles.highlight]
+template = "<mark>{content}</mark>"
+
 # Tables (HTML fallback)
-[tags.table]
+[roles.table]
 template = "<table>\n{content}</table>"
 
-[tags.tr]
+[roles.table_row]
 template = "<tr>\n{content}</tr>\n"
 
-[tags.td]
+[roles.table_cell]
 template = "<td>{content}</td>"
 
-[tags.th]
+[roles.table_header]
 template = "<th>{content}</th>"
 
-# Lists (regex — structural transform)
-[tags.list_unordered]
-pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
-[tags.list_ordered]
-pattern = '\[list=1\]\s*([\s\S]*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
-sub_replace = "1. {1}\n"
-
 # Callouts (generic blockquote rendering)
-[tags.note]
+[roles.note]
 template = "> **Note:**\n{content}"
 template_inline = "**{content}**"
 content_prefix = "> "
 
-[tags.warning]
+[roles.tip]
+template = "> **Tip:**\n{content}"
+template_inline = "**{content}**"
+content_prefix = "> "
+
+[roles.warning]
 template = "> **Warning:**\n{content}"
 template_inline = "**{content}**"
 content_prefix = "> "
 
-[tags.important]
+[roles.caution]
+template = "> **Caution:**\n{content}"
+template_inline = "**{content}**"
+content_prefix = "> "
+
+[roles.important]
 template = "> **Important:**\n{content}"
 template_inline = "**{content}**"
 content_prefix = "> "
 
-[tags.alert]
-template = "> **Alert:**\n{content}"
-template_inline = "**{content}**"
-content_prefix = "> "
-
 # Email
-[tags.email]
+[roles.email]
 template = "[{content}](mailto:{attr})"
 template_no_attr = "[{content}](mailto:{content})"
 
 # Preformatted
-[tags.pre]
+[roles.preformatted]
 template = "```\n{content}\n```"

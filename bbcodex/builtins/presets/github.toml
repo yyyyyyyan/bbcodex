@@ -1,23 +1,32 @@
 # GitHub Markdown preset.
-# Layers on gfm. Adds native GitHub Alerts for callout tags.
+# Layers on gfm. Adds native GitHub Alerts for callout roles.
 # https://docs.github.com/en/get-started/writing-on-github/getting-started-with-writing-and-formatting-on-github/basic-writing-and-formatting-syntax#alerts
 
 description = "GitHub Markdown with Alerts"
 layers = ["gfm"]
 
-# GitHub Alerts
-[tags.note]
+# github.com strips <u>; GitHub documents <ins> for underline.
+[roles.underline]
+template = "<ins>{content}</ins>"
+distribute = true
+
+# GitHub Alerts (exactly five types)
+[roles.note]
 template = "> [!NOTE]\n{content}"
 content_prefix = "> "
 
-[tags.warning]
+[roles.tip]
+template = "> [!TIP]\n{content}"
+content_prefix = "> "
+
+[roles.warning]
 template = "> [!WARNING]\n{content}"
 content_prefix = "> "
 
-[tags.important]
+[roles.important]
 template = "> [!IMPORTANT]\n{content}"
 content_prefix = "> "
 
-[tags.alert]
-template = "> [!WARNING]\n{content}"
+[roles.caution]
+template = "> [!CAUTION]\n{content}"
 content_prefix = "> "

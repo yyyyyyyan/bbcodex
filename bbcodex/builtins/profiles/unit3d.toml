@@ -41,22 +41,21 @@ template = "{content}"
 template = "{content}"
 
 [tags.sub]
-template = "<sub>{content}</sub>"
+role = "subscript"
 
 [tags.sup]
-template = "<sup>{content}</sup>"
+role = "superscript"
 
 [tags.small]
 template = "{content}"
 
-# Spoiler (override common's to add template_with_attr)
+# Spoiler (titled form via [spoiler=Title])
 [tags.spoiler]
-template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
-template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</details>"
+role = "spoiler"
 
 # Pre (code block)
 [tags.pre]
-template = "```\n{content}\n```"
+role = "preformatted"
 raw = true
 
 # Lists (wrapper-based [list]...[/list]) — regex
@@ -78,18 +77,18 @@ replace = '{1}'
 sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 
-# Tables (HTML)
+# Tables
 [tags.table]
-template = "{content}"
+role = "table"
 
 [tags.tr]
-template = "{content}"
+role = "table_row"
 
 [tags.td]
-template = "{content} | "
+role = "table_cell"
 
 [tags.th]
-template = "**{content}** | "
+role = "table_header"
 
 # YouTube / Video (render as YouTube link)
 [tags.youtube]

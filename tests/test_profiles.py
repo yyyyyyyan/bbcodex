@@ -83,35 +83,26 @@ template = "**{content}**"
         profile = load_profile("default", [tmp_path])
         assert profile.unknown_tags == "passthrough"
 
-    def test_markdown_preset_only(
-        self,
-        tmp_path: Path,
-        monkeypatch: pytest.MonkeyPatch,
-    ) -> None:
-        """Load a profile that only specifies a markdown preset."""
-        preset_dir = tmp_path / "presets"
-        preset_dir.mkdir()
-        _write_toml(
-            preset_dir / "mypreset.toml",
-            '[tags.b]\ntemplate = "**{content}**"\n\n'
-            '[tags.i]\ntemplate = "*{content}*"\n',
-        )
-
+    def test_markdown_preset_only(self, tmp_path: Path) -> None:
+        """Record ``markdown_preset`` as the default preset, adding no tags."""
         _write_toml(
             tmp_path / "preset_only.toml",
-            'markdown_preset = "mypreset"\n',
-        )
-
-        monkeypatch.setattr(
-            profiles_mod,
-            "_builtin_presets_path",
-            lambda: preset_dir,
+            'markdown_preset = "reddit"\n',
         )
         profile = load_profile("preset_only", [tmp_path])
-        assert "b" in profile.tags
-        assert profile.tags["b"].template == "**{content}**"
-        assert "i" in profile.tags
-        assert profile.tags["i"].template == "*{content}*"
+        assert profile.default_preset == "reddit"
+        assert dict(profile.tags) == {}
+
+    def test_no_markdown_preset_means_no_default(self, tmp_path: Path) -> None:
+        """Leave ``default_preset`` unset when the profile names none."""
+        _write_toml(tmp_path / "plain.toml", '[tags.b]\ntemplate = "x"\n')
+        assert load_profile("plain", [tmp_path]).default_preset is None
+
+    def test_markdown_preset_must_be_string(self, tmp_path: Path) -> None:
+        """Reject a non-string ``markdown_preset``."""
+        _write_toml(tmp_path / "bad.toml", "markdown_preset = 3\n")
+        with pytest.raises(TypeError, match="'markdown_preset' must be a string"):
+            load_profile("bad", [tmp_path])
 
     def test_resolved_profile_immutable(self, tmp_path: Path) -> None:
         """Verify ResolvedProfile uses immutable types."""
@@ -199,19 +190,20 @@ layers = ["base", "override"]
 
 
 class TestPresetLayersInline:
-    """Test full resolution order: preset -> layers -> inline."""
+    """Test resolution order: layers -> inline, with no preset tags."""
 
     def test_inline_overrides_layer_overrides_preset(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Verify inline wins over layer wins over preset."""
+        """Verify inline wins over layer and the preset adds no tags."""
         preset_dir = tmp_path / "presets"
         preset_dir.mkdir()
         _write_toml(
             preset_dir / "test_preset.toml",
-            '[tags.b]\ntemplate = "preset_b"\n\n[tags.i]\ntemplate = "preset_i"\n',
+            '[roles.bold]\ntemplate = "preset_b"\n\n'
+            '[roles.italic]\ntemplate = "preset_i"\n',
         )
 
         profile_dir = tmp_path / "profiles"
@@ -235,19 +227,21 @@ class TestPresetLayersInline:
         profile = resolve_profile(data, [profile_dir])
 
         assert profile.tags["b"].template == "inline_b"
-        assert profile.tags["i"].template == "preset_i"
+        assert "i" not in profile.tags
+        assert profile.default_preset == "test_preset"
 
     def test_preset_tag_preserved_through_layers(
         self,
         tmp_path: Path,
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Verify preset tags not overridden are preserved."""
+        """Verify a preset contributes no tags beneath the layers."""
         preset_dir = tmp_path / "presets"
         preset_dir.mkdir()
         _write_toml(
             preset_dir / "keep.toml",
-            '[tags.b]\ntemplate = "preset_b"\n\n[tags.u]\ntemplate = "preset_u"\n',
+            '[roles.bold]\ntemplate = "preset_b"\n\n'
+            '[roles.underline]\ntemplate = "preset_u"\n',
         )
 
         profile_dir = tmp_path / "profiles"
@@ -270,7 +264,7 @@ class TestPresetLayersInline:
         profile = resolve_profile(data, [profile_dir])
 
         assert profile.tags["b"].template == "layer_b"
-        assert profile.tags["u"].template == "preset_u"
+        assert "u" not in profile.tags
 
 
 # --- exclude_tags ---
@@ -815,10 +809,10 @@ class TestBuiltinProfilesAndPresets:
 
     def test_gfm_preset_layers_on_commonmark(self) -> None:
         """Verify gfm preset inherits commonmark and overrides strikethrough."""
-        tags = load_preset("gfm")
-        commonmark_tags = {"b", "i", "url", "img"}
-        assert commonmark_tags <= tags.keys()
-        assert tags["s"].template == "~~{content}~~"
+        roles = load_preset("gfm")
+        commonmark_roles = {"bold", "italic", "link", "image"}
+        assert commonmark_roles <= roles.keys()
+        assert roles["strikethrough"].template == "~~{content}~~"
 
     def test_reddit_preset_has_spoiler_override(self) -> None:
         """Verify reddit preset overrides spoiler template."""
@@ -851,7 +845,7 @@ class TestBuiltinProfilesAndPresets:
         preset_dir.mkdir()
         _write_toml(
             preset_dir / "broken.toml",
-            'layers = ["nonexistent"]\n\n[tags.b]\ntemplate = "**{content}**"\n',
+            'layers = ["nonexistent"]\n\n[roles.bold]\ntemplate = "**{content}**"\n',
         )
         monkeypatch.setattr(
             profiles_mod,
@@ -871,7 +865,7 @@ class TestBuiltinProfilesAndPresets:
         preset_dir.mkdir()
         _write_toml(
             preset_dir / "leaky.toml",
-            'layers = ["common"]\n\n[tags.b]\ntemplate = "**{content}**"\n',
+            'layers = ["common"]\n\n[roles.bold]\ntemplate = "**{content}**"\n',
         )
         monkeypatch.setattr(
             profiles_mod,
@@ -901,22 +895,21 @@ class TestBuiltinProfilesAndPresets:
         assert expected <= profile.tags.keys()
 
     def test_commonmark_preset_has_callout_tags(self) -> None:
-        """Verify commonmark preset defines callout tag templates."""
-        tags = load_preset("commonmark")
-        for name in ("note", "warning", "important", "alert"):
-            assert name in tags
-            assert tags[name].content_prefix == "> "
+        """Verify commonmark preset defines callout role templates."""
+        roles = load_preset("commonmark")
+        for name in ("note", "warning", "important"):
+            assert name in roles
+            assert roles[name].content_prefix == "> "
 
     def test_github_preset_layers_on_gfm(self) -> None:
-        """Verify github preset inherits gfm and overrides callout tags."""
-        tags = load_preset("github")
-        gfm_tags = {"b", "i", "url", "img", "s"}
-        assert gfm_tags <= tags.keys()
-        assert tags["s"].template == "~~{content}~~"
-        assert tags["note"].template == "> [!NOTE]\n{content}"
-        assert tags["warning"].template == "> [!WARNING]\n{content}"
-        assert tags["important"].template == "> [!IMPORTANT]\n{content}"
-        assert tags["alert"].template == "> [!WARNING]\n{content}"
+        """Verify github preset inherits gfm and overrides callout roles."""
+        roles = load_preset("github")
+        gfm_roles = {"bold", "italic", "link", "image", "strikethrough"}
+        assert gfm_roles <= roles.keys()
+        assert roles["strikethrough"].template == "~~{content}~~"
+        assert roles["note"].template == "> [!NOTE]\n{content}"
+        assert roles["warning"].template == "> [!WARNING]\n{content}"
+        assert roles["important"].template == "> [!IMPORTANT]\n{content}"
 
     def test_red_has_expected_tags(self) -> None:
         """Verify red profile has RED-specific tags and excludes others."""
@@ -939,26 +932,12 @@ class TestBuiltinProfilesAndPresets:
 
 
 class TestObsidianPreset:
-    """Test Obsidian Flavored Markdown preset conversions.
-
-    The common profile defines templates for spoiler that override preset
-    values (profile wins in merge order). Spoiler tests use a minimal
-    profile so the obsidian preset's callout template shines through.
-    """
+    """Test Obsidian Flavored Markdown preset conversions."""
 
     @pytest.fixture
-    def bb(self, tmp_path: Path) -> BBCode:
-        """Build a BBCode with minimal profile so obsidian preset shines through.
-
-        The common profile defines a spoiler template that overrides the
-        preset value. Using a minimal profile ensures only preset templates
-        apply for spoiler tests.
-        """
-        profile_file = tmp_path / "minimal.toml"
-        profile_file.write_text(
-            '[tags.b]\ntemplate = "**{content}**"\n', encoding="utf-8"
-        )
-        return BBCode(profile="minimal", preset="obsidian", profile_dirs=[tmp_path])
+    def bb(self) -> BBCode:
+        """Build a BBCode with the default profile and the obsidian preset."""
+        return BBCode(preset="obsidian")
 
     def test_strikethrough(self) -> None:
         """Convert strikethrough to Obsidian double-tilde syntax."""
@@ -1074,3 +1053,220 @@ class TestCalloutPresetInteraction:
             "[important]This endpoint is restricted[/important]\n[b]URL:[/b]"
         )
         assert result == "> [!IMPORTANT]\n> This endpoint is restricted\n\n**URL:**"
+
+
+# --- Roles ---
+
+
+class TestRoleTagParsing:
+    """Test parsing role-mode ``[tags.x]`` tables in profiles."""
+
+    def test_role_tag(self) -> None:
+        """Parse a tag that names a role."""
+        assert _parse_tag_def("s", {"role": "strikethrough"}) == TagDef(
+            role="strikethrough"
+        )
+
+    def test_role_tag_keeps_parsing_flags(self) -> None:
+        """Keep ``raw`` and ``self_closing`` on a role tag."""
+        tag_def = _parse_tag_def("code", {"role": "code", "raw": True})
+        assert tag_def == TagDef(role="code", raw=True)
+        tag_def = _parse_tag_def("hr", {"role": "hr", "self_closing": True})
+        assert tag_def == TagDef(role="hr", self_closing=True)
+
+    def test_role_and_template_raises(self) -> None:
+        """Reject a tag with both ``role`` and ``template``."""
+        with pytest.raises(
+            ValueError,
+            match=r"Tag 's' sets role 'strikethrough' and also \['template'\]; "
+            r".*remove \['template'\] or remove 'role'",
+        ):
+            _parse_tag_def("s", {"role": "strikethrough", "template": "x"})
+
+    def test_role_and_regex_raises(self) -> None:
+        """Reject a tag with both ``role`` and regex fields."""
+        with pytest.raises(ValueError, match=r"\['pattern', 'replace'\]"):
+            _parse_tag_def("s", {"role": "x", "pattern": "a", "replace": "b"})
+
+    def test_role_must_be_string(self) -> None:
+        """Reject a non-string ``role``."""
+        with pytest.raises(TypeError, match="'role' must be a string"):
+            _parse_tag_def("s", {"role": 1})
+
+    def test_role_tag_in_profile_file(self, tmp_path: Path) -> None:
+        """Load a role tag from a profile file unbound."""
+        _write_toml(tmp_path / "r.toml", '[tags.strike]\nrole = "strikethrough"\n')
+        profile = load_profile("r", [tmp_path])
+        assert profile.tags["strike"] == TagDef(role="strikethrough")
+
+    def test_profile_layer_rejects_roles_table(self, tmp_path: Path) -> None:
+        """Reject a ``[roles]`` table in a profile layer."""
+        _write_toml(tmp_path / "base.toml", '[roles.bold]\ntemplate = "x"\n')
+        _write_toml(tmp_path / "top.toml", 'layers = ["base"]\n')
+        with pytest.raises(ValueError, match=r"Layer 'base'.*\['roles'\]"):
+            load_profile("top", [tmp_path])
+
+
+class TestPresetRoles:
+    """Test loading ``[roles.x]`` tables from presets."""
+
+    @pytest.fixture
+    def preset_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Point the built-in presets path at an empty temporary directory."""
+        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        return tmp_path
+
+    def test_roles_keyed_by_role_name(self, preset_dir: Path) -> None:
+        """Return role definitions keyed by role name."""
+        _write_toml(preset_dir / "p.toml", '[roles.bold]\ntemplate = "B{content}"\n')
+        assert load_preset("p") == {"bold": TagDef(template="B{content}")}
+
+    def test_preset_layers_merge_roles(self, preset_dir: Path) -> None:
+        """Let a preset's own roles override its layers' roles."""
+        _write_toml(
+            preset_dir / "base.toml",
+            '[roles.bold]\ntemplate = "base"\n\n[roles.italic]\ntemplate = "i"\n',
+        )
+        _write_toml(
+            preset_dir / "top.toml",
+            'layers = ["base"]\n\n[roles.bold]\ntemplate = "top"\n',
+        )
+        roles = load_preset("top")
+        assert roles["bold"].template == "top"
+        assert roles["italic"].template == "i"
+
+    def test_role_definition_keeps_self_closing(self, preset_dir: Path) -> None:
+        """Allow ``self_closing`` on a role that takes no content."""
+        _write_toml(
+            preset_dir / "p.toml",
+            '[roles.hr]\ntemplate = "---"\nself_closing = true\n',
+        )
+        assert load_preset("p")["hr"].self_closing
+
+    def test_preset_rejects_tags_table(self, preset_dir: Path) -> None:
+        """Reject the old ``[tags]`` shape in a preset."""
+        _write_toml(preset_dir / "old.toml", '[tags.b]\ntemplate = "x"\n')
+        with pytest.raises(
+            ValueError, match=r"Preset 'old' contains unsupported top-level keys"
+        ):
+            load_preset("old")
+
+    def test_preset_layer_rejects_tags_table(self, preset_dir: Path) -> None:
+        """Reject a ``[tags]`` table in a preset layer."""
+        _write_toml(preset_dir / "base.toml", '[tags.b]\ntemplate = "x"\n')
+        _write_toml(preset_dir / "top.toml", 'layers = ["base"]\n')
+        with pytest.raises(ValueError, match=r"Preset 'base'.*\['tags'\]"):
+            load_preset("top")
+
+    @pytest.mark.parametrize(
+        "body",
+        [
+            'role = "bold"\ntemplate = "x"\n',
+            'template = "x"\nraw = true\n',
+            'pattern = "a"\nreplace = "b"\n',
+        ],
+    )
+    def test_role_definition_rejects_parsing_fields(
+        self, preset_dir: Path, body: str
+    ) -> None:
+        """Reject ``role``, ``raw`` and regex fields on a preset role."""
+        _write_toml(preset_dir / "p.toml", f"[roles.bold]\n{body}")
+        with pytest.raises(ValueError, match="presets only render roles"):
+            load_preset("p")
+
+    def test_role_definition_needs_template(self, preset_dir: Path) -> None:
+        """Reject a role with no template."""
+        _write_toml(preset_dir / "p.toml", "[roles.bold]\ndistribute = true\n")
+        with pytest.raises(ValueError, match="Role 'bold' has no template fields"):
+            load_preset("p")
+
+    def test_self_closing_role_definition_needs_template(
+        self, preset_dir: Path
+    ) -> None:
+        """Reject a self-closing role with no template."""
+        _write_toml(preset_dir / "p.toml", "[roles.hr]\nself_closing = true\n")
+        with pytest.raises(ValueError, match="Role 'hr' has no template fields"):
+            load_preset("p")
+
+
+# --- Built-in role invariants ---
+
+_ROLE_VOCABULARY = frozenset(
+    {
+        "bold",
+        "italic",
+        "underline",
+        "strikethrough",
+        "superscript",
+        "subscript",
+        "highlight",
+        "link",
+        "email",
+        "image",
+        "quote",
+        "code",
+        "preformatted",
+        "spoiler",
+        "hr",
+        "note",
+        "tip",
+        "important",
+        "warning",
+        "caution",
+        "table",
+        "table_row",
+        "table_header",
+        "table_cell",
+    }
+)
+_STANDARD_TAGS = frozenset(
+    {
+        "b",
+        "i",
+        "u",
+        "s",
+        "sup",
+        "sub",
+        "highlight",
+        "url",
+        "email",
+        "img",
+        "quote",
+        "code",
+        "pre",
+        "spoiler",
+        "hr",
+        "note",
+        "important",
+        "warning",
+        "alert",
+        "table",
+        "tr",
+        "th",
+        "td",
+    }
+)
+
+
+class TestBuiltinRoleInvariants:
+    """Keep built-in profiles and presets consistent under the roles design."""
+
+    @pytest.mark.parametrize("name", _ALL_PRESETS)
+    def test_preset_defines_full_vocabulary(self, name: str) -> None:
+        """Define exactly the built-in role vocabulary in every preset."""
+        assert load_preset(name).keys() == _ROLE_VOCABULARY
+
+    @pytest.mark.parametrize("name", _ALL_PROFILES)
+    def test_profile_roles_are_in_vocabulary(self, name: str) -> None:
+        """Use only built-in roles, so every preset can render the profile."""
+        roles = {d.role for d in load_profile(name, []).tags.values() if d.role}
+        assert roles <= _ROLE_VOCABULARY
+
+    @pytest.mark.parametrize("name", _ALL_PROFILES)
+    def test_standard_tags_are_role_mapped(self, name: str) -> None:
+        """Map every standard tag a profile defines to a role, not a template."""
+        tags = load_profile(name, []).tags
+        templated = sorted(
+            tag for tag in _STANDARD_TAGS & tags.keys() if tags[tag].role is None
+        )
+        assert templated == []

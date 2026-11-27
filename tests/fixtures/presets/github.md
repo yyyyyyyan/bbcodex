@@ -2,7 +2,7 @@
 
 ~~struck~~
 
-<u>underlined</u>
+<ins>underlined</ins>
 
 <sub>subscript</sub>
 
@@ -18,7 +18,7 @@ hidden
 
 [mail](mailto:user@example.com)
 
-[highlight]highlighted[/highlight]
+<mark>highlighted</mark>
 
 <table>
 
@@ -33,7 +33,4 @@ hidden
 </table>
 
 > [!NOTE]
-
->
-
 > Take note of this.

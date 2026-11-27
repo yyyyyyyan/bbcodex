@@ -8,8 +8,7 @@ template = "{content}"
 template = "{content}"
 
 [tags.email]
-template = "[{content}](mailto:{attr})"
-template_no_attr = "[{content}](mailto:{content})"
+role = "email"
 
 [tags.center]
 template = "{content}"
@@ -21,10 +20,10 @@ template = "{content}"
 template = "{content}"
 
 [tags.sub]
-template = "<sub>{content}</sub>"
+role = "subscript"
 
 [tags.sup]
-template = "<sup>{content}</sup>"
+role = "superscript"
 
 # Lists with style variants (all rendered as unordered/ordered)
 [tags.list_unordered]
@@ -63,19 +62,19 @@ replace = '{1}'
 sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 
-# Tables (HTML)
+# Tables
 [tags.table]
-template = "<table>\n{content}</table>"
+role = "table"
 
 [tags.tr]
-template = "<tr>\n{content}</tr>\n"
+role = "table_row"
 
 [tags.td]
-template = "<td>{content}</td>"
+role = "table_cell"
 
 [tags.th]
-template = "<th>{content}</th>"
+role = "table_header"
 
 [tags.pre]
-template = "```\n{content}\n```"
+role = "preformatted"
 raw = true

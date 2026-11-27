@@ -29,6 +29,7 @@ from bbcodex.profiles import (
     _builtin_profiles_path,
     _find_profile_file,
     load_preset,
+    load_profile,
 )
 
 if TYPE_CHECKING:
@@ -186,25 +187,24 @@ def _write_output(text: str, output: Path | None) -> None:
 
 def _resolve_settings(
     profile: str | None,
-    preset: str | None,
     unknown_tags: str | None,
     profile_dir: Path | None,
-) -> tuple[str, str, UnknownTagStrategy, list[Path]]:
+) -> tuple[str, UnknownTagStrategy, list[Path]]:
     """Resolve effective settings from CLI flags, config file, and defaults.
 
-    Priority: CLI flag > config.toml > hardcoded default.
+    Priority: CLI flag > config.toml > hardcoded default. The preset is
+    chosen separately by ``_choose_preset``, because a profile's own
+    default sits between the flag and config.toml.
 
     :param profile: Profile name from CLI flag.
-    :param preset: Preset name from CLI flag.
     :param unknown_tags: Unknown tag strategy from CLI flag.
     :param profile_dir: Extra profile directory from CLI flag.
-    :returns: Tuple of (profile, preset, unknown_tags, profile_dirs).
+    :returns: Tuple of (profile, unknown_tags, profile_dirs).
     :raises SystemExit: If the unknown_tags value is invalid.
     """
     config = _load_user_config()
 
     effective_profile = profile or config.get("default_profile", _DEFAULT_PROFILE)
-    effective_preset = preset or config.get("default_preset", _DEFAULT_PRESET)
     effective_unknown_raw = unknown_tags or config.get(
         "unknown_tags", _DEFAULT_UNKNOWN_TAGS
     )
@@ -227,10 +227,28 @@ def _resolve_settings(
 
     return (
         effective_profile,
-        effective_preset,
         cast("UnknownTagStrategy", effective_unknown_raw),
         dirs,
     )
+
+
+def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -> str:
+    """Choose the preset that renders role-mode tags.
+
+    Priority: ``--preset`` flag > the profile's ``markdown_preset`` >
+    ``default_preset`` in config.toml > ``gfm``.
+
+    :param preset: Preset name from CLI flag.
+    :param profile: Effective profile name.
+    :param profile_dirs: Directories to search for the profile.
+    :returns: The preset name.
+    """
+    if preset:
+        return preset
+    profile_default = load_profile(profile, profile_dirs).default_preset
+    if profile_default:
+        return profile_default
+    return str(_load_user_config().get("default_preset", _DEFAULT_PRESET))
 
 
 def _handle_error(err: BBCodexError) -> NoReturn:
@@ -313,15 +331,15 @@ def convert(
     ] = None,
 ) -> None:
     """Convert BBCode to Markdown."""
-    effective_profile, effective_preset, effective_unknown, dirs = _resolve_settings(
-        profile, preset, unknown_tags, profile_dir
+    effective_profile, effective_unknown, dirs = _resolve_settings(
+        profile, unknown_tags, profile_dir
     )
 
     try:
         text, _ = _read_input(file)
         converter = BBCode(
             profile=effective_profile,
-            preset=effective_preset,
+            preset=_choose_preset(preset, effective_profile, dirs),
             profile_dirs=dirs,
             unknown_tags=effective_unknown,
         )
@@ -367,15 +385,15 @@ def validate(
     ] = False,
 ) -> None:
     """Validate BBCode and report issues."""
-    effective_profile, effective_preset, effective_unknown, dirs = _resolve_settings(
-        profile, None, None, profile_dir
+    effective_profile, effective_unknown, dirs = _resolve_settings(
+        profile, None, profile_dir
     )
 
     try:
         text, display_name = _read_input(file)
         converter = BBCode(
             profile=effective_profile,
-            preset=effective_preset,
+            preset=_choose_preset(None, effective_profile, dirs),
             profile_dirs=dirs,
             unknown_tags=effective_unknown,
         )
@@ -465,15 +483,15 @@ def fix(
         )
         raise SystemExit(1)
 
-    effective_profile, effective_preset, effective_unknown, dirs = _resolve_settings(
-        profile, None, None, profile_dir
+    effective_profile, effective_unknown, dirs = _resolve_settings(
+        profile, None, profile_dir
     )
 
     try:
         text, _ = _read_input(file)
         converter = BBCode(
             profile=effective_profile,
-            preset=effective_preset,
+            preset=_choose_preset(None, effective_profile, dirs),
             profile_dirs=dirs,
             unknown_tags=effective_unknown,
         )
@@ -656,7 +674,7 @@ def _print_profile_metadata(
     if markdown_preset:
         out_console.print(
             Text.assemble(
-                ("Preset: ", "bold"),
+                ("Default preset: ", "bold"),
                 (markdown_preset, ""),
             )
         )
@@ -693,19 +711,30 @@ def profiles_show(
 
     _print_profile_metadata(name, raw, is_preset=is_preset)
 
-    # Resolve and show tags
+    roles: dict[str, str] = {}
     try:
         if is_preset:
             tags = load_preset(name)
         else:
-            converter = BBCode(profile=name, profile_dirs=dirs)
+            resolved = load_profile(name, dirs)
+            roles = {n: d.role for n, d in resolved.tags.items() if d.role}
+            preset_name = _choose_preset(None, name, dirs)
+            converter = BBCode(profile=name, preset=preset_name, profile_dirs=dirs)
             tags = dict(converter.tags)
+            out_console.print(
+                Text.assemble(
+                    ("Role mappings rendered with preset: ", "bold"), preset_name
+                )
+            )
+            out_console.print()
     except BBCodexError as exc:
         _handle_error(exc)
 
     table = Table(box=None, show_header=True, pad_edge=False)
-    table.add_column("Name", style="cyan")
+    table.add_column("Role" if is_preset else "Name", style="cyan")
     table.add_column("Type", style="dim")
+    if roles:
+        table.add_column("Role", style="magenta")
     table.add_column("Mapping")
 
     for tag_name, tag_def in sorted(tags.items()):
@@ -716,8 +745,11 @@ def profiles_show(
             tag_type = "self-closing"
             preview = ""
         else:
-            tag_type = "template"
+            tag_type = "role" if tag_name in roles else "template"
             preview = tag_def.template or tag_def.template_with_attr or ""
-        table.add_row(tag_name, tag_type, preview)
+        if roles:
+            table.add_row(tag_name, tag_type, roles.get(tag_name, ""), preview)
+        else:
+            table.add_row(tag_name, tag_type, preview)
 
     out_console.print(table)

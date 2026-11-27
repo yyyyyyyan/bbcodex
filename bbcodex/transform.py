@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
@@ -24,7 +24,10 @@ _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 class TagDef:
     r"""Define how a BBCode tag maps to Markdown.
 
-    Template mode and regex mode are mutually exclusive.
+    A tag uses exactly one of three modes: role, template, or regex.
+    Role mode names a semantic construct (``role``) that the active
+    preset renders; only ``raw`` and ``self_closing`` may be set
+    alongside it.
     Template mode uses ``{content}`` and ``{attr}`` placeholders.
     Templates can also use ``{attr.0}`` (positional value) or ``{attr.KEY}``
     (named pair value) to access structured parts of the attribute string.
@@ -48,12 +51,15 @@ class TagDef:
     :param self_closing: Whether this tag is self-closing.
     :param content_prefix: Prefix applied to each line of ``{content}``
         (e.g. ``"> "`` for blockquotes).
-    :param distribute: When ``True``, split multi-block content on paragraph
-        boundaries and apply the template to each segment independently.
-        Takes priority over ``template_block``.
+    :param distribute: When ``True``, apply the template to each line of
+        multi-line content independently, since every line becomes its own
+        paragraph in the output. Takes priority over ``template_block``.
     :param raw: When ``True``, the tag's content is not parsed as BBCode.
         The tokenizer treats everything between the open and close tag as
         literal text. Useful for code blocks (``[code]``, ``[php]``).
+    :param role: Semantic construct this tag renders as (e.g.
+        ``strikethrough``). The active preset supplies the rendering.
+    :raises ValueError: If ``role`` is set together with a rendering field.
     """
 
     template: str | None = None
@@ -69,6 +75,41 @@ class TagDef:
     content_prefix: str | None = None
     distribute: bool = False
     raw: bool = False
+    role: str | None = None
+
+    def __post_init__(self) -> None:
+        """Reject rendering fields on a role-mode definition.
+
+        :raises ValueError: If ``role`` is set together with a rendering field.
+        """
+        if self.role is None:
+            return
+        conflicting = _role_conflicts(self)
+        if conflicting:
+            msg = (
+                f"TagDef with role {self.role!r} also sets {conflicting}; "
+                f"the preset renders the role, so remove {conflicting} "
+                "or remove 'role'"
+            )
+            raise ValueError(msg)
+
+
+ROLE_COMPATIBLE_FIELDS = frozenset({"role", "raw", "self_closing"})
+
+
+def _role_conflicts(tag_def: TagDef) -> list[str]:
+    """List the rendering fields a tag definition sets besides parsing flags.
+
+    :param tag_def: The tag definition to inspect.
+    :returns: Sorted names of fields outside ``ROLE_COMPATIBLE_FIELDS``
+        whose value differs from the field default.
+    """
+    return sorted(
+        f.name
+        for f in fields(tag_def)
+        if f.name not in ROLE_COMPATIBLE_FIELDS
+        and getattr(tag_def, f.name) != f.default
+    )
 
 
 def parse_attrs(raw: str) -> dict[str, str]:
@@ -311,26 +352,15 @@ def _transform_tag(
             return _handle_unknown(node, content, unknown_tags)
 
         if tag_def.distribute and "\n" in content:
-            has_list = bool(_LIST_ITEM_RE.search(content))
-            if has_list:
-                base = (
-                    tag_def.template_with_attr or tag_def.template
-                    if node.attr is not None
-                    else tag_def.template_no_attr or tag_def.template
-                )
-                if base is not None:
+            base = (
+                tag_def.template_with_attr or tag_def.template
+                if node.attr is not None
+                else tag_def.template_no_attr or tag_def.template
+            )
+            if base is not None:
+                if _LIST_ITEM_RE.search(content):
                     return _distribute_across_lines(base, content, node.attr)
-            elif "\n\n" in content:
-                base = (
-                    tag_def.template_with_attr or tag_def.template
-                    if node.attr is not None
-                    else tag_def.template_no_attr or tag_def.template
-                )
-                if base is not None:
-                    segments = [s for s in re.split(r"\n\n+", content) if s]
-                    return "\n\n".join(
-                        _substitute(base, seg, node.attr) for seg in segments
-                    )
+                return _distribute_across_paragraphs(base, content, node.attr)
 
         if tag_def.content_prefix is not None:
             content = _apply_prefix(content, tag_def.content_prefix)
@@ -371,6 +401,32 @@ def _distribute_across_lines(
         else:
             result.append(_substitute(template, line, attr))
     return "\n".join(result)
+
+
+def _distribute_across_paragraphs(
+    template: str,
+    content: str,
+    attr: str | None,
+) -> str:
+    """Apply a template to every line of content, keeping block boundaries.
+
+    ``normalize_block_spacing`` turns every line break into a paragraph
+    break, and inline markup such as ``**…**`` or ``>!…!<`` cannot span
+    paragraphs, so each line is wrapped on its own. Runs of blank lines
+    become a single blank line, and leading or trailing ones are dropped.
+
+    :param template: The template string with ``{content}`` placeholder.
+    :param content: The rendered content of the tag.
+    :param attr: The tag attribute value (may be ``None``).
+    :returns: Content with the template applied to each line.
+    """
+    blocks = [block for block in re.split(r"\n\n+", content) if block]
+    return "\n\n".join(
+        "\n".join(
+            _substitute(template, line, attr) for line in block.split("\n") if line
+        )
+        for block in blocks
+    )
 
 
 def _select_template(

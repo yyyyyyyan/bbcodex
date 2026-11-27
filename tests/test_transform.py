@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
+from typing import TYPE_CHECKING
+
 import pytest
 
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.exceptions import UnknownTagError
 from bbcodex.transform import apply_regex_tags, parse_attrs, TagDef, transform
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 
 class TestTemplateBasics:
@@ -686,11 +691,17 @@ class TestDistribute:
         nodes = (TagNode("b", None, (TextNode("single", 3),), position=0),)
         assert transform(nodes, tags) == "**single**"
 
-    def test_single_newline_no_distribution(self) -> None:
-        """Skip distribution for single newlines within a block."""
+    def test_single_newline_distributes_per_line(self) -> None:
+        """Wrap each line, since every line break becomes a paragraph."""
         tags = {"b": TagDef(template="**{content}**", distribute=True)}
         nodes = (TagNode("b", None, (TextNode("line1\nline2", 3),), position=0),)
-        assert transform(nodes, tags) == "**line1\nline2**"
+        assert transform(nodes, tags) == "**line1**\n**line2**"
+
+    def test_mixed_newlines_keep_block_boundaries(self) -> None:
+        """Wrap each line and keep one blank line between blocks."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("a\nb\n\nc", 3),), position=0),)
+        assert transform(nodes, tags) == "**a**\n**b**\n\n**c**"
 
     def test_triple_newline_treated_as_single_boundary(self) -> None:
         """Treat triple newlines as a single block boundary."""
@@ -836,3 +847,33 @@ class TestTagDefRawField:
         """Accept raw=True."""
         tag = TagDef(template="`{content}`", raw=True)
         assert tag.raw is True
+
+
+class TestTagDefRoleField:
+    """Test the ``role`` field on ``TagDef``."""
+
+    def test_role_defaults_to_none(self) -> None:
+        """Leave ``role`` unset on template-mode definitions."""
+        assert TagDef(template="x").role is None
+
+    def test_role_with_parsing_flags_allowed(self) -> None:
+        """Allow ``raw`` and ``self_closing`` alongside ``role``."""
+        tag_def = TagDef(role="code", raw=True, self_closing=True)
+        assert tag_def.role == "code"
+
+    @pytest.mark.parametrize(
+        ("make", "field"),
+        [
+            (lambda: TagDef(role="s", template="~~{content}~~"), "template"),
+            (lambda: TagDef(role="s", template_inline="x"), "template_inline"),
+            (lambda: TagDef(role="s", content_prefix="> "), "content_prefix"),
+            (lambda: TagDef(role="s", distribute=True), "distribute"),
+            (lambda: TagDef(role="s", pattern="x"), "pattern"),
+        ],
+    )
+    def test_role_with_rendering_field_raises(
+        self, make: Callable[[], TagDef], field: str
+    ) -> None:
+        """Reject a rendering field set together with ``role``."""
+        with pytest.raises(ValueError, match=rf"remove \['{field}'\] or remove 'role'"):
+            make()

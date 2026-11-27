@@ -185,21 +185,9 @@ class TestProfileLoading:
 class TestPresetOverride:
     """Test preset parameter overrides."""
 
-    def test_reddit_spoiler(self, tmp_path: Path) -> None:
-        """Convert spoiler with reddit preset.
-
-        Use a minimal profile without a spoiler definition so the
-        reddit preset's spoiler tag shines through.
-        """
-        profile_file = tmp_path / "minimal.toml"
-        profile_file.write_text(
-            '[tags.b]\ntemplate = "**{content}**"\n',
-            encoding="utf-8",
-        )
-
-        result = BBCode(
-            profile="minimal", preset="reddit", profile_dirs=[tmp_path]
-        ).convert("[spoiler]text[/spoiler]")
+    def test_reddit_spoiler(self) -> None:
+        """Convert spoiler with the reddit preset."""
+        result = BBCode(preset="reddit").convert("[spoiler]text[/spoiler]")
         assert result == ">!text!<"
 
     def test_gfm_spoiler(self) -> None:
@@ -214,28 +202,12 @@ class TestPresetOverride:
 
 
 class TestRedditPreset:
-    """Test reddit preset converts unsupported features gracefully.
-
-    The common profile defines templates for some tags (u, img, spoiler)
-    that override preset values (profile wins in merge order). Tests for
-    those tags use a minimal profile so the reddit preset shines through.
-    Tags not in common (sub, email, table, tr, td, th) can be tested
-    directly with the default profile.
-    """
+    """Test reddit preset converts unsupported features gracefully."""
 
     @pytest.fixture
-    def bb(self, tmp_path: Path) -> BBCode:
-        """Build a BBCode with minimal profile so reddit preset shines through.
-
-        The common profile defines templates for u, img, and spoiler that
-        override preset values (profile wins in merge order). Using a
-        minimal profile ensures only preset templates apply.
-        """
-        profile_file = tmp_path / "minimal.toml"
-        profile_file.write_text(
-            '[tags.b]\ntemplate = "**{content}**"\n', encoding="utf-8"
-        )
-        return BBCode(profile="minimal", preset="reddit", profile_dirs=[tmp_path])
+    def bb(self) -> BBCode:
+        """Build a BBCode with the default profile and the reddit preset."""
+        return BBCode(preset="reddit")
 
     def test_underline_stripped(self, bb: BBCode) -> None:
         """Strip underline tags to plain text."""
@@ -279,6 +251,22 @@ class TestRedditPreset:
     def test_superscript(self, bb: BBCode) -> None:
         """Verify superscript renders correctly."""
         assert bb.convert("[sup]text[/sup]") == "^(text)"
+
+    @pytest.mark.parametrize("separator", ["\n", "\n\n"])
+    def test_multiline_spoiler_wraps_each_paragraph(
+        self, bb: BBCode, separator: str
+    ) -> None:
+        """Wrap every output paragraph in its own spoiler markers."""
+        result = bb.convert(f"[spoiler]one{separator}two[/spoiler]")
+        assert result == ">!one!<\n\n>!two!<"
+
+    def test_titled_spoiler_keeps_title(self, bb: BBCode) -> None:
+        """Keep a spoiler title as a visible label before the spoiler."""
+        assert bb.convert("[spoiler=Plot]twist[/spoiler]") == "Plot: >!twist!<"
+
+    def test_multiline_bold_wraps_each_paragraph(self, bb: BBCode) -> None:
+        """Wrap every output paragraph of distributed emphasis separately."""
+        assert bb.convert("[b]one\ntwo[/b]") == "**one**\n\n**two**"
 
 
 class TestCustomProfileDirs:
@@ -644,3 +632,128 @@ class TestRawTagIntegration:
         bb = BBCode(profile="common")
         result = bb.fix("[code][b]text[/b][/code]")
         assert "[b]text[/b]" in result
+
+
+class TestRoles:
+    """Test binding role-mode tags to the active preset's roles."""
+
+    @pytest.fixture
+    def profile_dir(self, tmp_path: Path) -> Path:
+        """Write the custom profiles used by the behaviour checks."""
+        (tmp_path / "custom.toml").write_text(
+            'markdown_preset = "reddit"\n'
+            'layers = ["common"]\n\n'
+            '[tags.strike]\nrole = "strikethrough"\n\n'
+            '[tags.spoiler]\nrole = "spoiler"\n\n'
+            '[tags.s]\ntemplate = "-{content}-"\n',
+            encoding="utf-8",
+        )
+        (tmp_path / "bare.toml").write_text(
+            '[tags.b]\ntemplate = "**{content}**"\n', encoding="utf-8"
+        )
+        return tmp_path
+
+    _SAMPLE = "[strike]a[/strike] [spoiler]b[/spoiler] [s]c[/s]"
+
+    def test_profile_default_preset_and_explicit_template(
+        self, profile_dir: Path
+    ) -> None:
+        """Render roles with the profile's default preset; templates win."""
+        bb = BBCode(profile="custom", profile_dirs=[profile_dir])
+        assert bb.convert(self._SAMPLE) == "~~a~~ >!b!< -c-"
+
+    def test_explicit_preset_beats_profile_default(self, profile_dir: Path) -> None:
+        """Let the ``preset`` argument override the profile's default."""
+        bb = BBCode(profile="custom", preset="commonmark", profile_dirs=[profile_dir])
+        assert bb.convert(self._SAMPLE) == (
+            "<del>a</del> <details><summary>Spoiler</summary>\n\nb\n\n</details> -c-"
+        )
+
+    @pytest.mark.parametrize(
+        "preset", ["commonmark", "gfm", "github", "reddit", "obsidian"]
+    )
+    def test_preset_adds_no_tags(self, profile_dir: Path, preset: str) -> None:
+        """Pass ``[spoiler]`` through when the profile does not define it."""
+        bb = BBCode(profile="bare", preset=preset, profile_dirs=[profile_dir])
+        assert bb.convert("[spoiler]x[/spoiler]") == "[spoiler]x[/spoiler]"
+        assert set(bb.tags) == {"b"}
+
+    def test_role_and_template_in_profile_raises(self, tmp_path: Path) -> None:
+        """Reject a profile tag that sets both ``role`` and ``template``."""
+        (tmp_path / "both.toml").write_text(
+            '[tags.s]\nrole = "strikethrough"\ntemplate = "x"\n', encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match=r"remove \['template'\] or remove 'role'"):
+            BBCode(profile="both", profile_dirs=[tmp_path])
+
+    def test_with_tags_binds_to_instance_preset(self) -> None:
+        """Bind a role tag added by ``with_tags()`` to the instance's preset."""
+        bb = BBCode(preset="reddit").with_tags(ispoiler=TagDef(role="spoiler"))
+        assert bb.convert("[ispoiler]x[/ispoiler]") == ">!x!<"
+
+    def test_extra_tags_binds_role(self) -> None:
+        """Bind a role tag passed as ``extra_tags``."""
+        bb = BBCode(preset="obsidian", extra_tags={"mark": TagDef(role="highlight")})
+        assert bb.convert("[mark]x[/mark]") == "==x=="
+
+    def test_undefined_role_raises(self, tmp_path: Path) -> None:
+        """Reject a tag whose role the preset does not define."""
+        (tmp_path / "blink.toml").write_text(
+            '[tags.blink]\nrole = "blink"\n', encoding="utf-8"
+        )
+        with pytest.raises(
+            ValueError,
+            match="Tag 'blink' uses role 'blink', which preset 'gfm' does not define",
+        ):
+            BBCode(profile="blink", profile_dirs=[tmp_path])
+
+    def test_with_tags_undefined_role_raises(self) -> None:
+        """Reject an undefined role passed to ``with_tags()``."""
+        with pytest.raises(ValueError, match="which preset 'reddit' does not define"):
+            BBCode(preset="reddit").with_tags(x=TagDef(role="blink"))
+
+    def test_bound_tag_keeps_raw_flag(self) -> None:
+        """Keep the tag's ``raw`` flag when binding."""
+        bb = BBCode().with_tags(src=TagDef(role="code", raw=True))
+        assert bb.convert("[src][b]x[/b][/src]") == "`[b]x[/b]`"
+
+    def test_bound_tag_inherits_role_self_closing(self) -> None:
+        """Make a tag self-closing when its role is."""
+        bb = BBCode().with_tags(rule=TagDef(role="hr"))
+        assert bb.tags["rule"].self_closing
+        assert bb.convert("a\n[rule]\nb") == "a\n\n---\n\nb"
+
+    def test_tags_property_shows_bound_definition(self) -> None:
+        """Expose the preset's rendering for role tags in ``tags``."""
+        bb = BBCode(preset="reddit").with_tags(up=TagDef(role="superscript"))
+        assert bb.tags["up"] == TagDef(template="^({content})")
+
+    @pytest.mark.parametrize(
+        ("preset", "expected"),
+        [
+            ("commonmark", "> **Warning:**\n> Danger"),
+            ("gfm", "> **Warning:**\n> Danger"),
+            ("reddit", "> **Warning:**\n> Danger"),
+            ("github", "> [!WARNING]\n> Danger"),
+            ("obsidian", "> [!warning]\n> Danger"),
+        ],
+    )
+    def test_alert_renders_as_warning(self, preset: str, expected: str) -> None:
+        """Render ``[alert]`` through the ``warning`` role."""
+        assert BBCode(preset=preset).convert("[alert]Danger[/alert]") == expected
+
+    def test_tag_set_is_independent_of_preset(self) -> None:
+        """Recognise the same tags under every preset."""
+        tag_sets = {
+            preset: frozenset(BBCode(preset=preset).tags)
+            for preset in ("commonmark", "gfm", "github", "reddit", "obsidian")
+        }
+        assert len(set(tag_sets.values())) == 1
+
+    @pytest.mark.parametrize(
+        "preset", ["commonmark", "gfm", "github", "reddit", "obsidian"]
+    )
+    def test_validate_is_independent_of_preset(self, preset: str) -> None:
+        """Accept ``[highlight]`` under every preset, not only obsidian."""
+        bb = BBCode(preset=preset, unknown_tags="error")
+        assert bb.validate("[highlight]x[/highlight]") == []

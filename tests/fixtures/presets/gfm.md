@@ -18,7 +18,7 @@ hidden
 
 [mail](mailto:user@example.com)
 
-[highlight]highlighted[/highlight]
+<mark>highlighted</mark>
 
 <table>
 
@@ -33,7 +33,4 @@ hidden
 </table>
 
 > **Note:**
-
->
-
 > Take note of this.

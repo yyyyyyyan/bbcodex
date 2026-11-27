@@ -6,16 +6,38 @@ description = "Obsidian Markdown"
 layers = ["commonmark"]
 
 # Obsidian native strikethrough
-[tags.s]
+[roles.strikethrough]
 template = "~~{content}~~"
 distribute = true
 
 # Obsidian highlight syntax
-[tags.highlight]
+[roles.highlight]
 template = "=={content}=="
 
 # Obsidian callout-based spoiler (collapsed by default).
 # content_prefix ensures multiline content stays inside the blockquote.
-[tags.spoiler]
+[roles.spoiler]
 template = "> [!info]- Spoiler\n{content}"
+template_with_attr = "> [!info]- {attr}\n{content}"
+content_prefix = "> "
+
+# Obsidian callouts (important and caution are aliases of tip and warning)
+[roles.note]
+template = "> [!note]\n{content}"
+content_prefix = "> "
+
+[roles.tip]
+template = "> [!tip]\n{content}"
+content_prefix = "> "
+
+[roles.important]
+template = "> [!important]\n{content}"
+content_prefix = "> "
+
+[roles.warning]
+template = "> [!warning]\n{content}"
+content_prefix = "> "
+
+[roles.caution]
+template = "> [!caution]\n{content}"
 content_prefix = "> "

@@ -8,11 +8,8 @@
 
 <sup>superscript</sup>
 
-<details><summary>Spoiler</summary>
-
-hidden
-
-</details>
+> [!info]- Spoiler
+> hidden
 
 ![image](https://example.com/pic.jpg)
 
@@ -32,8 +29,5 @@ hidden
 
 </table>
 
-> **Note:**
-
->
-
+> [!note]
 > Take note of this.

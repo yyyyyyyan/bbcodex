@@ -12,7 +12,11 @@ fonted
 
 `inline snippet`
 
-||secret||
+<details><summary>Spoiler</summary>
+
+secret
+
+</details>
 
 @JohnDoe
 

@@ -15,7 +15,7 @@ from bbcodex.exceptions import (
     PresetNotFoundError,
     ProfileNotFoundError,
 )
-from bbcodex.transform import TagDef, UnknownTagStrategy
+from bbcodex.transform import ROLE_COMPATIBLE_FIELDS, TagDef, UnknownTagStrategy
 
 _TAG_DEF_FIELDS = frozenset(f.name for f in dataclasses.fields(TagDef))
 # Convention: all template-mode fields on TagDef are named "template*".
@@ -24,6 +24,9 @@ _TEMPLATE_FIELDS = frozenset(
 )
 _REGEX_FIELDS = frozenset({"pattern", "replace", "sub_pattern", "sub_replace"})
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
+_ROLE_FORBIDDEN_FIELDS = _REGEX_FIELDS | {"raw", "role"}
+_TAGS_SECTION = "tags"
+_ROLES_SECTION = "roles"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,12 +38,15 @@ class ResolvedProfile:
     :param raw_tags: Set of tag names whose content is not parsed as BBCode.
     :param unknown_tags: How to handle unknown tags: ``passthrough``,
         ``strip``, or ``error``.
+    :param default_preset: Preset to use when the caller names none
+        (the profile's ``markdown_preset``), or ``None``.
     """
 
     tags: MappingProxyType[str, TagDef]
     self_closing_tags: frozenset[str]
     raw_tags: frozenset[str]
     unknown_tags: UnknownTagStrategy
+    default_preset: str | None = None
 
 
 def load_profile(
@@ -64,15 +70,16 @@ def load_profile(
 
 
 def load_preset(name: str) -> dict[str, TagDef]:
-    """Load a markdown preset by name.
+    """Load a markdown preset's role definitions by name.
 
-    Presets are built-in TOML files that define how tags render in a
-    specific Markdown flavor. A preset may declare ``layers`` to inherit
-    tag definitions from other presets.
+    Presets are built-in TOML files that define, in ``[roles.<name>]``
+    tables, how each semantic role renders in a specific Markdown flavor.
+    A preset may declare ``layers`` to inherit roles from other presets.
 
     :param name: Preset name (e.g. ``gfm``, ``reddit``).
-    :returns: Tag definitions from the preset.
-    :raises PresetNotFoundError: If the preset is not found.
+    :returns: Role definitions keyed by role name.
+    :raises PresetNotFoundError: If the preset or one of its layers is
+        not found.
     """
     preset_path = _builtin_presets_path() / f"{name}.toml"
     if not preset_path.is_file():
@@ -80,12 +87,15 @@ def load_preset(name: str) -> dict[str, TagDef]:
     with preset_path.open("rb") as f:
         data = tomllib.load(f)
 
+    _validate_layer_keys(name, data, _ROLES_SECTION)
     try:
-        tags = _resolve_layers(data, [_builtin_presets_path()], None, frozenset(), ())
+        roles = _resolve_layers(
+            data, [_builtin_presets_path()], None, (), _ROLES_SECTION
+        )
     except ProfileNotFoundError as exc:
         raise PresetNotFoundError(exc.name) from exc
-    tags.update(_parse_tags_section(data))
-    return tags
+    roles.update(_parse_section(data, _ROLES_SECTION))
+    return roles
 
 
 def resolve_profile(
@@ -94,25 +104,31 @@ def resolve_profile(
 ) -> ResolvedProfile:
     """Resolve a parsed profile TOML dict into a ``ResolvedProfile``.
 
-    Handle layer merging, preset application, inline tag overrides,
-    and ``exclude_tags`` removal.
+    Handle layer merging, inline tag overrides, and ``exclude_tags``
+    removal. The profile's ``markdown_preset`` is recorded as its default
+    preset; it contributes no tags.
 
     :param profile_data: Parsed TOML content of the profile file.
     :param profile_dirs: Directories to search for layers.
     :returns: The fully resolved profile.
+    :raises TypeError: If ``markdown_preset`` is not a string.
     """
-    tags: dict[str, TagDef] = {}
+    default_preset = profile_data.get("markdown_preset")
+    if default_preset is not None and not isinstance(default_preset, str):
+        msg = (
+            "'markdown_preset' must be a string, "
+            f"got {type(default_preset).__name__}: {default_preset!r}"
+        )
+        raise TypeError(msg)
 
-    preset_name = profile_data.get("markdown_preset")
-    if preset_name is not None:
-        tags.update(load_preset(preset_name))
-
-    layer_tags = _resolve_layers(
-        profile_data, profile_dirs, _builtin_profiles_path(), frozenset(), ()
+    tags = _resolve_layers(
+        profile_data,
+        profile_dirs,
+        _builtin_profiles_path(),
+        (),
+        _TAGS_SECTION,
     )
-    tags.update(layer_tags)
-
-    tags.update(_parse_tags_section(profile_data))
+    tags.update(_parse_section(profile_data, _TAGS_SECTION))
 
     exclude = _validate_string_list(profile_data, "exclude_tags")
     for tag_name in exclude:
@@ -132,6 +148,7 @@ def resolve_profile(
         self_closing_tags=self_closing,
         raw_tags=raw,
         unknown_tags=unknown_tags,
+        default_preset=default_preset,
     )
 
 
@@ -172,90 +189,126 @@ def _find_toml_file(
     raise ProfileNotFoundError(name)
 
 
-_LAYER_ALLOWED_KEYS = frozenset({"description", "layers", "tags"})
-
-
 def _resolve_layers(
     profile_data: dict[str, Any],
     search_dirs: list[Path],
     builtin_fallback: Path | None,
-    seen: frozenset[str],
     path: tuple[str, ...],
+    section: str,
 ) -> dict[str, TagDef]:
-    """Recursively resolve layers, merging tags with last-writer-wins.
+    """Recursively resolve layers, merging definitions with last-writer-wins.
 
-    :param profile_data: Parsed TOML content of a profile/layer.
+    :param profile_data: Parsed TOML content of a profile, preset, or layer.
     :param search_dirs: Directories to search for layers.
     :param builtin_fallback: Optional built-in directory to search last.
-    :param seen: Layer names already in the resolution chain (cycle detection).
-    :param path: Ordered resolution path for deterministic error messages.
-    :returns: Merged tag definitions from all layers.
+    :param path: Ordered layer names already in the resolution chain, for
+        cycle detection and deterministic error messages.
+    :param section: Table holding the definitions: ``tags`` for profiles,
+        ``roles`` for presets.
+    :returns: Merged definitions from all layers.
     :raises CircularLayerError: If a circular dependency is detected.
     """
     layers = _validate_string_list(profile_data, "layers")
     accumulated: dict[str, TagDef] = {}
 
     for layer_name in layers:
-        if layer_name in seen:
+        if layer_name in path:
             raise CircularLayerError(layer_name, path)
 
         layer_path = _find_toml_file(layer_name, search_dirs, builtin_fallback)
         with layer_path.open("rb") as f:
             layer_data = tomllib.load(f)
 
-        _validate_layer_keys(layer_name, layer_data)
+        _validate_layer_keys(layer_name, layer_data, section)
 
         new_path = (*path, layer_name)
-        inner_tags = _resolve_layers(
-            layer_data, search_dirs, builtin_fallback, seen | {layer_name}, new_path
+        inner = _resolve_layers(
+            layer_data,
+            search_dirs,
+            builtin_fallback,
+            new_path,
+            section,
         )
-        accumulated.update(inner_tags)
+        accumulated.update(inner)
 
-        accumulated.update(_parse_tags_section(layer_data))
+        accumulated.update(_parse_section(layer_data, section))
 
     return accumulated
 
 
-def _validate_layer_keys(layer_name: str, layer_data: dict[str, Any]) -> None:
+def _validate_layer_keys(
+    layer_name: str, layer_data: dict[str, Any], section: str
+) -> None:
     """Raise ``ValueError`` if a layer file contains unsupported top-level keys.
 
-    :param layer_name: Layer name (for error messages).
-    :param layer_data: Parsed TOML content of the layer file.
+    :param layer_name: Layer or preset name (for error messages).
+    :param layer_data: Parsed TOML content of the file.
+    :param section: Table holding the definitions (``tags`` or ``roles``).
     :raises ValueError: If unsupported keys are found.
     """
-    unsupported = layer_data.keys() - _LAYER_ALLOWED_KEYS
+    allowed = {"description", "layers", section}
+    unsupported = layer_data.keys() - allowed
     if unsupported:
-        allowed = sorted(_LAYER_ALLOWED_KEYS)
+        kind = "Preset" if section == _ROLES_SECTION else "Layer"
         msg = (
-            f"Layer '{layer_name}' contains unsupported top-level keys: "
-            f"{sorted(unsupported)}. Layers only support {allowed}."
+            f"{kind} '{layer_name}' contains unsupported top-level keys: "
+            f"{sorted(unsupported)}. {kind}s only support {sorted(allowed)}."
         )
         raise ValueError(msg)
 
 
-def _parse_tags_section(data: dict[str, Any]) -> dict[str, TagDef]:
-    """Parse all entries in a ``[tags]`` TOML section into ``TagDef`` instances.
+def _parse_section(data: dict[str, Any], section: str) -> dict[str, TagDef]:
+    """Parse all entries in a ``[tags]`` or ``[roles]`` TOML table.
 
-    :param data: Parsed TOML dict containing an optional ``tags`` key.
-    :returns: Mapping of tag name to ``TagDef``.
+    :param data: Parsed TOML dict containing an optional ``section`` key.
+    :param section: ``tags`` (profile tag definitions) or ``roles``
+        (preset role definitions).
+    :returns: Mapping of tag or role name to ``TagDef``.
     """
-    return {
-        tag_name: _parse_tag_def(tag_name, config)
-        for tag_name, config in data.get("tags", {}).items()
-    }
+    parse = _parse_role_def if section == _ROLES_SECTION else _parse_tag_def
+    return {name: parse(name, config) for name, config in data.get(section, {}).items()}
+
+
+def _parse_role_def(name: str, config: dict[str, Any]) -> TagDef:
+    """Convert a TOML ``[roles.x]`` dict from a preset to a ``TagDef``.
+
+    A role definition is a template-mode definition. Parsing behaviour
+    (``raw``) and regex passes belong to the profile, so presets may not
+    set them.
+
+    :param name: Role name (for error messages).
+    :param config: The TOML dict for this role.
+    :returns: A ``TagDef`` instance.
+    :raises ValueError: If the role definition sets a forbidden field or
+        has no template.
+    """
+    forbidden = sorted(_ROLE_FORBIDDEN_FIELDS & config.keys())
+    if forbidden:
+        msg = (
+            f"Role '{name}' sets {forbidden}; presets only render roles, "
+            "so set these on the profile's tag instead"
+        )
+        raise ValueError(msg)
+    if not _TEMPLATE_FIELDS & config.keys():
+        msg = f"Role '{name}' has no template fields"
+        raise ValueError(msg)
+    return _parse_tag_def(name, config)
 
 
 def _parse_tag_def(name: str, config: dict[str, Any]) -> TagDef:
     """Convert a TOML ``[tags.x]`` dict to a ``TagDef``.
 
-    Validate that the tag definition uses either template mode or regex mode,
-    not both.
+    Validate that the tag definition uses exactly one of role, template,
+    or regex mode.
 
     :param name: Tag name (for error messages).
     :param config: The TOML dict for this tag.
     :returns: A ``TagDef`` instance.
     :raises ValueError: If the tag definition is invalid.
     """
+    if "role" in config:
+        return _parse_role_tag(name, config)
+
     has_template = bool(_TEMPLATE_FIELDS & config.keys())
     has_regex = bool(_REGEX_FIELDS & config.keys())
 
@@ -286,6 +339,34 @@ def _parse_tag_def(name: str, config: dict[str, Any]) -> TagDef:
         f.name: config[f.name] for f in dataclasses.fields(TagDef) if f.name in config
     }
     return TagDef(**kwargs)
+
+
+def _parse_role_tag(name: str, config: dict[str, Any]) -> TagDef:
+    """Convert a role-mode TOML ``[tags.x]`` dict to a ``TagDef``.
+
+    :param name: Tag name (for error messages).
+    :param config: The TOML dict for this tag; it contains ``role``.
+    :returns: A role-mode ``TagDef``.
+    :raises ValueError: If any field besides ``raw`` and ``self_closing``
+        is set alongside ``role``.
+    :raises TypeError: If ``role`` is not a string.
+    """
+    role = config["role"]
+    if not isinstance(role, str):
+        msg = f"Tag '{name}': 'role' must be a string, got {type(role).__name__}"
+        raise TypeError(msg)
+    extra = sorted(config.keys() - ROLE_COMPATIBLE_FIELDS)
+    if extra:
+        msg = (
+            f"Tag '{name}' sets role '{role}' and also {extra}; the preset "
+            f"renders the role, so remove {extra} or remove 'role'"
+        )
+        raise ValueError(msg)
+    return TagDef(
+        role=role,
+        raw=config.get("raw", False),
+        self_closing=config.get("self_closing", False),
+    )
 
 
 def _validate_string_list(data: dict[str, Any], key: str) -> list[str]:

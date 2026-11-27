@@ -2,30 +2,23 @@
 
 ~~struck~~
 
-<u>underlined</u>
+underlined
 
 subscript
 
 ^(superscript)
 
-<details><summary>Spoiler</summary>
+>!hidden!<
 
-hidden
-
-</details>
-
-![image](https://example.com/pic.jpg)
+[image](https://example.com/pic.jpg)
 
 mail
 
-[highlight]highlighted[/highlight]
+highlighted
 
 **Header**
 
 Cell
 
 > **Note:**
-
->
-
 > Take note of this.

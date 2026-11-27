@@ -145,21 +145,94 @@ class TestPresetComparison:
         result = BBCode(profile="common", preset=preset).convert(bbcode_input)
         assert result == expected
 
-    def test_presets_produce_at_least_four_distinct_outputs(self) -> None:
-        """Verify presets produce meaningfully different Markdown.
-
-        With the common profile, commonmark and gfm produce identical
-        output because common overrides the only differing tag (``s``).
-        All other pairs must be distinct, yielding at least 4 unique
-        outputs.
-        """
+    def test_presets_produce_distinct_outputs(self) -> None:
+        """Verify every preset produces different Markdown for the fixture."""
         bbcode_input = read_fixture("presets", "input", "bbcode")
         outputs = {
             preset: BBCode(profile="common", preset=preset).convert(bbcode_input)
             for preset in _ALL_PRESETS
         }
-        distinct = set(outputs.values())
-        assert len(distinct) >= 4
+        assert len(set(outputs.values())) == len(_ALL_PRESETS)
+
+
+# ===================================================================
+# Presets render every profile
+# ===================================================================
+
+_SAMPLE = (
+    "[b]bold[/b] [s]strike[/s] [u]under[/u] [sup]2[/sup] [highlight]hl[/highlight]"
+    "\n\n[spoiler]x[/spoiler]\n\n[note]heads up[/note]"
+)
+_DETAILS = "<details><summary>Spoiler</summary>\n\nx\n\n</details>"
+_SAMPLE_BY_PRESET = {
+    "commonmark": (
+        "**bold** <del>strike</del> <u>under</u> <sup>2</sup> <mark>hl</mark>"
+        f"\n\n{_DETAILS}\n\n> **Note:**\n> heads up"
+    ),
+    "gfm": (
+        "**bold** ~~strike~~ <u>under</u> <sup>2</sup> <mark>hl</mark>"
+        f"\n\n{_DETAILS}\n\n> **Note:**\n> heads up"
+    ),
+    "github": (
+        "**bold** ~~strike~~ <ins>under</ins> <sup>2</sup> <mark>hl</mark>"
+        f"\n\n{_DETAILS}\n\n> [!NOTE]\n> heads up"
+    ),
+    "reddit": ("**bold** ~~strike~~ under ^(2) hl\n\n>!x!<\n\n> **Note:**\n> heads up"),
+    "obsidian": (
+        "**bold** ~~strike~~ <u>under</u> <sup>2</sup> ==hl=="
+        "\n\n> [!info]- Spoiler\n> x\n\n> [!note]\n> heads up"
+    ),
+}
+_SAMPLE_PROFILES = ("common", "phpbb", "vbulletin", "xenforo", "gazelle", "unit3d")
+
+
+class TestPresetsRenderEveryProfile:
+    """Guard against profiles overriding preset rendering of standard tags."""
+
+    @pytest.mark.parametrize("profile", _SAMPLE_PROFILES)
+    @pytest.mark.parametrize("preset", _ALL_PRESETS)
+    def test_preset_flavor_reaches_profile(self, profile: str, preset: str) -> None:
+        """Render the sample in the preset's flavor on every profile."""
+        result = BBCode(profile=profile, preset=preset).convert(_SAMPLE)
+        assert result == _SAMPLE_BY_PRESET[preset]
+
+    def test_flavors_all_differ(self) -> None:
+        """Keep the expected sample output distinct for every preset."""
+        assert len(set(_SAMPLE_BY_PRESET.values())) == len(_ALL_PRESETS)
+
+    @pytest.mark.parametrize(
+        ("profile", "alias", "standard"),
+        [
+            ("gazelle", "[hide]x[/hide]", "[spoiler]x[/spoiler]"),
+            ("xenforo", "[ispoiler]x[/ispoiler]", "[spoiler]x[/spoiler]"),
+            ("xenforo", "[icode]x[/icode]", "[code]x[/code]"),
+            ("ggn", "[important]x[/important]", "[b]x[/b]"),
+        ],
+    )
+    @pytest.mark.parametrize("preset", _ALL_PRESETS)
+    def test_alias_follows_preset(
+        self, profile: str, alias: str, standard: str, preset: str
+    ) -> None:
+        """Render a platform alias exactly like the standard tag it maps to."""
+        bb = BBCode(profile=profile, preset=preset)
+        assert bb.convert(alias) == bb.convert(standard)
+
+    def test_inline_spoiler_reddit(self) -> None:
+        """Keep XenForo's inline spoiler inside the sentence on Reddit."""
+        bb = BBCode(profile="xenforo", preset="reddit")
+        result = bb.convert("text [ispoiler]secret[/ispoiler] more")
+        assert result == "text >!secret!< more"
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="block roles have no inline form yet; the spoiler breaks the line",
+    )
+    @pytest.mark.parametrize("preset", ["commonmark", "gfm", "github", "obsidian"])
+    def test_inline_spoiler_stays_in_paragraph(self, preset: str) -> None:
+        """Keep XenForo's inline spoiler within one paragraph."""
+        bb = BBCode(profile="xenforo", preset=preset)
+        result = bb.convert("text [ispoiler]secret[/ispoiler] more")
+        assert "\n" not in result
 
 
 # ===================================================================

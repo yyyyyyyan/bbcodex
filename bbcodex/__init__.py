@@ -6,6 +6,7 @@ converting, validating, and fixing BBCode text.
 
 from __future__ import annotations
 
+import dataclasses
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -59,6 +60,9 @@ class _ResolvedConfig:
     :param self_closing_set: Cached plain set view of self-closing tags
         for internal use.
     :param raw_set: Cached plain set view of raw tags for internal use.
+    :param preset: Name of the active preset.
+    :param roles: Role definitions of the active preset, used to bind
+        tags added later through ``with_tags()``.
     """
 
     tags: MappingProxyType[str, TagDef]
@@ -68,6 +72,8 @@ class _ResolvedConfig:
     tags_dict: dict[str, TagDef]
     self_closing_set: set[str]
     raw_set: set[str]
+    preset: str
+    roles: MappingProxyType[str, TagDef]
 
 
 def _merge_tags(*layers: dict[str, TagDef]) -> dict[str, TagDef]:
@@ -80,6 +86,40 @@ def _merge_tags(*layers: dict[str, TagDef]) -> dict[str, TagDef]:
     for layer in layers:
         merged.update(layer)
     return merged
+
+
+def _bind_roles(
+    tags: dict[str, TagDef], roles: MappingProxyType[str, TagDef], preset: str
+) -> dict[str, TagDef]:
+    """Replace each role-mode tag with the preset's definition of its role.
+
+    The bound definition keeps the tag's own ``raw`` flag and is
+    self-closing if either the tag or the role is.
+
+    :param tags: Tag definitions, some of which may name a ``role``.
+    :param roles: Role definitions of the active preset.
+    :param preset: Preset name (for error messages).
+    :returns: Tag definitions with every role resolved.
+    :raises ValueError: If a tag names a role the preset does not define.
+    """
+    bound: dict[str, TagDef] = {}
+    for name, tag_def in tags.items():
+        if tag_def.role is None:
+            bound[name] = tag_def
+            continue
+        role_def = roles.get(tag_def.role)
+        if role_def is None:
+            msg = (
+                f"Tag '{name}' uses role '{tag_def.role}', "
+                f"which preset '{preset}' does not define"
+            )
+            raise ValueError(msg)
+        bound[name] = dataclasses.replace(
+            role_def,
+            raw=tag_def.raw,
+            self_closing=tag_def.self_closing or role_def.self_closing,
+        )
+    return bound
 
 
 def _compute_self_closing(tags: dict[str, TagDef]) -> frozenset[str]:
@@ -112,12 +152,15 @@ class BBCode:
     original instance is never mutated.
 
     :param profile: Profile name to load (default: ``"common"``).
-    :param preset: Markdown preset name (default: ``"gfm"``).
+    :param preset: Markdown preset that renders role-mode tags (default:
+        the profile's ``markdown_preset``, else ``"gfm"``).
     :param profile_dirs: Additional directories to search for profiles.
     :param unknown_tags: Override unknown tag handling
         (``"passthrough"``, ``"strip"``, or ``"error"``).
     :param extra_tags: Additional tag definitions to merge on top of the
-        profile (overrides profile tags with the same name).
+        profile (overrides profile tags with the same name). A role-mode
+        definition whose role the preset does not define raises
+        ``ValueError``.
     """
 
     _config: _ResolvedConfig
@@ -134,13 +177,13 @@ class BBCode:
 
         resolved_profile = load_profile(profile or "common", resolved_dirs)
 
-        preset_name = preset or "gfm"
-        preset_tags = load_preset(preset_name)
+        preset_name = preset or resolved_profile.default_preset or "gfm"
+        roles = MappingProxyType(load_preset(preset_name))
 
-        merged = _merge_tags(
-            preset_tags,
-            dict(resolved_profile.tags),
-            extra_tags or {},
+        merged = _bind_roles(
+            _merge_tags(dict(resolved_profile.tags), extra_tags or {}),
+            roles,
+            preset_name,
         )
 
         effective_unknown = (
@@ -157,6 +200,8 @@ class BBCode:
             tags_dict=merged,
             self_closing_set=set(self_closing),
             raw_set=set(raw),
+            preset=preset_name,
+            roles=roles,
         )
         object.__setattr__(self, "_config", config)
 
@@ -173,7 +218,8 @@ class BBCode:
         Tag names that are not valid Python identifiers (e.g. ``*``,
         ``#``) can be passed via the ``tags`` dict. When both ``tags``
         and keyword arguments are provided, keyword arguments take
-        precedence on name collisions.
+        precedence on name collisions. Role-mode definitions are bound
+        to this instance's preset; an undefined role raises ``ValueError``.
 
         :param tags: Tag definitions to add or override (accepts any
             tag name, including non-identifier names like ``*``).
@@ -183,7 +229,10 @@ class BBCode:
         """
         all_tags = dict(tags) if tags else {}
         all_tags.update(kw_tags)
-        merged = _merge_tags(dict(self._config.tags), all_tags)
+        merged = _merge_tags(
+            dict(self._config.tags),
+            _bind_roles(all_tags, self._config.roles, self._config.preset),
+        )
         self_closing = _compute_self_closing(merged)
         raw = _compute_raw_tags(merged)
 
@@ -195,6 +244,8 @@ class BBCode:
             tags_dict=merged,
             self_closing_set=set(self_closing),
             raw_set=set(raw),
+            preset=self._config.preset,
+            roles=self._config.roles,
         )
         new_instance = object.__new__(BBCode)
         object.__setattr__(new_instance, "_config", config)
@@ -259,5 +310,9 @@ class BBCode:
 
     @property
     def tags(self) -> MappingProxyType[str, TagDef]:
-        """Return the immutable mapping of tag names to definitions."""
+        """Return the immutable mapping of tag names to definitions.
+
+        Role-mode tags appear already bound: each carries the active
+        preset's rendering for its role.
+        """
         return self._config.tags
