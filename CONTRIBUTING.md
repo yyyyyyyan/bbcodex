@@ -63,16 +63,7 @@ All checks must pass before a PR can be merged.
 
 ## Code style
 
-- **Formatter/linter:** [Ruff](https://docs.astral.sh/ruff/) --- double
-  quotes, LF line endings, space indentation, force-single-line imports
-- **Type checker:** [ty](https://docs.astral.sh/ty/) with all rules at error
-  level --- all functions must have full type annotations
-- **Docstrings:** Sphinx style (`:param name:`, `:returns:`, `:raises:`).
-  Required on all public modules, classes, and functions. No type hints in
-  docstrings --- types live in annotations only
-- **Data types:** Frozen dataclasses with `slots=True`
-- **No local variable type annotations** --- only annotate function parameters,
-  return types, and class-level attributes
+[Ruff](https://docs.astral.sh/ruff/) formats and lints the code, and [ty](https://docs.astral.sh/ty/) checks types with every rule at error level. [AGENTS.md](https://github.com/yyyyyyyan/bbcodex/blob/main/AGENTS.md) covers what they can't check: structure, errors, type annotations, docstrings, comments, suppressions and tests. It applies to people and to agents.
 
 The documentation, `README.md`, docstrings, CLI help and error messages follow the [writing standard](https://yyyyyyyan.github.io/bbcodex/writing-standard/).
 

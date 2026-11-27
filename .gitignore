@@ -35,5 +35,7 @@ htmlcov/
 
 # Agent tooling
 .claude/
-AGENTS.md
 CLAUDE.md
+
+# Re-include over a global gitignore
+!/AGENTS.md
