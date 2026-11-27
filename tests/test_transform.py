@@ -647,6 +647,29 @@ class TestRegexTags:
         result = apply_regex_tags("[size=14]hello[/size]", tags)
         assert result == "hello"
 
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("[size=14]hi[/size]", "hi", id="lowercase"),
+            pytest.param("[SIZE=14]hi[/SIZE]", "hi", id="uppercase"),
+            pytest.param("[Size=14]hi[/sIZE]", "hi", id="mixed"),
+        ],
+    )
+    def test_tag_names_ignore_case(self, text: str, expected: str) -> None:
+        """Match a regex tag whatever the case of the tag name, as the parser does."""
+        tags = {"size": TagDef(pattern=r"\[size=\d+\](.*?)\[/size\]", replace="{1}")}
+        assert apply_regex_tags(text, tags) == expected
+
+    def test_captured_text_keeps_its_case(self) -> None:
+        """Keep the case of the captured text, as an id is case-sensitive."""
+        tags = {"yt": TagDef(pattern=r"\[youtube=([^\]]+)\]", replace="id:{1}")}
+        assert apply_regex_tags("[YouTube=dQw4w9WgXcQ]", tags) == "id:dQw4w9WgXcQ"
+
+    def test_inline_flag_restores_case_sensitivity(self) -> None:
+        """Let a pattern match part of the text case-sensitively with ``(?-i:...)``."""
+        tags = {"t": TagDef(pattern=r"\[t\](?-i:A)\[/t\]", replace="x")}
+        assert apply_regex_tags("[T]A[/T] [t]a[/t]", tags) == "x [t]a[/t]"
+
     def test_multi_group(self) -> None:
         """Replace using multiple capture groups."""
         tags = {
@@ -752,6 +775,18 @@ class TestSubPattern:
         }
         result = apply_regex_tags("[list][*]a[*]b[/list]", tags)
         assert result == "- a\n- b\n"
+
+    def test_inner_tag_names_ignore_case(self) -> None:
+        """Match the tags inside a ``[list]`` whatever their case."""
+        tags = {
+            "list_unordered": TagDef(
+                pattern=r"\[list\]\s*([\s\S]*?)\[/list\]",
+                replace="{1}",
+                sub_pattern=r"\[li\]\s*(.*?)(?=\[li\]|\s*$)",
+                sub_replace="- {1}\n",
+            ),
+        }
+        assert apply_regex_tags("[LIST][LI]a[Li]b[/LIST]", tags) == "- a\n- b\n"
 
     @pytest.mark.parametrize(
         ("sub_pattern", "sub_replace", "expected"),
@@ -2044,3 +2079,18 @@ class TestUnsafeLinks:
         tags = {"x": TagDef(template=template)}
         nodes = (TagNode("x", attr, (TextNode("t", 3),), position=0),)
         assert transform(nodes, tags) == expected
+
+
+class TestTemplateFenceBacktracking:
+    """Keep the template's fence check from backtracking on repeated markers."""
+
+    @pytest.mark.parametrize("marker", ["-  ", "> "])
+    def test_time_grows_linearly(self, marker: str) -> None:
+        """Take about 20/12 times as long at 20 markers as at 12, not 100s more."""
+        nodes = (TagNode("t", None, (TextNode("x", 3),), position=0),)
+
+        def run(n: int) -> str:
+            template = f"{marker * n}x\n```\n{{content}}\n```"
+            return transform(nodes, {"t": TagDef(template=template)})
+
+        assert_scales_linearly(lambda n: n, run, small=12, large=20)

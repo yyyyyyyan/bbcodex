@@ -28,6 +28,7 @@ CONTENT_PLACEHOLDER = "{content}"
 TEXT_PLACEHOLDER = "{text}"
 DISTRIBUTE_FIELDS = ("template", "template_no_attr", "template_with_attr")
 
+_REGEX_FLAGS = re.DOTALL | re.IGNORECASE
 _NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _TEMPLATE_PLACEHOLDER_RE = re.compile(
@@ -61,7 +62,7 @@ _BLOCK_LINE_RE = re.compile(
 )
 _FENCE_START_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
 _TEMPLATE_FENCE_RE = re.compile(
-    rf"^(?P<indent>(?:[ ]*(?:>[ ]?|{_LIST_MARKER}))*[ ]*)"
+    rf"^(?P<indent>(?:(?>[ ]*(?:>[ ]?|{_LIST_MARKER})))*+[ ]*+)"
     rf"(?P<fence>`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})(?P<rest>[^\n]*)$",
     re.MULTILINE,
 )
@@ -490,10 +491,10 @@ def apply_regex_tags(text: str, tags: dict[str, TagDef]) -> str:
         if tag_def.pattern is None or tag_def.replace is None:
             continue
 
-        compiled = re.compile(tag_def.pattern, re.DOTALL)
+        compiled = re.compile(tag_def.pattern, _REGEX_FLAGS)
 
         if tag_def.sub_pattern is not None and tag_def.sub_replace is not None:
-            sub_compiled = re.compile(tag_def.sub_pattern, re.DOTALL)
+            sub_compiled = re.compile(tag_def.sub_pattern, _REGEX_FLAGS)
             sub_replacer = _build_replacer(tag_def.sub_replace)
             text = compiled.sub(
                 _build_sub_replacer(tag_def.replace, sub_compiled, sub_replacer),

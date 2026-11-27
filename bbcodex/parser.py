@@ -8,6 +8,7 @@ stack-based parser with lenient error recovery.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
@@ -54,13 +55,91 @@ def _reopen_cost(name: str, attr: str | None) -> int:
 
 _NAME_PATTERN = r"[a-zA-Z0-9*#]+"
 
-_TAG_RE = re.compile(
-    rf"\[(?P<close>/)?(?P<name>{_NAME_PATTERN})"
-    r"(?:[= ](?P<attr>(?:[^\[\]]*|\[[^\]]*\])*))?\]"
+_TAG_HEAD_RE = re.compile(
+    rf"\[(?P<close>/)?(?P<name>{_NAME_PATTERN})(?:(?P<separator>[= ])|\])"
 )
 
 
+_BRACKET_RE = re.compile(r"[\[\]]")
+_CLOSER_RE = re.compile(r"\]")
+
 _CLOSE_RE = re.compile(rf"\[/(?P<name>{_NAME_PATTERN})\]")
+
+
+@dataclass(frozen=True, slots=True)
+class _TagMatch:
+    """A tag found in the source text, as ``[name]``, ``[/name]`` or ``[name=attr]``."""
+
+    start: int
+    end: int
+    closing: bool
+    name: str
+    attr: str | None
+
+
+class _TagScanner:
+    """Find the tags of one text, scanning each stretch of it a bounded number of times.
+
+    A tag whose attribute never ends would scan to the end of the text, once
+    for each tag left open. The scanner finds the next ``]`` from a sorted
+    list of their positions, and remembers every position from which no
+    attribute ends, so the work stays linear however many tags are left open.
+    """
+
+    __slots__ = ("_closers", "_dead", "_text")
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._closers = [m.start() for m in _CLOSER_RE.finditer(text)]
+        self._dead: set[int] = set()
+
+    def search(self, pos: int) -> _TagMatch | None:
+        """Find the first tag that starts at or after ``pos``.
+
+        :param pos: Where to start looking.
+        :returns: The tag, or ``None`` if there is none.
+        """
+        while (start := self._text.find("[", pos)) != -1:
+            if (tag := self._match(start)) is not None:
+                return tag
+            pos = start + 1
+        return None
+
+    def _match(self, pos: int) -> _TagMatch | None:
+        """Match the tag that starts at ``pos``, or return ``None``."""
+        head = _TAG_HEAD_RE.match(self._text, pos)
+        if head is None:
+            return None
+        closing = head.group("close") is not None
+        name = head.group("name")
+        if head.group("separator") is None:
+            return _TagMatch(pos, head.end(), closing, name, None)
+        end = self._attr_end(head.end())
+        if end is None:
+            return None
+        return _TagMatch(pos, end + 1, closing, name, self._text[head.end() : end])
+
+    def _attr_end(self, pos: int) -> int | None:
+        """Return the position of the ``]`` that ends the attribute from ``pos``.
+
+        An attribute ends at the first ``]`` that is not inside a ``[...]``
+        pair. The positions that a scan passes in a tag that never ends go
+        into ``_dead``, so the next unclosed tag stops at the first of them.
+        """
+        passed: list[int] = []
+        while pos not in self._dead:
+            passed.append(pos)
+            bracket = _BRACKET_RE.search(self._text, pos)
+            if bracket is None:
+                break
+            if bracket.group() == "]":
+                return bracket.start()
+            index = bisect_left(self._closers, bracket.end())
+            if index == len(self._closers):
+                break
+            pos = self._closers[index] + 1
+        self._dead.update(passed)
+        return None
 
 
 class TokenKind(Enum):
@@ -381,7 +460,7 @@ def _emit_raw_content(
 
 
 def _tokenize_tag(
-    m: re.Match[str],
+    m: _TagMatch,
     text: str,
     tokens: list[Token],
     raw_tags: set[str],
@@ -398,22 +477,22 @@ def _tokenize_tag(
     :param state: The tags open so far (mutated in place).
     :returns: Position where tokenizing goes on.
     """
-    name = m.group("name").lower()
-    if m.group("close"):
-        if m.group("attr") is not None:
-            tokens.append(Token(TokenKind.TEXT, m.group(), None, m.start()))
+    name = m.name.lower()
+    if m.closing:
+        if m.attr is not None:
+            tokens.append(Token(TokenKind.TEXT, text[m.start : m.end], None, m.start))
         else:
-            tokens.append(Token(TokenKind.CLOSE, name, None, m.start()))
+            tokens.append(Token(TokenKind.CLOSE, name, None, m.start))
             state.close(name)
-        return m.end()
+        return m.end
 
-    tokens.append(Token(TokenKind.OPEN, name, m.group("attr"), m.start()))
+    tokens.append(Token(TokenKind.OPEN, name, m.attr, m.start))
     if name in self_closing_tags:
-        return m.end()
+        return m.end
     if name in raw_tags:
-        return _emit_raw_content(tokens, text, name, m.end(), state)
-    state.open(name, m.group("attr"))
-    return m.end()
+        return _emit_raw_content(tokens, text, name, m.end, state)
+    state.open(name, m.attr)
+    return m.end
 
 
 def _tokenize(
@@ -446,9 +525,10 @@ def _tokenize(
     tokens: list[Token] = []
     state = _TagState(reopen_budget)
     last_end = 0
+    scanner = _TagScanner(text)
 
-    while (m := _TAG_RE.search(text, last_end)) is not None:
-        start = m.start()
+    while (m := scanner.search(last_end)) is not None:
+        start = m.start
         if start > last_end:
             tokens.append(Token(TokenKind.TEXT, text[last_end:start], None, last_end))
 
@@ -637,8 +717,10 @@ class _Overflow:
                 )
             )
         self.stack.push(token.name)
-        match = _TAG_RE.match(text, token.position)
-        raw = match.group() if match else f"[{token.name}]"
+        length = len(token.name) + 2
+        if token.attr is not None:
+            length += len(token.attr) + 1
+        raw = text[token.position : token.position + length]
         return TextNode(raw, token.position)
 
     def close_as_text(self, token: Token, text: str) -> TextNode | None:

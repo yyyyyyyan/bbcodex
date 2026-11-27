@@ -252,6 +252,8 @@ sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 ```
 
+Both patterns match without regard to case, as the parser does for tag names, so `[LIST]` and `[List]` match `\[list\]`. Text that a group captures keeps its case. Literal text in the pattern, such as the `pound` in `\[char\]pound\[/char\]`, is case-insensitive too. To make part of a pattern case-sensitive, wrap it in `(?-i:...)`. To make the whole pattern case-sensitive, wrap all of it, as in `(?-i:\[list\]...\[/list\])`: Python rejects `(?-i)` at the start of a pattern.
+
 ### Additional tag options
 
 | Field | Type | Description |

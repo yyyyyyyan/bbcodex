@@ -1,5 +1,7 @@
 """Test BBCode tokenizer and parser."""
 
+from collections.abc import Callable
+
 import pytest
 
 import bbcodex.parser
@@ -12,6 +14,7 @@ from bbcodex.parser import (
     Token,
     TokenKind,
 )
+from tests.conftest import assert_scales_linearly
 
 
 class TestTokenizerPlainText:
@@ -167,6 +170,101 @@ class TestTokenizerMalformed:
         """Treat ``[/]`` (close with no name) as plain text."""
         tokens = _tokenize("[/]")
         assert tokens == [Token(TokenKind.TEXT, "[/]", None, 0)]
+
+
+class TestTokenizerBracketsInAttribute:
+    """Tokenize attributes that hold square brackets."""
+
+    def test_bracket_pair_stays_in_attribute(self) -> None:
+        """Keep a ``[...]`` pair inside the attribute."""
+        assert _tokenize("[b=[x]y]") == [Token(TokenKind.OPEN, "b", "[x]y", 0)]
+
+    def test_several_pairs_stay_in_attribute(self) -> None:
+        """Keep several pairs, and the text between them, in the attribute."""
+        assert _tokenize("[b=[x] [y]z]") == [Token(TokenKind.OPEN, "b", "[x] [y]z", 0)]
+
+    def test_attribute_without_closing_bracket_is_text(self) -> None:
+        """Treat an attribute that never closes as text."""
+        assert _tokenize("[b=[x") == [Token(TokenKind.TEXT, "[b=[x", None, 0)]
+
+    def test_tag_inside_unclosed_attribute_is_found(self) -> None:
+        """Find the tag after an opening tag whose attribute never closes."""
+        assert _tokenize("[b=a[x]") == [
+            Token(TokenKind.TEXT, "[b=a", None, 0),
+            Token(TokenKind.OPEN, "x", None, 4),
+        ]
+
+    def test_second_opening_tag_finds_its_own_end(self) -> None:
+        """Let a tag inside an unclosed attribute close at the first ``]``."""
+        assert _tokenize("[b=[b=]") == [
+            Token(TokenKind.TEXT, "[b=", None, 0),
+            Token(TokenKind.OPEN, "b", "", 3),
+        ]
+
+
+def _unterminated_attribute(n: int) -> str:
+    """Build an opening tag whose attribute never ends."""
+    return "[b=" + "a" * n
+
+
+def _unclosed_openers(n: int) -> str:
+    """Build ``n`` opening tags that never close."""
+    return "[b=" * n
+
+
+def _unclosed_openers_then_bracket(n: int) -> str:
+    """Build ``n`` opening tags, then a single ``]``."""
+    return "[b=" * n + "]"
+
+
+def _unclosed_openers_with_brackets(n: int) -> str:
+    """Build ``n`` opening tags that each hold an open ``[``."""
+    return "[b=[" * n
+
+
+def _unclosed_openers_with_pairs(n: int) -> str:
+    """Build ``n`` opening tags that each hold a ``[]`` pair."""
+    return "[b=[]" * n
+
+
+def _unclosed_openers_then_long_text(n: int) -> str:
+    """Build ``n`` opening tags that never close, then ``100 * n`` characters."""
+    return "[b=[" * n + "a" * (100 * n)
+
+
+class TestTokenizerStaysLinear:
+    """Keep the time to tokenize crafted input in line with its length."""
+
+    @pytest.mark.parametrize(
+        ("build", "small", "large"),
+        [
+            pytest.param(_unterminated_attribute, 16, 24, id="exponential"),
+            pytest.param(_unclosed_openers, 25_000, 200_000, id="unclosed-openers"),
+            pytest.param(
+                _unclosed_openers_then_bracket,
+                25_000,
+                200_000,
+                id="one-closing-bracket",
+            ),
+            pytest.param(
+                _unclosed_openers_with_brackets, 25_000, 200_000, id="open-brackets"
+            ),
+            pytest.param(
+                _unclosed_openers_with_pairs, 25_000, 200_000, id="bracket-pairs"
+            ),
+            pytest.param(
+                _unclosed_openers_then_long_text,
+                1_000,
+                8_000,
+                id="openers-and-long-text",
+            ),
+        ],
+    )
+    def test_time_grows_linearly(
+        self, build: Callable[[int], str], small: int, large: int
+    ) -> None:
+        """Take about as many times as long as the input is longer, not its square."""
+        assert_scales_linearly(build, _tokenize, small=small, large=large)
 
 
 class TestParseSimple:

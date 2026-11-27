@@ -44,20 +44,8 @@ replace = '{1}'
 sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 
-[tags.list_ordered_A]
-pattern = '\[list=A\]\s*([\s\S]*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
 [tags.list_ordered_i]
 pattern = '\[list=i\]\s*([\s\S]*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
-[tags.list_ordered_I]
-pattern = '\[list=I\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
 sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
