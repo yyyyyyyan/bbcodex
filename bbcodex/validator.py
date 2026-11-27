@@ -74,10 +74,15 @@ def fix(
     """Fix structural issues in BBCode text.
 
     Parse the text with error recovery and re-emit a corrected version.
-    Unclosed tags are closed and misnested tags are reordered. Orphan
-    closing tags are preserved as literal text (the parser treats them
-    as plain text, so they round-trip faithfully). Unclosed tags past the
-    nesting cap are closed too, so fixing the output again changes nothing.
+    Unclosed tags are closed. A misnested tag is closed where its
+    enclosing tag ends and opened again after it, so ``[b][i]x[/b]y[/i]``
+    becomes ``[b][i]x[/i][/b][i]y[/i]``, and an opened-again tag that gets
+    no content is left out. The characters added this way are capped at
+    the length of the text. An orphan closing tag, one that matches no
+    tag that is open at that point, is preserved as literal text, so it
+    round-trips faithfully: ``[b]x[/b][/b]`` keeps its second ``[/b]``.
+    Unclosed tags past the nesting cap are closed too, so fixing the
+    output again changes nothing.
 
     .. note::
 
@@ -95,6 +100,7 @@ def fix(
         self_closing_tags=self_closing_tags,
         raw_tags=raw_tags,
         close_text_tags=True,
+        reopen_misnested=True,
     )
     return emit_bbcode(ast)
 

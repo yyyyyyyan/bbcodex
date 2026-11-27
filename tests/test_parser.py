@@ -390,6 +390,26 @@ class TestRecoveryMismatched:
         # [/i] is orphaned → plain text
         assert result == (outer, TextNode("[/i]", 14))
 
+    def test_misnested_close_reopens_the_inner_tag_on_request(self) -> None:
+        """Open ``[i]`` again after ``[/b]``, so the late ``[/i]`` is not an orphan."""
+        result = parse("[b][i]one[/b]two[/i]", reopen_misnested=True)
+        first = TagNode(
+            "b",
+            None,
+            (TagNode("i", None, (TextNode("one", 6),), position=3),),
+            position=0,
+        )
+        second = TagNode("i", None, (TextNode("two", 13),), position=9)
+        assert result == (first, second)
+
+    def test_reopened_empty_tag_is_not_reported_as_unclosed(self) -> None:
+        """Report no unclosed tag for a reopened tag that is dropped as empty."""
+        issues: list[RecoveryInfo] = []
+        parse("[b][i]x[/b]", on_recovery=issues.append, reopen_misnested=True)
+        assert [issue.message for issue in issues] == [
+            "Auto-closed due to nesting mismatch"
+        ]
+
     def test_deep_misnested(self) -> None:
         """Auto-close ``[u]`` and ``[i]`` in ``[b][i][u]text[/b]``."""
         result = parse("[b][i][u]text[/b]")

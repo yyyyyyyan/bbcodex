@@ -120,14 +120,48 @@ class TestFixUnclosed:
 class TestFixMismatched:
     """Fix mismatched nesting."""
 
-    def test_mismatched_close(self) -> None:
-        """Fix ``[b][i]text[/b][/i]`` to properly nested form.
+    @pytest.mark.parametrize(
+        ("broken", "expected"),
+        [
+            ("[b][i]text[/b][/i]", "[b][i]text[/i][/b]"),
+            ("[i][b]text[/i][/b]", "[i][b]text[/b][/i]"),
+            ("[b][i]one[/b]two[/i]", "[b][i]one[/i][/b][i]two[/i]"),
+            (
+                "[a][b][c]x[/a]y[/b]z[/c]",
+                "[a][b][c]x[/c][/b][/a][b][c]y[/c][/b][c]z[/c]",
+            ),
+            ("[b][i][/b][/i]", "[b][i][/i][/b]"),
+            (
+                "[b][url=http://x]a[/b]b[/url]",
+                "[b][url=http://x]a[/url][/b][url=http://x]b[/url]",
+            ),
+            ("[b][i]text[/b]", "[b][i]text[/i][/b]"),
+        ],
+        ids=[
+            "crossed",
+            "crossed-reversed",
+            "late-close-has-content",
+            "three-levels",
+            "empty-reopened-is-dropped",
+            "attribute-is-kept",
+            "never-closed",
+        ],
+    )
+    def test_misnested_tags_are_reordered(self, broken: str, expected: str) -> None:
+        """Close a misnested tag inside its parent and open it again after."""
+        assert fix(broken) == expected
 
-        The trailing ``[/i]`` becomes an orphan (TextNode) after the parser
-        auto-closes ``[i]`` inside ``[b]``.
-        """
-        result = fix("[b][i]text[/b][/i]")
-        assert result == "[b][i]text[/i][/b][/i]"
+    def test_empty_tag_the_author_wrote_is_kept(self) -> None:
+        """Keep an empty tag that was never reopened."""
+        assert fix("[i][/i]") == "[i][/i]"
+
+    def test_closing_tag_of_a_tag_that_was_already_closed_is_kept(self) -> None:
+        """Keep a second closing tag, as no tag is open for it."""
+        assert fix("[b]x[/b][/b]") == "[b]x[/b][/b]"
+
+    def test_orphan_among_misnested_tags_is_kept(self) -> None:
+        """Keep a closing tag that matches no tag ever opened."""
+        assert fix("[b]x[/i][/b]") == "[b]x[/i][/b]"
 
 
 class TestFixOrphan:
@@ -170,6 +204,119 @@ class TestFixAttributes:
         assert fix("[url=x]link") == "[url=x]link[/url]"
 
 
+def _closes_more_than_opened(pieces: list[str]) -> bool:
+    """Report whether any tag is closed more often than it was opened so far.
+
+    :param pieces: The tokens of a BBCode sequence.
+    :returns: ``True`` if the sequence has a closing tag with no opening tag.
+    """
+    balance = {"a": 0, "b": 0}
+    for piece in pieces:
+        if piece.startswith("[/"):
+            balance[piece[2]] -= 1
+            if balance[piece[2]] < 0:
+                return True
+        elif piece.startswith("["):
+            balance[piece[1]] += 1
+    return False
+
+
+class TestFixDeepMisnesting:
+    """Fix ordinary deep misnesting completely, and stay stable at the nesting cap."""
+
+    @staticmethod
+    def _crossing(depth: int, close_order: list[int]) -> str:
+        """Open ``depth`` tags, some with an attribute, then close them in an order.
+
+        :param depth: How many tags to open.
+        :param close_order: The index of the tag that each closing tag closes.
+        :returns: The BBCode text.
+        """
+        names = [f"t{i}" for i in range(depth)]
+        attrs = [f"={'v' * 30}" if i % 2 else "" for i in range(depth)]
+        opening = "".join(f"[{n}{a}]" for n, a in zip(names, attrs, strict=True))
+        closing = "x".join(f"[/{names[i]}]" for i in close_order)
+        return f"{opening}x{closing}x"
+
+    def test_misnesting_four_to_twelve_levels_deep_is_fully_fixed(self) -> None:
+        """Leave no issue and no change on a second pass, for every crossing found."""
+        failures: list[str] = []
+        for depth in range(4, 13):
+            identity = list(range(depth))
+            orders = [identity[r:] + identity[:r] for r in range(depth)]
+            for p in range(depth - 1):
+                swapped = identity.copy()
+                swapped[p], swapped[p + 1] = swapped[p + 1], swapped[p]
+                orders.append(swapped)
+            for order in orders:
+                text = self._crossing(depth, order)
+                fixed = fix(text)
+                if validate(fixed, tags=_TAGS) or fix(fixed) != fixed:
+                    failures.append(text)
+        assert failures == []
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[b][i][u][s]x[/b][/i][/u][/s]",
+            "[b][color=red][size=3][url=http://x]x[/b]x[/url]x[/color]x[/size]x",
+        ],
+    )
+    def test_four_level_crossing_leaves_no_orphan(self, text: str) -> None:
+        """Fix a short four-level crossing without leaving a closing tag behind."""
+        assert validate(fix(text), tags=_TAGS) == []
+
+    @pytest.mark.parametrize("depth", [97, 98, 99, 100, 101, 102])
+    def test_unclosed_text_openings_past_the_cap_are_closed(self, depth: int) -> None:
+        """Fix again without change when openings past the cap follow a reopening."""
+        text = "[b]" + "[a]" * depth + "x[/b]y[c][c]z[/a]w" + " " * 1000
+        fixed = fix(text)
+        assert fix(fixed) == fixed
+        assert fixed.count("[c]") == fixed.count("[/c]")
+
+    @pytest.mark.parametrize("depth", [98, 99, 100, 101, 102])
+    def test_crossing_at_the_cap_is_stable(self, depth: int) -> None:
+        """Fix again without change when the crossing tags sit at the cap."""
+        text = "[b]" + "[i]" * depth + "x[/b]" + "y[/i]" * depth
+        fixed = fix(text)
+        assert fix(fixed) == fixed
+
+
+class TestFixMisnestingCost:
+    """Keep the work of reopening misnested tags proportional to the input."""
+
+    @staticmethod
+    def _crossing_input(size: int) -> str:
+        """Build input where every closing tag ends the 98 tags opened after it.
+
+        :param size: The length to cut the text to.
+        :returns: The BBCode text.
+        """
+        names = [f"n{i}" for i in range(99)]
+        prefix = "".join(f"[{name}]" for name in names)
+        cycle = "".join(f"[/{name}][{name}]" for name in names)
+        return (prefix + cycle * (size // len(cycle) + 1))[:size]
+
+    def test_output_stays_proportional_to_the_input(self) -> None:
+        """Keep the fixed text within a constant factor of the input."""
+        text = self._crossing_input(80_000)
+        assert len(fix(text)) <= 4 * len(text)
+
+    def test_long_attributes_do_not_multiply_the_output(self) -> None:
+        """Count the attribute of a reopened tag in the cost of reopening it."""
+        attr = "a" * 400
+        names = [f"n{i}" for i in range(99)]
+        prefix = "".join(f"[{name}={attr}]" for name in names)
+        cycle = "".join(f"[/{name}][{name}]" for name in names[:20])
+        text = prefix + cycle * 40
+        assert len(fix(text)) <= 4 * len(text)
+
+    def test_fix_is_still_stable_past_the_budget(self) -> None:
+        """Fix the output of crossing tags again without changing it."""
+        fixed = fix(self._crossing_input(8_000))
+        assert fix(fixed) == fixed
+
+
 class TestFixRoundTrip:
     """Verify fix produces valid BBCode."""
 
@@ -186,16 +333,29 @@ class TestFixRoundTrip:
         issues = validate(fixed, tags=_TAGS)
         assert issues == []
 
-    def test_mismatched_fix_then_validate_reduces_issues(self) -> None:
-        """Reduce structural issues after fixing mismatched nesting.
+    def test_mismatched_fix_then_validate_is_clean(self) -> None:
+        """Leave no issue after fixing mismatched nesting."""
+        assert validate("[b][i]text[/b][/i]", tags=_TAGS) != []
+        assert validate(fix("[b][i]text[/b][/i]"), tags=_TAGS) == []
 
-        The trailing orphan ``[/i]`` becomes a ``TextNode`` and persists,
-        but the original nesting mismatch is resolved.
-        """
-        original_issues = validate("[b][i]text[/b][/i]", tags=_TAGS)
-        fixed = fix("[b][i]text[/b][/i]")
-        fixed_issues = validate(fixed, tags=_TAGS)
-        assert len(fixed_issues) < len(original_issues)
+    def test_every_misnesting_of_two_tags_comes_out_valid(self) -> None:
+        """Fix every short sequence that has no orphan into valid, stable BBCode."""
+        pieces = ["[a]", "[b]", "[/a]", "[/b]", "x"]
+        failures: list[str] = []
+        sequences: list[list[str]] = [[]]
+        for _ in range(6):
+            sequences = [
+                [*seq, piece]
+                for seq in sequences
+                for piece in pieces
+                if not _closes_more_than_opened([*seq, piece])
+            ]
+            for seq in sequences:
+                text = "".join(seq)
+                fixed = fix(text)
+                if validate(fixed, tags=_TAGS) or fix(fixed) != fixed:
+                    failures.append(text)
+        assert failures == []
 
     def test_fix_is_idempotent(self) -> None:
         """Verify fix output is stable when applied again."""

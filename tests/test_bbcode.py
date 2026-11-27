@@ -449,13 +449,11 @@ class TestFix:
         assert BBCode().fix("[b]unclosed") == "[b]unclosed[/b]"
 
     def test_misnested_tags(self) -> None:
-        """Fix misnested tags by reordering.
-
-        The parser auto-closes ``[i]`` when ``[/b]`` is encountered,
-        so the orphan ``[/i]`` is preserved as literal text.
-        """
-        result = BBCode().fix("[b][i]text[/b][/i]")
-        assert result == "[b][i]text[/i][/b][/i]"
+        """Fix misnested tags by reordering, so ``validate`` finds nothing."""
+        bb = BBCode()
+        result = bb.fix("[b][i]text[/b][/i]")
+        assert result == "[b][i]text[/i][/b]"
+        assert bb.validate(result) == []
 
     def test_already_valid(self) -> None:
         """Return valid BBCode unchanged."""

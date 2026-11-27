@@ -333,9 +333,12 @@ class BBCode:
         """Fix structural issues in BBCode text.
 
         Parse the text with error recovery and re-emit a corrected
-        version. Unclosed tags are closed and misnested tags are
-        reordered. Tags nested past 100 levels are kept as written, and
-        any of them left unclosed get a closing tag; see ``convert()``.
+        version. Unclosed tags are closed. A misnested tag is closed where
+        its enclosing tag ends and opened again after it, so
+        ``[b][i]x[/b][/i]`` becomes ``[b][i]x[/i][/b]``. A closing tag that
+        matches no opening tag is kept as text. Tags nested past 100 levels
+        are kept as written, and any of them left unclosed get a closing
+        tag; see ``convert()``.
 
         :param text: The BBCode source text.
         :returns: The fixed BBCode text.

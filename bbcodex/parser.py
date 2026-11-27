@@ -26,6 +26,21 @@ its parent, so time and output size grow with depth times content size.
 The cap bounds that factor, and real posts never nest this deep.
 """
 
+_REOPEN_TAG_OVERHEAD = 6
+"""Characters a reopened tag adds beyond its name and attribute.
+
+``[``, ``]``, ``=``, ``[/`` and ``]`` come to six at most.
+"""
+
+_REOPEN_ALLOWANCE = MAX_NESTING_DEPTH**2
+"""Characters of reopened tags allowed on top of the length of the text.
+
+A single closing tag can end up to ``MAX_NESTING_DEPTH - 1`` tags and open
+each of them again, so the allowance covers a few such crossings in any
+text, however short. The part that grows with the text keeps crafted input
+linear.
+"""
+
 _TAG_RE = re.compile(
     r"\[(?P<close>/)?(?P<name>[a-zA-Z0-9*#]+)"
     r"(?:[= ](?P<attr>(?:[^\[\]]*|\[[^\]]*\])*))?\]"
@@ -64,12 +79,16 @@ class _StackEntry:
     :param attr: Attribute value, or ``None``.
     :param position: Character offset of the opening tag.
     :param children: Child nodes accumulated so far.
+    :param reopened: Whether the tag was opened again after a closing tag
+        ended it early, so an empty one is dropped instead of emitted. Its
+        ``position`` is that of the closing tag that ended it.
     """
 
     name: str
     attr: str | None
     position: int
     children: list[Node] = field(default_factory=list)
+    reopened: bool = False
 
 
 class _OpenTags:
@@ -77,13 +96,20 @@ class _OpenTags:
 
     The counts let ``_find_matching_open`` reject a closing tag that
     matches no open tag in constant time instead of scanning the stack.
+
+    :param reopen_budget: How many characters the tags opened again after
+        a closing tag ended them early may still add to the output. A
+        reopening costs the length of its opening and closing tag, so the
+        output and the work stay proportional to the input instead of
+        growing with the nesting depth and the attribute length.
     """
 
-    __slots__ = ("_counts", "_entries")
+    __slots__ = ("_counts", "_entries", "reopen_budget")
 
-    def __init__(self) -> None:
+    def __init__(self, reopen_budget: int = 0) -> None:
         self._entries: list[_StackEntry] = []
         self._counts: Counter[str] = Counter()
+        self.reopen_budget = reopen_budget
 
     def __len__(self) -> int:
         """Return the number of open tags.
@@ -234,15 +260,19 @@ def _tokenize(text: str, raw_tags: set[str] | None = None) -> list[Token]:
     return tokens
 
 
-def _pop_as_tag(stack: _OpenTags) -> TagNode:
-    """Pop the top stack entry and return it as a ``TagNode``.
+def _close_top(stack: _OpenTags, root: list[Node]) -> None:
+    """Pop the top stack entry and add it to its parent as a ``TagNode``.
+
+    A reopened tag that gathered no content is dropped.
 
     :param stack: The current parser stack (mutated in place).
-    :returns: A ``TagNode`` built from the popped entry.
+    :param root: The root node list (used when the stack becomes empty).
     """
     entry = stack.pop()
-    return TagNode(
-        entry.name, entry.attr, tuple(entry.children), position=entry.position
+    if entry.reopened and not entry.children:
+        return
+    stack.children_or(root).append(
+        TagNode(entry.name, entry.attr, tuple(entry.children), position=entry.position)
     )
 
 
@@ -268,7 +298,7 @@ def _auto_close_above(
     stack: _OpenTags,
     match_index: int,
     root: list[Node],
-) -> None:
+) -> list[tuple[str, str | None]]:
     """Auto-close all stack entries above ``match_index``.
 
     Each popped entry becomes a child of the entry below it (or root).
@@ -276,10 +306,14 @@ def _auto_close_above(
     :param stack: The current parser stack (mutated in place).
     :param match_index: The index of the target matching tag.
     :param root: The root node list (used when stack becomes empty).
+    :returns: The name and attribute of each closed entry, outermost first.
     """
+    closed: list[tuple[str, str | None]] = []
     while len(stack) - 1 > match_index:
-        tag = _pop_as_tag(stack)
-        stack.children_or(root).append(tag)
+        closed.append((stack[-1].name, stack[-1].attr))
+        _close_top(stack, root)
+    closed.reverse()
+    return closed
 
 
 def _notify_mismatched(
@@ -330,9 +364,13 @@ def _handle_close_token(
 
     if on_recovery is not None:
         _notify_mismatched(stack, match_index, on_recovery)
-    _auto_close_above(stack, match_index, root)
-    tag = _pop_as_tag(stack)
-    stack.children_or(root).append(tag)
+    closed = _auto_close_above(stack, match_index, root)
+    _close_top(stack, root)
+    for name, attr in closed:
+        cost = 2 * len(name) + len(attr or "") + _REOPEN_TAG_OVERHEAD
+        if stack.reopen_budget >= cost:
+            stack.reopen_budget -= cost
+            stack.push(_StackEntry(name, attr, token.position, reopened=True))
     return True
 
 
@@ -350,13 +388,12 @@ def _drain_stack(
     if on_recovery is not None:
         while stack:
             entry = stack[-1]
-            on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
-            tag = _pop_as_tag(stack)
-            stack.children_or(root).append(tag)
+            if not (entry.reopened and not entry.children):
+                on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
+            _close_top(stack, root)
     else:
         while stack:
-            tag = _pop_as_tag(stack)
-            stack.children_or(root).append(tag)
+            _close_top(stack, root)
 
 
 @dataclass(slots=True)
@@ -368,11 +405,15 @@ class _Overflow:
         closing tag that matches none of them is rejected in constant time.
     :param reported: Whether the cap was reported since the nesting last
         dropped below it.
+    :param close_text_tags: Whether a real closing tag that ends tags holding
+        these text openings closes them first, so the result re-parses with
+        each of them still closed by its own closing tag.
     """
 
     names: list[str] = field(default_factory=list)
     counts: Counter[str] = field(default_factory=Counter)
     reported: bool = False
+    close_text_tags: bool = False
 
     def open_as_text(
         self,
@@ -439,6 +480,33 @@ class _Overflow:
         return [TextNode(f"[/{name}]", position) for name in reversed(self.names)]
 
 
+def _close_tag(
+    token: Token,
+    text: str,
+    stack: _OpenTags,
+    root: list[Node],
+    overflow: _Overflow,
+    on_recovery: Callable[[RecoveryInfo], None] | None,
+) -> None:
+    """Handle a closing tag, which may close a real tag or a text one.
+
+    :param token: The closing tag token.
+    :param text: The full source text.
+    :param stack: The current parser stack (mutated in place).
+    :param root: The root node list (mutated in place).
+    :param overflow: The opening tags kept as text past the nesting cap.
+    :param on_recovery: Optional callback invoked at each recovery point.
+    """
+    kept = overflow.close_as_text(token, text)
+    if kept is not None:
+        stack.children_or(root).append(kept)
+        return
+    if overflow.close_text_tags and stack.count(token.name):
+        stack.children_or(root).extend(overflow.closing_tags(token.position))
+    if _handle_close_token(token, text, stack, root, on_recovery):
+        overflow.clear()
+
+
 def parse(
     text: str,
     self_closing_tags: set[str] | None = None,
@@ -446,6 +514,7 @@ def parse(
     raw_tags: set[str] | None = None,
     *,
     close_text_tags: bool = False,
+    reopen_misnested: bool = False,
 ) -> tuple[Node, ...]:
     """Parse BBCode text into an AST.
 
@@ -463,17 +532,29 @@ def parse(
     :param on_recovery: Optional callback invoked at each recovery point.
     :param raw_tags: Tag names whose content should not be parsed as BBCode.
     :param close_text_tags: Add text closing tags for opening tags past the
-        cap that are never closed, so the result re-parses with every
-        real closing tag matching a real tag.
+        cap that are never closed, or that a closing tag of an enclosing
+        tag ends, so the result re-parses with every real closing tag
+        matching a real tag.
+    :param reopen_misnested: When a closing tag ends the tags opened inside
+        it, open those tags again right after it, so ``[b][i]x[/b]y[/i]``
+        parses as ``[b][i]x[/i][/b][i]y[/i]`` and the late ``[/i]`` is not
+        an orphan. A tag reopened but left empty is dropped. The
+        characters that the reopened tags add are capped at the length of
+        the text plus a fixed allowance for the nesting depth, so crafted
+        input cannot multiply the output by the depth or the attribute
+        length; past the cap a closing tag that lost its tag stays an
+        orphan.
     :returns: A tuple of top-level AST nodes.
     """
     self_closing_tags = {tag.lower() for tag in self_closing_tags or ()}
 
     tokens = _tokenize(text, raw_tags)
 
-    stack = _OpenTags()
+    stack = _OpenTags(
+        reopen_budget=len(text) + _REOPEN_ALLOWANCE if reopen_misnested else 0
+    )
     root: list[Node] = []
-    overflow = _Overflow()
+    overflow = _Overflow(close_text_tags=close_text_tags)
 
     for token in tokens:
         match token.kind:
@@ -499,11 +580,7 @@ def parse(
                     stack.push(_StackEntry(token.name, token.attr, token.position))
 
             case TokenKind.CLOSE:
-                kept = overflow.close_as_text(token, text)
-                if kept is not None:
-                    stack.children_or(root).append(kept)
-                elif _handle_close_token(token, text, stack, root, on_recovery):
-                    overflow.clear()
+                _close_tag(token, text, stack, root, overflow, on_recovery)
 
     if close_text_tags:
         stack.children_or(root).extend(overflow.closing_tags(len(text)))
