@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.metadata
 import os
 import re
 from typing import TYPE_CHECKING
@@ -24,6 +25,45 @@ def _isolated_user_config(
 ) -> None:
     """Point the CLI at an empty config directory instead of the real one."""
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path_factory.mktemp("xdg")))
+
+
+class TestVersion:
+    """Test the ``--version`` option."""
+
+    def test_prints_installed_version(self) -> None:
+        """Print ``bbcodex`` followed by the installed package version."""
+        result = runner.invoke(app, ["--version"])
+        assert result.exit_code == 0
+        assert result.output == f"bbcodex {importlib.metadata.version('bbcodex')}\n"
+
+    def test_does_not_run_a_subcommand(self) -> None:
+        """Exit before any subcommand runs, even when one is given."""
+        result = runner.invoke(app, ["--version", "convert"], input="[b]x[/b]")
+        assert result.exit_code == 0
+        assert result.output == f"bbcodex {importlib.metadata.version('bbcodex')}\n"
+
+    def test_missing_metadata_exits_1(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        """Report a one-line error when the package metadata is unavailable."""
+
+        def missing(name: str) -> str:
+            raise importlib.metadata.PackageNotFoundError(name)
+
+        monkeypatch.setattr(importlib.metadata, "version", missing)
+        result = runner.invoke(app, ["--version"])
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert result.output == (
+            "\u2717 Error: bbcodex package metadata not found; reinstall bbcodex\n"
+        )
+
+    def test_library_version_matches_metadata(self) -> None:
+        """Expose the installed version as ``bbcodex.__version__``."""
+        assert bbcodex.__version__ == importlib.metadata.version("bbcodex")
+
+    def test_library_unknown_attribute_raises(self) -> None:
+        """Raise ``AttributeError`` for any other missing module attribute."""
+        with pytest.raises(AttributeError, match="no attribute 'nope'"):
+            bbcodex.__getattr__("nope")
 
 
 class TestConvert:

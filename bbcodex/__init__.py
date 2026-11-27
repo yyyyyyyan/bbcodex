@@ -7,6 +7,7 @@ converting, validating, and fixing BBCode text.
 from __future__ import annotations
 
 import dataclasses
+import importlib
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -31,7 +32,19 @@ from bbcodex.validator import ValidationIssue
 if TYPE_CHECKING:
     from collections.abc import Sequence
 
-__version__ = "0.1.0"
+
+def __getattr__(name: str) -> str:
+    """Read ``__version__`` from the installed metadata on first access.
+
+    :param name: The attribute being looked up.
+    :returns: The installed version of bbcodex.
+    :raises AttributeError: When ``name`` is not ``__version__``.
+    """
+    if name != "__version__":
+        msg = f"module {__name__!r} has no attribute {name!r}"
+        raise AttributeError(msg)
+    return importlib.import_module("importlib.metadata").version("bbcodex")
+
 
 __all__ = [
     "BBCode",

@@ -69,3 +69,7 @@ updates:
       hooks:
         patterns:
           - "*"
+    ignore:
+      # The typos repo also tags sub-crates (varcon-core-v5.0.7), which Dependabot reads as typos 5.0.7. Real typos releases are 1.x. Remove this entry when typos ships 2.0.
+      - dependency-name: "https://github.com/crate-ci/typos"
+        versions: [">=2"]

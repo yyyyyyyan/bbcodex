@@ -6,7 +6,8 @@ The bbcodex CLI requires the `cli` extra:
 pip install bbcodex[cli]
 ```
 
-All commands support `-h` / `--help` for usage information.
+All commands support `-h` / `--help` for usage information. Run
+`bbcodex --version` to print the installed version.
 
 ## `bbcodex convert`
 

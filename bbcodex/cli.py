@@ -22,6 +22,7 @@ except ImportError:
         "CLI requires extra dependencies.\nInstall with: pip install bbcodex[cli]"
     ) from None
 
+import bbcodex
 from bbcodex import BBCode
 from bbcodex.exceptions import BBCodexError, ProfileNotFoundError
 from bbcodex.profiles import (
@@ -37,7 +38,6 @@ if TYPE_CHECKING:
 
 app = typer.Typer(
     name="bbcodex",
-    help="BBCode to Markdown converter.",
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
@@ -62,6 +62,35 @@ _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
 
 _SETUP_ERRORS = (BBCodexError, ValueError, TypeError, OSError)
+
+
+def _print_version(*, value: bool) -> None:
+    """Print the installed version and exit when ``--version`` is given."""
+    if not value:
+        return
+    try:
+        installed = bbcodex.__version__
+    except ImportError:
+        _handle_error(
+            ImportError("bbcodex package metadata not found; reinstall bbcodex")
+        )
+    sys.stdout.write(f"bbcodex {installed}\n")
+    raise typer.Exit
+
+
+@app.callback()
+def main(
+    version_flag: Annotated[
+        bool,
+        typer.Option(
+            "--version",
+            callback=_print_version,
+            is_eager=True,
+            help="Show the version and exit.",
+        ),
+    ] = False,
+) -> None:
+    """BBCode to Markdown converter."""
 
 
 def _complete_profile(
