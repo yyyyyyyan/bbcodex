@@ -11,7 +11,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import SupportsIndex, TYPE_CHECKING
+from typing import TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 
@@ -72,36 +72,67 @@ class _StackEntry:
     children: list[Node] = field(default_factory=list)
 
 
-class _OpenTags(list[_StackEntry]):
+class _OpenTags:
     """Hold the parser stack of open tags and count them by name.
 
     The counts let ``_find_matching_open`` reject a closing tag that
     matches no open tag in constant time instead of scanning the stack.
     """
 
-    __slots__ = ("counts",)
+    __slots__ = ("_counts", "_entries")
 
     def __init__(self) -> None:
-        super().__init__()
-        self.counts: Counter[str] = Counter()
+        self._entries: list[_StackEntry] = []
+        self._counts: Counter[str] = Counter()
 
-    def append(self, entry: _StackEntry) -> None:
+    def __len__(self) -> int:
+        """Return the number of open tags.
+
+        :returns: The stack depth.
+        """
+        return len(self._entries)
+
+    def __getitem__(self, index: int) -> _StackEntry:
+        """Return the open tag at a stack position.
+
+        :param index: Position from the bottom, or negative from the top.
+        :returns: The open tag.
+        """
+        return self._entries[index]
+
+    def push(self, entry: _StackEntry) -> None:
         """Push an open tag.
 
         :param entry: The open tag.
         """
-        super().append(entry)
-        self.counts[entry.name] += 1
+        self._entries.append(entry)
+        self._counts[entry.name] += 1
 
-    def pop(self, index: SupportsIndex = -1) -> _StackEntry:
-        """Pop an open tag.
+    def pop(self) -> _StackEntry:
+        """Pop the innermost open tag.
 
-        :param index: Position of the tag to pop (default: the top).
         :returns: The popped tag.
         """
-        entry = super().pop(index)
-        self.counts[entry.name] -= 1
+        entry = self._entries.pop()
+        self._counts[entry.name] -= 1
         return entry
+
+    def children_or(self, root: list[Node]) -> list[Node]:
+        """Return the child list of the innermost open tag.
+
+        :param root: The root node list, returned when no tag is open.
+        :returns: The list that new nodes belong in.
+        """
+        entries = self._entries
+        return entries[-1].children if entries else root
+
+    def count(self, name: str) -> int:
+        """Count the open tags with a name.
+
+        :param name: Tag name (lowercase).
+        :returns: How many open tags have that name.
+        """
+        return self._counts[name]
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,17 +234,7 @@ def _tokenize(text: str, raw_tags: set[str] | None = None) -> list[Token]:
     return tokens
 
 
-def _current_children(stack: list[_StackEntry], root: list[Node]) -> list[Node]:
-    """Return the child list that new nodes should be appended to.
-
-    :param stack: The current parser stack.
-    :param root: The root node list (used when stack is empty).
-    :returns: The active child list.
-    """
-    return stack[-1].children if stack else root
-
-
-def _pop_as_tag(stack: list[_StackEntry]) -> TagNode:
+def _pop_as_tag(stack: _OpenTags) -> TagNode:
     """Pop the top stack entry and return it as a ``TagNode``.
 
     :param stack: The current parser stack (mutated in place).
@@ -235,7 +256,7 @@ def _find_matching_open(
     :param name: The tag name to match (lowercase).
     :returns: The stack index of the match, or ``None`` if not found.
     """
-    if not stack.counts[name]:
+    if not stack.count(name):
         return None
     for i in range(len(stack) - 1, -1, -1):
         if stack[i].name == name:
@@ -244,7 +265,7 @@ def _find_matching_open(
 
 
 def _auto_close_above(
-    stack: list[_StackEntry],
+    stack: _OpenTags,
     match_index: int,
     root: list[Node],
 ) -> None:
@@ -258,11 +279,11 @@ def _auto_close_above(
     """
     while len(stack) - 1 > match_index:
         tag = _pop_as_tag(stack)
-        _current_children(stack, root).append(tag)
+        stack.children_or(root).append(tag)
 
 
 def _notify_mismatched(
-    stack: list[_StackEntry],
+    stack: _OpenTags,
     match_index: int,
     on_recovery: Callable[[RecoveryInfo], None],
 ) -> None:
@@ -304,19 +325,19 @@ def _handle_close_token(
         if on_recovery is not None:
             on_recovery(RecoveryInfo(token.name, "Orphan closing tag", token.position))
         raw = text[token.position : token.position + len(token.name) + 3]
-        _current_children(stack, root).append(TextNode(raw, token.position))
+        stack.children_or(root).append(TextNode(raw, token.position))
         return False
 
     if on_recovery is not None:
         _notify_mismatched(stack, match_index, on_recovery)
     _auto_close_above(stack, match_index, root)
     tag = _pop_as_tag(stack)
-    _current_children(stack, root).append(tag)
+    stack.children_or(root).append(tag)
     return True
 
 
 def _drain_stack(
-    stack: list[_StackEntry],
+    stack: _OpenTags,
     root: list[Node],
     on_recovery: Callable[[RecoveryInfo], None] | None,
 ) -> None:
@@ -331,11 +352,11 @@ def _drain_stack(
             entry = stack[-1]
             on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
             tag = _pop_as_tag(stack)
-            _current_children(stack, root).append(tag)
+            stack.children_or(root).append(tag)
     else:
         while stack:
             tag = _pop_as_tag(stack)
-            _current_children(stack, root).append(tag)
+            stack.children_or(root).append(tag)
 
 
 @dataclass(slots=True)
@@ -457,13 +478,11 @@ def parse(
     for token in tokens:
         match token.kind:
             case TokenKind.TEXT:
-                _current_children(stack, root).append(
-                    TextNode(token.name, token.position)
-                )
+                stack.children_or(root).append(TextNode(token.name, token.position))
 
             case TokenKind.OPEN:
                 if token.name in self_closing_tags:
-                    _current_children(stack, root).append(
+                    stack.children_or(root).append(
                         TagNode(
                             token.name,
                             token.attr,
@@ -473,20 +492,20 @@ def parse(
                         )
                     )
                 elif len(stack) >= MAX_NESTING_DEPTH:
-                    _current_children(stack, root).append(
+                    stack.children_or(root).append(
                         overflow.open_as_text(token, text, on_recovery)
                     )
                 else:
-                    stack.append(_StackEntry(token.name, token.attr, token.position))
+                    stack.push(_StackEntry(token.name, token.attr, token.position))
 
             case TokenKind.CLOSE:
                 kept = overflow.close_as_text(token, text)
                 if kept is not None:
-                    _current_children(stack, root).append(kept)
+                    stack.children_or(root).append(kept)
                 elif _handle_close_token(token, text, stack, root, on_recovery):
                     overflow.clear()
 
     if close_text_tags:
-        _current_children(stack, root).extend(overflow.closing_tags(len(text)))
+        stack.children_or(root).extend(overflow.closing_tags(len(text)))
     _drain_stack(stack, root, on_recovery)
     return tuple(root)

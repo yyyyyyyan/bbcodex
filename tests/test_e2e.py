@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -474,3 +475,52 @@ class TestUnknownTags:
         """Convert plain text with no tags returns input unchanged."""
         text = "Just some text with no BBCode tags."
         assert BBCode(profile="common").convert(text) == text
+
+
+def _char_keyword(pattern: str) -> str:
+    """Extract the keyword a GGn ``char_*`` regex tag matches.
+
+    :param pattern: The tag's regex, with its brackets escaped.
+    :returns: The keyword between ``[char]`` and ``[/char]``.
+    """
+    unescaped = re.sub(r"\\(.)", r"\1", pattern)
+    return unescaped.removeprefix("[char]").removesuffix("[/char]")
+
+
+class TestGgnCharFixture:
+    """Verify the GGn ``chars`` golden pair lists exactly the profile's mappings."""
+
+    def test_fixture_lists_every_char_tag(self) -> None:
+        """List each ``char_*`` keyword of the profile once, and no other."""
+        profile_keywords = sorted(
+            _char_keyword(tag_def.pattern)
+            for name, tag_def in BBCode(profile="ggn").tags.items()
+            if name.startswith("char_") and tag_def.pattern is not None
+        )
+        source = read_fixture("ggn", "chars", "bbcode")
+        fixture_keywords = sorted(re.findall(r"\[char\](.+?)\[/char\]", source))
+        assert fixture_keywords == profile_keywords
+
+
+class TestRegexTagsLeakIntoRawTags:
+    """Document that regex tags still rewrite the content of raw tags."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="the regex pre-pass runs inside raw tags, so the character is replaced",
+    )
+    def test_ggn_char_stays_literal_in_codeblock(self) -> None:
+        """Keep ``[char]`` markup verbatim inside a GGn ``[codeblock]``."""
+        result = BBCode(profile="ggn").convert(
+            "[codeblock][char]heart[/char][/codeblock]"
+        )
+        assert result == "```\n[char]heart[/char]\n```"
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason="the regex pre-pass runs inside raw tags, so the heading is rewritten",
+    )
+    def test_gazelle_heading_stays_literal_in_pre(self) -> None:
+        """Keep heading markup verbatim inside a Gazelle ``[pre]``."""
+        result = BBCode(profile="gazelle").convert("[pre]==x==[/pre]")
+        assert result == "```\n==x==\n```"

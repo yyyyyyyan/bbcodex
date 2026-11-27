@@ -417,6 +417,26 @@ class TestRecoveryOrphanClose:
         result = parse("[/B]text")
         assert result == (TextNode("[/B]", 0), TextNode("text", 4))
 
+    def test_close_after_the_tag_closed_is_text(self) -> None:
+        """Treat a second ``[/b]`` as plain text once ``[b]`` has closed."""
+        result = parse("[b]x[/b][/b]")
+        assert result == (
+            TagNode("b", None, (TextNode("x", 3),), position=0),
+            TextNode("[/b]", 8),
+        )
+
+    def test_close_of_a_tag_that_is_not_open_is_text(self) -> None:
+        """Treat ``[/b]`` as plain text inside ``[i]``, where no ``[b]`` is open."""
+        result = parse("[i]x[/b]y[/i]")
+        assert result == (
+            TagNode(
+                "i",
+                None,
+                (TextNode("x", 3), TextNode("[/b]", 4), TextNode("y", 8)),
+                position=0,
+            ),
+        )
+
 
 class TestRecoveryMalformed:
     """Recover from malformed input."""

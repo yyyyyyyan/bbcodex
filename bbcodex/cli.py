@@ -57,6 +57,18 @@ _CONFIG_FILENAME = "config.toml"
 _CONFIG_DIR_NAME = "bbcodex"
 _PROFILES_SUBDIR = "profiles"
 
+_KEY_DEFAULT_PROFILE = "default_profile"
+_KEY_DEFAULT_PRESET = "default_preset"
+_KEY_UNKNOWN_TAGS = "unknown_tags"
+_CONFIG_STRING_KEYS = (_KEY_DEFAULT_PROFILE, _KEY_DEFAULT_PRESET, _KEY_UNKNOWN_TAGS)
+_TOML_TYPE_NAMES = {
+    bool: "boolean",
+    int: "integer",
+    float: "float",
+    list: "array",
+    dict: "table",
+}
+
 _DEFAULT_PROFILE = "common"
 _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
@@ -135,13 +147,15 @@ def _complete_preset(
         return []
 
 
-def _load_user_config() -> dict[str, Any]:
+def _load_user_config() -> dict[str, str]:
     """Load user configuration from ``~/.config/bbcodex/config.toml``.
 
     Respect ``XDG_CONFIG_HOME`` if set. Return an empty dict when the
     file does not exist.
 
-    :returns: Parsed TOML configuration or empty dict.
+    :returns: The recognised settings that the file sets, or an empty dict.
+    :raises TypeError: If a setting is not a string.
+    :raises ValueError: If the file is not valid TOML.
     """
     config_home = os.environ.get("XDG_CONFIG_HOME", "")
     if config_home:
@@ -154,7 +168,24 @@ def _load_user_config() -> dict[str, Any]:
         return {}
 
     with config_path.open("rb") as f:
-        return dict(tomllib.load(f))
+        try:
+            config = dict(tomllib.load(f))
+        except tomllib.TOMLDecodeError as exc:
+            msg = f"{config_path}: {exc}"
+            raise ValueError(msg) from exc
+
+    settings: dict[str, str] = {}
+    for key in _CONFIG_STRING_KEYS:
+        if key not in config:
+            continue
+        value = config[key]
+        if not isinstance(value, str):
+            kind = _TOML_TYPE_NAMES.get(type(value), type(value).__name__)
+            shown = str(value).lower() if isinstance(value, bool) else repr(value)
+            msg = f"{config_path}: {key!r} must be a string, got {kind} {shown}"
+            raise TypeError(msg)
+        settings[key] = value
+    return settings
 
 
 def _build_profile_dirs(extra_dir: Path | None) -> list[Path]:
@@ -248,13 +279,11 @@ def _resolve_settings(
     """
     config = _load_user_config()
 
-    effective_profile = profile or cast(
-        "str", config.get("default_profile", _DEFAULT_PROFILE)
-    )
+    effective_profile = profile or config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
     dirs = _build_profile_dirs(profile_dir)
 
     valid_strategies: set[str] = {"passthrough", "strip", "error"}
-    config_unknown = config.get("unknown_tags", _DEFAULT_UNKNOWN_TAGS)
+    config_unknown = config.get(_KEY_UNKNOWN_TAGS, _DEFAULT_UNKNOWN_TAGS)
     for candidate in (unknown_tags, config_unknown):
         if candidate is not None and candidate not in valid_strategies:
             err_console.print(
@@ -327,7 +356,7 @@ def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -
     profile_default = load_profile(profile, profile_dirs).default_preset
     if profile_default is not None and profile_default != "":
         return profile_default
-    return str(_load_user_config().get("default_preset", _DEFAULT_PRESET))
+    return _load_user_config().get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
 
 def _handle_error(err: Exception) -> NoReturn:
@@ -644,9 +673,12 @@ def profiles_list(
 ) -> None:
     """List available profiles and presets."""
     dirs = _build_profile_dirs(profile_dir)
-    config = _load_user_config()
-    default_profile = config.get("default_profile", _DEFAULT_PROFILE)
-    default_preset = config.get("default_preset", _DEFAULT_PRESET)
+    try:
+        config = _load_user_config()
+    except _SETUP_ERRORS as exc:
+        _handle_error(exc)
+    default_profile = config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
+    default_preset = config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
     # Discover profiles
     profile_search_dirs = [*dirs, _builtin_profiles_path()]
@@ -773,6 +805,7 @@ def profiles_show(
     preset_name = ""
     unknown_tags = ""
     try:
+        _load_user_config()
         with path.open("rb") as f:
             raw = tomllib.load(f)
         if is_preset:

@@ -32,7 +32,10 @@ default_preset = "gfm"
 unknown_tags = "passthrough"
 ```
 
-All settings are optional. For `unknown_tags` and the Markdown preset the
+All settings are optional, and each must be a string. A setting of another
+type, such as `default_profile = 5`, stops every command that reads the
+configuration with an error that names the key and the expected type. Keys
+other than these three are ignored without a warning. For `unknown_tags` and the Markdown preset the
 effective value is, from highest to lowest priority:
 
 1. the CLI flag (`--unknown-tags`, `--preset`)

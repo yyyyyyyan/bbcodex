@@ -18,6 +18,15 @@ if TYPE_CHECKING:
 
 runner = CliRunner()
 
+_CONFIG_COMMANDS = [
+    ["convert"],
+    ["validate"],
+    ["fix"],
+    ["profiles", "list"],
+    ["profiles", "show", "common"],
+    ["profiles", "show", "gfm"],
+]
+
 
 @pytest.fixture(autouse=True)
 def _isolated_user_config(
@@ -496,6 +505,60 @@ class TestConfig:
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
         result = runner.invoke(app, ["convert"], input="[b]hi[/b]")
         assert result.exit_code == 0
+
+    @pytest.mark.parametrize(
+        ("setting", "message"),
+        [
+            (
+                "default_profile = 5",
+                "'default_profile' must be a string, got integer 5",
+            ),
+            (
+                'default_preset = ["gfm"]',
+                "'default_preset' must be a string, got array ['gfm']",
+            ),
+            (
+                "unknown_tags = true",
+                "'unknown_tags' must be a string, got boolean true",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("args", _CONFIG_COMMANDS, ids=" ".join)
+    def test_non_string_setting_exits_1(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        args: list[str],
+        setting: str,
+        message: str,
+    ) -> None:
+        """Report a non-string setting as a one-line error naming the key."""
+        config_dir = tmp_path / "bbcodex"
+        config_dir.mkdir()
+        (config_dir / "config.toml").write_text(f"{setting}\n", encoding="utf-8")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        result = runner.invoke(app, args, input="[b]hi[/b]")
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert message in " ".join(result.output.split())
+        assert str(config_dir / "config.toml") in result.output.replace("\n", "")
+
+    @pytest.mark.parametrize("args", _CONFIG_COMMANDS, ids=" ".join)
+    def test_malformed_config_exits_1(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, args: list[str]
+    ) -> None:
+        """Report a config file that is not valid TOML, naming the file."""
+        config_dir = tmp_path / "bbcodex"
+        config_dir.mkdir()
+        (config_dir / "config.toml").write_text(
+            "default_profile = \n", encoding="utf-8"
+        )
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        result = runner.invoke(app, args, input="[b]hi[/b]")
+        assert result.exit_code == 1
+        assert isinstance(result.exception, SystemExit)
+        assert str(config_dir / "config.toml") in result.output.replace("\n", "")
+        assert "line 1" in " ".join(result.output.split())
 
     def test_cli_flag_overrides_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
