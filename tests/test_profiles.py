@@ -576,11 +576,11 @@ class TestErrorCases:
     def test_invalid_unknown_tags_raises(self, tmp_path: Path) -> None:
         """Reject an invalid unknown_tags value from TOML."""
         _write_toml(
-            tmp_path / "bad_strat.toml",
+            tmp_path / "bad_unknown_tags.toml",
             'unknown_tags = "ignore"\n\n[tags.b]\ntemplate = "**{content}**"\n',
         )
         with pytest.raises(ValueError, match="Invalid unknown_tags"):
-            load_profile("bad_strat", [tmp_path])
+            load_profile("bad_unknown_tags", [tmp_path])
 
     def test_builtin_profile_fallback(
         self,
@@ -667,12 +667,12 @@ class TestLayerFieldValidation:
     def test_unknown_tags_in_layer_raises(self, tmp_path: Path) -> None:
         """Reject unknown_tags in a layer file."""
         _write_toml(
-            tmp_path / "strat_layer.toml",
+            tmp_path / "unknown_tags_layer.toml",
             'unknown_tags = "strip"\n\n[tags.b]\ntemplate = "**{content}**"\n',
         )
         _write_toml(
             tmp_path / "parent.toml",
-            'layers = ["strat_layer"]\n',
+            'layers = ["unknown_tags_layer"]\n',
         )
         with pytest.raises(ValueError, match="unsupported top-level keys"):
             load_profile("parent", [tmp_path])

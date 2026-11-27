@@ -21,12 +21,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.10"
       - run: uv sync --locked --dev --extra cli
       - run: make pre-commit
+      - run: make secrets
       - run: make typecheck
 
   test:
@@ -65,9 +67,41 @@ jobs:
       - run: uv sync --locked --group docs --extra cli
       - run: make docs
 
+  package:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+      - run: uv build --no-sources
+      - run: uvx twine@7.0.0 check --strict dist/*
+      - run: uvx check-wheel-contents@0.6.3 dist/*.whl
+      - name: Check the built files against the tracked files
+        env:
+          TRACKED_FILES: ${{ runner.temp }}/tracked-files
+        run: |
+          git ls-files -z > "$TRACKED_FILES"
+          python3 -I scripts/check_dist.py dist --tracked "$TRACKED_FILES"
+      - name: Smoke-test the wheel in a fresh venv
+        env:
+          SMOKE_VENV: ${{ runner.temp }}/smoke
+        run: |
+          uv venv "$SMOKE_VENV"
+          wheel=$(echo dist/*.whl)
+          uv pip install --python "$SMOKE_VENV/bin/python" "bbcodex[cli] @ file://$PWD/$wheel"
+          cd "$RUNNER_TEMP"
+          "$SMOKE_VENV/bin/bbcodex" --help
+          "$SMOKE_VENV/bin/python" -I -c "import bbcodex; assert 'smoke' in bbcodex.__file__"
+
   ci-success:
     if: ${{ !cancelled() }}
-    needs: [lint, test, docs]
+    needs: [lint, test, docs, package]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
@@ -76,15 +110,20 @@ jobs:
         env:
           LINT_RESULT: ${{ needs.lint.result }}
           TEST_RESULT: ${{ needs.test.result }}
+          PACKAGE_RESULT: ${{ needs.package.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
           EVENT_NAME: ${{ github.event_name }}
         run: |
-          docs_expected=success
+          pr_only_expected=success
           if [ "$EVENT_NAME" != "pull_request" ]; then
-            docs_expected=skipped
+            pr_only_expected=skipped
           fi
           status=0
-          for pair in "lint:$LINT_RESULT:success" "test:$TEST_RESULT:success" "docs:$DOCS_RESULT:$docs_expected"; do
+          for pair in \
+            "lint:$LINT_RESULT:success" \
+            "test:$TEST_RESULT:success" \
+            "package:$PACKAGE_RESULT:success" \
+            "docs:$DOCS_RESULT:$pr_only_expected"; do
             IFS=: read -r job result expected <<< "$pair"
             if [ "$result" != "$expected" ]; then
               echo "$job finished with '$result', expected '$expected'"

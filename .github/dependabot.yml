@@ -4,6 +4,8 @@ updates:
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "build"
       prefix-development: "build"
@@ -13,18 +15,57 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
-      dependencies:
+      ty:
         applies-to: version-updates
         patterns:
-          - "*"
+          - "ty"
+      ruff:
+        applies-to: version-updates
+        patterns:
+          - "ruff"
+      runtime-extras:
+        applies-to: version-updates
+        patterns:
+          - "rich"
+          - "typer"
+      dev-tooling:
+        applies-to: version-updates
+        patterns:
+          - "prek"
+          - "pydoclint"
+          - "pytest"
+          - "pytest-cov"
+      docs:
+        applies-to: version-updates
+        patterns:
+          - "mkdocs"
+          - "mkdocs-*"
+          - "mkdocstrings*"
+          - "pymdown-extensions"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
       interval: "weekly"
+    cooldown:
+      default-days: 7
     commit-message:
       prefix: "ci"
     groups:
       actions:
+        patterns:
+          - "*"
+
+  - package-ecosystem: "pre-commit"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    commit-message:
+      prefix: "build"
+      include: "scope"
+    groups:
+      hooks:
         patterns:
           - "*"

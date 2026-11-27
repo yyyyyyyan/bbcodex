@@ -21,11 +21,17 @@ bbcodex uses [uv](https://docs.astral.sh/uv/) for dependency management.
    uv sync --dev --extra cli
    ```
 
-3. Install pre-commit hooks:
+3. Install the git hooks ([prek](https://prek.j178.dev/)):
 
    ```bash
-   uv run pre-commit install
+   uv run --locked prek install
    ```
+
+   The hooks run ruff, pydoclint and ty from `uv.lock`, so run step 2 first.
+   `ty` runs on `git push`, not on commit. Git worktrees share `.git/hooks`,
+   so one install covers every worktree of the clone. If you installed the
+   old `pre-commit` hooks before, replace them with
+   `uv run --locked prek install --force`.
 
 4. Optional: with [direnv](https://direnv.net/) installed, run
    `direnv allow` in each checkout or worktree, and again after `.envrc`
@@ -43,7 +49,9 @@ make lint        # ruff check
 make format      # ruff format
 make typecheck   # ty check
 make test        # pytest with coverage
-make pre-commit  # run all pre-commit hooks
+make pre-commit  # run all commit hooks, via prek (installed by uv sync)
+make pre-push    # run the pre-push hooks (ty, gitleaks over the full history)
+make secrets     # scan the full history for secrets, as CI does
 ```
 
 The targets run `uv run --locked`, so they fail instead of rewriting

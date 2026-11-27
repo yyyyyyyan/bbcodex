@@ -1,0 +1,5 @@
+[default.extend-words]
+# Regex fragment "[Ii]nclude" in the generated .gitignore virtualenv section.
+nclude = "nclude"
+# Regex fragment "[Ss]cripts" in the generated .gitignore virtualenv section.
+cripts = "cripts"
