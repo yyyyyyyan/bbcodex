@@ -66,6 +66,8 @@ All checks must pass before a PR can be merged.
 - **No local variable type annotations** --- only annotate function parameters,
   return types, and class-level attributes
 
+The documentation, `README.md`, docstrings, CLI help and error messages follow the [writing standard](https://yyyyyyyan.github.io/bbcodex/writing-standard/).
+
 ## PR workflow
 
 1. Create a branch from `main`
@@ -87,40 +89,46 @@ docs: update CLI reference
 
 ## Adding a profile
 
-Profiles are TOML files in `bbcodex/builtins/profiles/`.
+Profiles are TOML files in `bbcodex/builtins/profiles/`. A profile says which tags a platform has, how they parse, and which role each tag renders as. See the [profiles guide](https://yyyyyyyan.github.io/bbcodex/guide/profiles/) for every field.
 
-1. Create `bbcodex/builtins/profiles/yourprofile.toml`
-2. Add a `description` field and define tags (see existing profiles for
-   examples)
-3. Add test fixtures in `tests/fixtures/yourprofile/` with `.bbcode` input
-   and `.md` expected output files
-4. Run `make check` to verify
+1. Create `bbcodex/builtins/profiles/yourprofile.toml` with a `description` and `layers = ["common"]`.
+2. Map each tag that has a [role](https://yyyyyyyan.github.io/bbcodex/guide/presets/#roles) to that role, including platform aliases such as Gazelle's `[hide]`. Give a tag a `template` only when no role describes it.
+3. Add test fixtures in `tests/fixtures/yourprofile/`, with `.bbcode` input and `.md` expected output files.
+4. Add a `test_golden_yourprofile` test in `tests/test_e2e.py` that renders the fixtures with the `gfm` preset.
+5. Add the profile to `_ALL_PROFILES` in `tests/test_profiles.py`, so the role invariant tests cover it.
+6. Add a row for the profile to the built-in profile tables in `docs/guide/profiles.md` and `README.md`.
+7. Run `make check`.
 
 ### Profile format
 
 ```toml
 description = "Your platform name"
-layers = ["common"]  # inherit common tags
+layers = ["common"]
 
-[tags.custom]
-template = "**{content}**"
+[tags.hide]
+role = "spoiler"
+
+[tags.artist]
+template = "{content}"
 ```
 
 ## Adding a preset
 
-Presets are TOML files in `bbcodex/builtins/presets/`.
+Presets are TOML files in `bbcodex/builtins/presets/`. A preset says how each role renders in one Markdown flavor. See the [presets guide](https://yyyyyyyan.github.io/bbcodex/guide/presets/).
 
-1. Create `bbcodex/builtins/presets/yourpreset.toml`
-2. Add a `description` field and define tag mappings
-3. Add test fixtures in `tests/fixtures/presets/` if needed
-4. Run `make check` to verify
+1. Create `bbcodex/builtins/presets/yourpreset.toml` with a `description` and the preset it builds on in `layers`.
+2. Add a `[roles.<name>]` table for each role whose Markdown differs from the layer. A role table replaces the layer's whole definition, so repeat every field the role still needs. Cite the flavor's specification for each one in the pull request.
+3. Add a golden file `tests/fixtures/presets/yourpreset.md`, and add the preset to `_ALL_PRESETS` in `tests/test_e2e.py` and `tests/test_profiles.py`. Add its expected output for the shared sample to `_SAMPLE_BY_PRESET` in `tests/test_e2e.py`. Tests check that every preset defines all built-in roles. They also check that each preset's output differs from every other preset's, on the golden-file input and on the shared sample.
+4. Add a row for the preset to the built-in preset tables in `docs/guide/presets.md` and `README.md`.
+5. Run `make check`.
 
 ### Preset format
 
 ```toml
 description = "Your Markdown flavor"
-layers = ["commonmark"]  # inherit base mappings
+layers = ["commonmark"]
 
-[tags.s]
+[roles.strikethrough]
 template = "~~{content}~~"
+distribute = true
 ```

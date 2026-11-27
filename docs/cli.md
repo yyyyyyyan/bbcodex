@@ -130,8 +130,7 @@ bbcodex profiles list [OPTIONS]
 
 ## `bbcodex profiles show`
 
-Show details of a profile or preset, including its metadata and resolved tag
-mappings.
+Show details of a profile or preset: its metadata, then each tag of a profile (with its role and the template it renders with) or each role of a preset.
 
 ```bash
 bbcodex profiles show NAME [OPTIONS]

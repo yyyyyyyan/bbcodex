@@ -50,7 +50,9 @@ nav:
       - Configuration: guide/configuration.md
   - CLI Reference: cli.md
   - API Reference: api.md
-  - Contributing: contributing.md
+  - Contributing:
+      - Contributor guide: contributing.md
+      - Writing standard: writing-standard.md
 
 markdown_extensions:
   - admonition

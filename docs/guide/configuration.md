@@ -24,7 +24,8 @@ $XDG_CONFIG_HOME/bbcodex/config.toml
 # Default profile (used when --profile is not specified)
 default_profile = "common"
 
-# Default Markdown preset (used when --preset is not specified)
+# Default Markdown preset (used when neither --preset nor the profile's
+# markdown_preset names one)
 default_preset = "gfm"
 
 # How to handle unknown tags: "passthrough", "strip", or "error"
@@ -33,6 +34,8 @@ unknown_tags = "passthrough"
 
 All settings are optional. CLI flags always take precedence over the
 configuration file.
+
+A profile's `markdown_preset` takes precedence over `default_preset`. See [Which preset applies](presets.md#which-preset-applies).
 
 ## Custom profile directory
 

@@ -1,8 +1,6 @@
 # Profiles
 
-Profiles define which BBCode tags are recognized and how they behave for a
-specific platform. Each profile is a TOML file that maps tag names to their
-definitions.
+A profile describes one platform: which BBCode tags it recognizes, how each tag parses, and which [role](presets.md#roles) each tag renders as. Each profile is a TOML file that maps tag names to tag definitions. The active [preset](presets.md) renders the roles.
 
 ## Built-in profiles
 
@@ -83,25 +81,79 @@ converter = BBCode(profile="myprofile", profile_dirs=["./profiles"])
 
 ### Profile format
 
-```toml
-description = "My custom profile"
-layers = ["common"]
-markdown_preset = "gfm"  # optional: default Markdown preset
-unknown_tags = "passthrough"  # or "strip" or "error"
+A profile is a TOML file with these top-level keys and one `[tags.<name>]` table per tag:
 
-[tags.custom]
-template = "**{content}**"
+```toml
+# profiles/myforum.toml
+description = "My forum"
+layers = ["common"]
+markdown_preset = "reddit"
+unknown_tags = "passthrough"
+
+[tags.strike]
+role = "strikethrough"
+
+[tags.rainbow]
+template = "{content}"
+```
+
+| Key | Meaning |
+|-----|---------|
+| `description` | Text shown by `bbcodex profiles list`. |
+| `layers` | Profiles this one builds on. See [Layers](#layers). |
+| `markdown_preset` | Default preset for this profile, used when the caller names none. It adds no tags. See [Which preset applies](presets.md#which-preset-applies). |
+| `unknown_tags` | `passthrough` (default), `strip` or `error`. See [Unknown tag handling](#unknown-tag-handling). |
+| `exclude_tags` | Tags to remove from the layers. See [Excluding tags](#excluding-tags). |
+| `[tags.<name>]` | One tag definition. See [Tag definition fields](#tag-definition-fields). |
+
+With this profile, `[strike]` follows the preset and `[rainbow]` keeps its template:
+
+```console
+$ printf '[strike]old[/strike] [sup]2[/sup] [rainbow]hi[/rainbow]\n' > post.bbcode
+$ bbcodex convert --profile myforum --profile-dir profiles post.bbcode
+~~old~~ ^(2) hi
+$ bbcodex convert --profile myforum --profile-dir profiles --preset commonmark post.bbcode
+<del>old</del> <sup>2</sup> hi
 ```
 
 ### Tag definition fields
 
-Tags can use **template mode** or **regex mode**:
+A tag definition uses exactly one of three modes: role, template or regex. A tag may instead set only `self_closing = true`, as `[*]` and `[#]` do in `common`. Such a tag parses without a closing tag, but it has no rendering of its own, so it is handled like an [unknown tag](#unknown-tag-handling).
 
-!!! warning
-    Template mode and regex mode are mutually exclusive --- a tag definition
-    must use one or the other, never both.
+**Role mode** names a [role](presets.md#roles), and the active preset renders it. Use it for every tag that has a role: the tag then follows the preset.
 
-**Template mode** uses placeholders:
+```toml
+[tags.hide]
+role = "spoiler"
+
+[tags.code]
+role = "code"
+raw = true
+```
+
+Only `raw` and `self_closing` may be set alongside `role`. Any other field is an error that names the field to remove:
+
+```text
+ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
+```
+
+A role that the preset does not define is also an error, raised when `BBCode` is created or `with_tags()` is called:
+
+```text
+ValueError: Tag 'blink' uses role 'blink', which preset 'gfm' does not define
+```
+
+From Python, pass a role-mode `TagDef` to `with_tags()` or `extra_tags`. It is bound to the instance's preset:
+
+```python
+from bbcodex import BBCode, TagDef
+
+bb = BBCode(preset="obsidian").with_tags(mark=TagDef(role="highlight"))
+bb.convert("[mark]key point[/mark]")
+# '==key point=='
+```
+
+**Template mode** renders the tag as written, under every preset. Use it for a tag that no role describes. Templates use placeholders:
 
 - `{content}` --- the tag's inner content
 - `{attr}` --- the tag's attribute value (e.g., `[url=https://...]`)
@@ -135,7 +187,9 @@ sub_replace = "- {1}\n"
 | `self_closing` | bool | Tag has no closing tag (e.g., `[hr]`) |
 | `raw` | bool | Content is not parsed as BBCode (e.g., `[code]`) |
 | `content_prefix` | string | Prefix for each content line (e.g., `"> "` for blockquotes) |
-| `distribute` | bool | Split content on paragraph boundaries and apply the template to each segment independently |
+| `distribute` | bool | Apply the template to each line of multi-line content separately, since every line becomes its own paragraph in the output |
+
+In role mode, only `self_closing` and `raw` apply. The preset sets the other options for the role.
 
 ## Unknown tag handling
 
