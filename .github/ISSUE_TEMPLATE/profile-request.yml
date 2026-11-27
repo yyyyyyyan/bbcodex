@@ -1,0 +1,41 @@
+name: Profile request
+description: Ask for a built-in profile for a platform.
+title: "feat: add the <platform> profile"
+labels: [enhancement]
+body:
+  - type: input
+    id: platform
+    attributes:
+      label: Platform
+      description: The site or the software, and its version.
+      placeholder: "SMF 2.1"
+    validations:
+      required: true
+  - type: input
+    id: reference
+    attributes:
+      label: Documentation of its BBCode
+      description: A link to the platform's list of tags.
+    validations:
+      required: true
+  - type: textarea
+    id: tags
+    attributes:
+      label: Tags that differ from the `common` profile
+      description: List each tag the platform adds or changes, with the Markdown it should become.
+    validations:
+      required: true
+  - type: textarea
+    id: example
+    attributes:
+      label: Example post
+      description: A real post, or a made-up one, that uses those tags.
+      render: text
+    validations:
+      required: true
+  - type: checkboxes
+    id: contribute
+    attributes:
+      label: Contribution
+      options:
+        - label: I can write the profile and open a pull request.

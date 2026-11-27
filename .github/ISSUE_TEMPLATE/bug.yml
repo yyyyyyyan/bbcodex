@@ -1,0 +1,52 @@
+name: Bug report
+description: bbcodex converts, validates or fixes BBCode wrongly.
+title: "bug: "
+labels: [bug]
+body:
+  - type: input
+    id: bbcodex-version
+    attributes:
+      label: bbcodex version
+      description: Run `bbcodex --version`, or `python -c "import bbcodex; print(bbcodex.__version__)"`.
+      placeholder: "0.1.0"
+    validations:
+      required: true
+  - type: input
+    id: python-version
+    attributes:
+      label: Python version
+      description: Run `python --version`.
+      placeholder: "3.14.0"
+    validations:
+      required: true
+  - type: input
+    id: profile-preset
+    attributes:
+      label: Profile and preset
+      description: Name the profile and the preset, or the custom profile file.
+      placeholder: "profile phpbb, preset gfm"
+    validations:
+      required: true
+  - type: textarea
+    id: input
+    attributes:
+      label: Input BBCode
+      description: The smallest input that shows the problem.
+      render: text
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected output
+      render: markdown
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: Actual output
+      description: The output, or the full traceback.
+      render: markdown
+    validations:
+      required: true
