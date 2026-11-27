@@ -17,13 +17,13 @@ from bbcodex.exceptions import (
     PresetNotFoundError,
     ProfileNotFoundError,
 )
-from bbcodex.transform import ROLE_COMPATIBLE_FIELDS, TagDef, UnknownTagStrategy
-
-_TAG_DEF_FIELDS = frozenset(f.name for f in dataclasses.fields(TagDef))
-# Convention: all template-mode fields on TagDef are named "template*".
-_TEMPLATE_FIELDS = frozenset(
-    name for name in _TAG_DEF_FIELDS if name.startswith("template")
+from bbcodex.transform import (
+    ROLE_COMPATIBLE_FIELDS,
+    TagDef,
+    TEMPLATE_FIELDS,
+    UnknownTagStrategy,
 )
+
 _REGEX_FIELDS = frozenset({"pattern", "replace", "sub_pattern", "sub_replace"})
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
 _ROLE_FORBIDDEN_FIELDS = _REGEX_FIELDS | {"raw", "role"}
@@ -334,13 +334,13 @@ def _parse_role_def(name: str, config: dict[str, Any]) -> TagDef:
             "so set these on the profile's tag instead"
         )
         raise ValueError(msg)
-    if not _TEMPLATE_FIELDS & config.keys():
+    if not config.keys() & TEMPLATE_FIELDS:
         msg = f"Role '{name}' has no template fields"
         raise ValueError(msg)
-    return _parse_tag_def(name, config)
+    return _parse_tag_def(name, config, label="Role")
 
 
-def _parse_tag_def(name: str, config: dict[str, Any]) -> TagDef:
+def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> TagDef:
     """Convert a TOML ``[tags.x]`` dict to a ``TagDef``.
 
     Validate that the tag definition uses exactly one of role, template,
@@ -348,17 +348,19 @@ def _parse_tag_def(name: str, config: dict[str, Any]) -> TagDef:
 
     :param name: Tag name (for error messages).
     :param config: The TOML dict for this tag.
+    :param label: What the error messages call the definition: ``Tag``, or
+        ``Role`` for a preset's ``[roles.x]`` table.
     :returns: A ``TagDef`` instance.
     :raises ValueError: If the tag definition is invalid.
     """
     if "role" in config:
         return _parse_role_tag(name, config)
 
-    has_template = bool(_TEMPLATE_FIELDS & config.keys())
+    has_template = bool(config.keys() & TEMPLATE_FIELDS)
     has_regex = bool(_REGEX_FIELDS & config.keys())
 
     if has_template and has_regex:
-        msg = f"Tag '{name}' mixes template and regex fields"
+        msg = f"{label} '{name}' mixes template and regex fields"
         raise ValueError(msg)
 
     if has_regex:
@@ -366,24 +368,28 @@ def _parse_tag_def(name: str, config: dict[str, Any]) -> TagDef:
         has_replace = "replace" in config
         if has_pattern != has_replace:
             missing = "replace" if has_pattern else "pattern"
-            msg = f"Tag '{name}' has regex mode but is missing '{missing}'"
+            msg = f"{label} '{name}' has regex mode but is missing '{missing}'"
             raise ValueError(msg)
 
         has_sub_pattern = "sub_pattern" in config
         has_sub_replace = "sub_replace" in config
         if has_sub_pattern != has_sub_replace:
             missing = "sub_replace" if has_sub_pattern else "sub_pattern"
-            msg = f"Tag '{name}' has regex mode but is missing '{missing}'"
+            msg = f"{label} '{name}' has regex mode but is missing '{missing}'"
             raise ValueError(msg)
 
     if not has_template and not has_regex and not config.get("self_closing", False):
-        msg = f"Tag '{name}' has no template or regex fields"
+        msg = f"{label} '{name}' has no template or regex fields"
         raise ValueError(msg)
 
     kwargs: dict[str, Any] = {
         f.name: config[f.name] for f in dataclasses.fields(TagDef) if f.name in config
     }
-    return TagDef(**kwargs)
+    try:
+        return TagDef(**kwargs)
+    except ValueError as exc:
+        msg = f"{label} '{name}': {exc}"
+        raise ValueError(msg) from exc
 
 
 def _parse_role_tag(name: str, config: dict[str, Any]) -> TagDef:

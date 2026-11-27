@@ -11,6 +11,7 @@ from typer.testing import CliRunner
 from bbcodex import BBCode
 from bbcodex.cli import app
 from bbcodex.exceptions import UnknownTagError
+from bbcodex.transform import TagDef
 from tests.conftest import (
     ALL_PRESETS,
     ALL_PROFILES,
@@ -296,6 +297,205 @@ class TestLayerComposition:
 # ===================================================================
 # Validate -> fix -> validate round-trip
 # ===================================================================
+
+
+def _raw_tag_pairs() -> list[tuple[str, str]]:
+    """List every ``(profile, raw tag)`` pair the built-in profiles define.
+
+    :returns: Sorted pairs, one per raw tag of each profile.
+    """
+    return [
+        (profile, tag)
+        for profile in ALL_PROFILES
+        for tag in sorted(
+            name
+            for name, tag_def in BBCode(profile=profile).tags.items()
+            if tag_def.raw
+        )
+    ]
+
+
+_UNCLOSED_RAW_MARKDOWN = {
+    "code": "`[b]x`",
+    "php": "`[b]x`",
+    "html": "`[b]x`",
+    "pre": "```\n[b]x\n```",
+    "codeblock": "```\n[b]x\n```",
+    "plain": "[b]x",
+}
+"""Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile."""
+
+
+class TestUnclosedRawTag:
+    """Verify an unclosed raw tag holds its content raw, and where it ends."""
+
+    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs(), ids="-".join)
+    def test_convert_keeps_the_content_raw(self, profile: str, tag: str) -> None:
+        """Render the rest of the text as the raw tag's content, as written."""
+        result = BBCode(profile=profile).convert(f"[{tag}][b]x")
+        assert result == _UNCLOSED_RAW_MARKDOWN[tag]
+
+    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs(), ids="-".join)
+    def test_validate_reports_only_the_unclosed_tag(
+        self, profile: str, tag: str
+    ) -> None:
+        """Report the raw tag as unclosed and nothing inside it."""
+        issues = BBCode(profile=profile).validate(f"[{tag}][b]x")
+        assert [(issue.tag, issue.message) for issue in issues] == [
+            (tag, "Unclosed tag")
+        ]
+
+    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs(), ids="-".join)
+    def test_fix_closes_the_raw_tag_and_is_stable(self, profile: str, tag: str) -> None:
+        """Append the closing tag, leave the content alone, and fix to a fixed point."""
+        bb = BBCode(profile=profile)
+        fixed = bb.fix(f"[{tag}][b]x")
+        assert fixed == f"[{tag}][b]x[/{tag}]"
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            ("[pre]\n[i]a\n[b]b", "[pre]\n[i]a\n[b]b[/pre]"),
+            ("a [b]b[/b] [code][i]x[b]", "a [b]b[/b] [code][i]x[b][/code]"),
+            ("[code]a[/code] [code][b]c", "[code]a[/code] [code][b]c[/code]"),
+            ("[pre]a[code]b", "[pre]a[code]b[/pre]"),
+            ("[code]a[pre]b[/pre]c", "[code]a[pre]b[/pre]c[/code]"),
+            ("[Code][b]x", "[code][b]x[/code]"),
+        ],
+        ids=[
+            "multi-line",
+            "after-text",
+            "after-closed-raw-tag",
+            "raw-tag-in-raw-tag",
+            "closed-raw-tag-in-unclosed-one",
+            "mixed-case",
+        ],
+    )
+    def test_fix_handles_the_edge_cases(
+        self, profile: str, source: str, expected: str
+    ) -> None:
+        """Fix nested raw tags, text around them and a mixed-case tag, stably."""
+        bb = BBCode(profile=profile)
+        fixed = bb.fix(source)
+        assert fixed == expected
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_closing_tag_in_a_different_case_still_closes_it(
+        self, profile: str
+    ) -> None:
+        """Treat ``[CODE]...[/Code]`` as a closed raw tag."""
+        bb = BBCode(profile=profile)
+        assert bb.convert("[CODE][b]x[/Code]") == "`[b]x`"
+        assert bb.validate("[CODE][b]x[/Code]") == []
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_the_closing_tag_of_an_enclosing_tag_ends_it(self, profile: str) -> None:
+        """End the raw content at the closing tag of a tag open around it."""
+        bb = BBCode(profile=profile)
+        source = "[quote][code]x[/quote] after [b]bold[/b]"
+        assert bb.convert(source) == "> `x`\n\n after **bold**"
+        fixed = bb.fix(source)
+        assert fixed == "[quote][code]x[/code][/quote] after [b]bold[/b]"
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+
+    def test_the_closing_tag_of_a_distant_enclosing_tag_ends_it(self) -> None:
+        """End the raw content at an enclosing tag, past other tags that closed."""
+        bb = BBCode(profile="common")
+        fixed = bb.fix("[quote][b][code]x[/b]y[/quote]z")
+        assert fixed == "[quote][b][code]x[/code][/b]y[/quote]z"
+        assert bb.fix(fixed) == fixed
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_the_enclosing_close_ends_it_behind_a_tag_shaped_match(
+        self, profile: str
+    ) -> None:
+        """End the raw content at an enclosing close that an attribute spans."""
+        bb = BBCode(profile=profile)
+        source = "[quote][code]a[b [/quote] x] after"
+        assert bb.convert(source) == "> `a[b `\n\n x] after"
+        fixed = bb.fix(source)
+        assert fixed == "[quote][code]a[b [/code][/quote] x] after"
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_validate_calls_a_raw_tag_ended_by_an_enclosing_close_unclosed(
+        self, profile: str
+    ) -> None:
+        """Report the raw tag as unclosed, as it is when nothing encloses it."""
+        issues = BBCode(profile=profile).validate("[quote][code]x[/QUOTE]y")
+        assert [(issue.tag, issue.message) for issue in issues] == [
+            ("code", "Unclosed tag")
+        ]
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_the_close_of_a_reopened_tag_ends_it_in_fix(self, profile: str) -> None:
+        """End the raw content at the close of a tag that ``fix`` opens again."""
+        bb = BBCode(profile=profile)
+        fixed = bb.fix("[b][i]a[/b][code]x[/i] [u]y[/u]")
+        assert fixed == "[b][i]a[/i][/b][i][code]x[/code][/i] [u]y[/u]"
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_a_closed_raw_tag_after_the_enclosing_close_still_closes_it(
+        self, profile: str
+    ) -> None:
+        """Keep the raw tag's own closing tag, past the close of its enclosing tag.
+
+        Documentation of BBCode inside a code block depends on this, so the
+        raw content of ``[quote][code]x[/quote] [code]y[/code]`` runs to the
+        last ``[/code]`` and the quote is never closed.
+        """
+        bb = BBCode(profile=profile)
+        assert bb.convert("[quote][code]x[/quote] [code]y[/code]") == (
+            "> `x[/quote] [code]y`"
+        )
+
+    def test_a_raw_tag_inside_a_table_cell_ends_at_the_cell(self) -> None:
+        """End the raw content at the closing tag of the table cell around it."""
+        bb = BBCode(profile="common")
+        source = "[table][tr][td][code]x[/td][/tr][/table] tail [b]t[/b]"
+        assert bb.convert(source) == (
+            "<table>\n\n<tr>\n\n<td>`x`</td></tr>\n\n</table> tail **t**"
+        )
+        assert bb.fix(source) == (
+            "[table][tr][td][code]x[/code][/td][/tr][/table] tail [b]t[/b]"
+        )
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_a_raw_tag_inside_a_list_runs_to_the_end_of_the_text(
+        self, profile: str
+    ) -> None:
+        """Record the limit: the regex pass rewrites ``[list]``, so nothing ends it."""
+        bb = BBCode(profile=profile)
+        source = "[list][*][code]x[/list] tail [b]t[/b]"
+        assert bb.convert(source) == "- ```\n  x\n   tail [b]t[/b]\n  ```"
+        assert bb.fix(source) == "- [code]x\n tail [b]t[/b][/code]"
+
+    def test_the_text_before_a_closing_tag_of_a_closed_tag_stays_raw(self) -> None:
+        """Do not end the raw content at the closing tag of a tag that is shut."""
+        bb = BBCode(profile="common")
+        assert bb.convert("[b]a[/b][code][/b]x") == "**a**`[/b]x`"
+
+    def test_a_regex_tag_before_the_raw_tag_still_applies(self) -> None:
+        """Apply a profile's regex tag in the text before an unclosed raw tag."""
+        bb = BBCode(profile="gazelle")
+        assert bb.convert("==H==\n[code][b]x") == "## H\n\n`[b]x`"
+
+    def test_a_tag_that_is_raw_and_self_closing_does_not_stop_parsing(self) -> None:
+        """Let a self-closing tag win over raw, so the rest of the text is parsed."""
+        bb = BBCode(
+            extra_tags={"br": TagDef(template="\n", self_closing=True, raw=True)}
+        )
+        assert bb.convert("a[br]b [b]c[/b]") == "a\n\nb **c**"
+        assert bb.validate("a[br]b [b]c[/b]") == []
 
 
 class TestRoundTrip:

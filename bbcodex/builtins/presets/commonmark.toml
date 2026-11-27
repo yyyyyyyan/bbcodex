@@ -20,10 +20,10 @@ distribute = true
 # Links and images
 [roles.link]
 template = "[{content}]({attr})"
-template_no_attr = "<{content}>"
+template_no_attr = "<{text}>"
 
 [roles.image]
-template = "![image]({content})"
+template = "![image]({text})"
 
 # Quotes
 [roles.quote]
@@ -99,7 +99,7 @@ content_prefix = "> "
 # Email
 [roles.email]
 template = "[{content}](mailto:{attr})"
-template_no_attr = "[{content}](mailto:{content})"
+template_no_attr = "[{content}](mailto:{text})"
 
 # Preformatted
 [roles.preformatted]

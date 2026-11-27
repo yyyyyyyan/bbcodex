@@ -8,7 +8,9 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import math
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -19,6 +21,7 @@ from bbcodex.exceptions import (
     BBCodexError,
     CircularLayerError,
     InvalidNameError,
+    OutputTooLargeError,
     PresetNotFoundError,
     ProfileNotFoundError,
     UnknownTagError,
@@ -56,6 +59,7 @@ __all__ = [
     "CircularLayerError",
     "InvalidNameError",
     "Node",
+    "OutputTooLargeError",
     "PresetNotFoundError",
     "ProfileNotFoundError",
     "TagDef",
@@ -64,6 +68,26 @@ __all__ = [
     "UnknownTagError",
     "ValidationIssue",
 ]
+
+
+DEFAULT_MAX_OUTPUT_RATIO = 250
+"""Default ``max_output_ratio``: output characters allowed per input character.
+
+The golden files stay below 3x. Only deep nesting raises the ratio: the
+built-in presets add at most 11 characters per nesting level to a line
+(``<del>…</del>``, ``<ins>…</ins>``). Around 20,000 short lines, 100
+levels give about 100x for quotes, 200x for ``[b]`` and 540x for ``[s]``
+or ``[u]``. 250 converts every built-in tag nested up to about 45 levels.
+"""
+
+MIN_OUTPUT_LIMIT = 1_000_000
+"""Output characters that ``convert`` always allows, whatever the input length.
+
+The floor keeps a short post whose templates add fixed text, such as a
+``<details>`` block for a one-word spoiler, from passing a limit that is
+only a ratio of its few characters. A million characters is a few
+megabytes at most.
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -81,6 +105,7 @@ class _ResolvedConfig:
     :param preset: Name of the active preset.
     :param roles: Role definitions of the active preset, used to bind
         tags added later through ``with_tags()``.
+    :param max_output_ratio: Output characters allowed per input character.
     """
 
     tags: MappingProxyType[str, TagDef]
@@ -92,6 +117,30 @@ class _ResolvedConfig:
     raw_set: set[str]
     preset: str
     roles: MappingProxyType[str, TagDef]
+    max_output_ratio: float
+
+
+def _check_output_ratio(ratio: object) -> None:
+    """Reject a ``max_output_ratio`` that would remove or invert the limit.
+
+    :param ratio: The value passed as ``max_output_ratio``.
+    :raises TypeError: If ``ratio`` is not an ``int`` or ``float``.
+    :raises ValueError: If ``ratio`` is not positive and finite.
+    """
+    if isinstance(ratio, bool) or not isinstance(ratio, int | float):
+        msg = f"max_output_ratio must be a number, not {type(ratio).__name__}"
+        raise TypeError(msg)
+    if (isinstance(ratio, float) and not math.isfinite(ratio)) or ratio <= 0:
+        msg = f"max_output_ratio must be a positive, finite number, not {ratio!r}"
+        raise ValueError(msg)
+
+
+def _output_limit(ratio: float, input_size: int) -> int:
+    """Cap the limit at ``sys.maxsize``, so a huge ratio never overflows."""
+    allowed = ratio * input_size
+    if allowed >= sys.maxsize:
+        return sys.maxsize
+    return max(MIN_OUTPUT_LIMIT, math.ceil(allowed))
 
 
 def _merge_tags(*layers: dict[str, TagDef]) -> dict[str, TagDef]:
@@ -184,6 +233,12 @@ class BBCode:
         profile (overrides profile tags with the same name). A role-mode
         definition whose role the preset does not define raises
         ``ValueError``.
+    :param max_output_ratio: Most output characters ``convert`` produces
+        per input character, never fewer than ``MIN_OUTPUT_LIMIT`` in
+        total. Past the limit, ``convert`` raises ``OutputTooLargeError``.
+        The limit can be raised but not removed: a value that is not a
+        positive, finite number raises ``ValueError``, and a value that is
+        not a number raises ``TypeError``.
     """
 
     _config: _ResolvedConfig
@@ -195,7 +250,9 @@ class BBCode:
         profile_dirs: Sequence[str | Path] | None = None,
         unknown_tags: UnknownTagStrategy | None = None,
         extra_tags: dict[str, TagDef] | None = None,
+        max_output_ratio: float = DEFAULT_MAX_OUTPUT_RATIO,
     ) -> None:
+        _check_output_ratio(max_output_ratio)
         resolved_dirs = (
             [Path(d) for d in profile_dirs] if profile_dirs is not None else []
         )
@@ -233,6 +290,7 @@ class BBCode:
             raw_set=set(raw),
             preset=preset_name,
             roles=roles,
+            max_output_ratio=max_output_ratio,
         )
         object.__setattr__(self, "_config", config)
 
@@ -277,6 +335,7 @@ class BBCode:
             raw_set=set(raw),
             preset=self._config.preset,
             roles=self._config.roles,
+            max_output_ratio=self._config.max_output_ratio,
         )
         new_instance = object.__new__(BBCode)
         object.__setattr__(new_instance, "_config", config)
@@ -295,17 +354,36 @@ class BBCode:
         text, so ``unknown_tags`` does not apply to them. The cap bounds
         how much work and output deep nesting can cause.
 
+        The output is limited to ``max_output_ratio`` characters per input
+        character, and never to fewer than ``MIN_OUTPUT_LIMIT``. The limit
+        is checked while the tags render, before each tag builds its
+        output, so input that would pass it fails early.
+
         :param text: The BBCode source text.
         :returns: The converted Markdown text.
+        :raises OutputTooLargeError: If the output would pass the limit.
         """
         text = _LINE_ENDING_RE.sub("\n", text)
+        limit = _output_limit(self._config.max_output_ratio, len(text))
         had_trailing_newline = text.endswith("\n")
         text = apply_regex_tags(text, self._config.tags_dict)
+        if len(text) > limit:
+            raise OutputTooLargeError(limit)
         nodes = parse(
             text, self._config.self_closing_set, raw_tags=self._config.raw_set
         )
-        result = transform(nodes, self._config.tags_dict, self._config.unknown_tags)
-        return normalize_block_spacing(result, trailing_newline=had_trailing_newline)
+        result = transform(
+            nodes,
+            self._config.tags_dict,
+            self._config.unknown_tags,
+            max_output=limit,
+        )
+        markdown = normalize_block_spacing(
+            result, trailing_newline=had_trailing_newline
+        )
+        if len(markdown) > limit:
+            raise OutputTooLargeError(limit)
+        return markdown
 
     def validate(self, text: str) -> list[ValidationIssue]:
         """Validate BBCode text and return a list of issues.

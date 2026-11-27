@@ -86,13 +86,13 @@ replace = '{1}'
 
 # Audio (render as Markdown links)
 [tags.aud]
-template = "[Audio]({content})"
+template = "[Audio]({text})"
 
 [tags.audio]
-template = "[Audio]({content})"
+template = "[Audio]({text})"
 
 [tags.mp3]
-template = "[Audio]({content})"
+template = "[Audio]({text})"
 
 # LaTeX (dollar-sign math syntax — supported in GFM, Obsidian, etc.)
 [tags.tex]

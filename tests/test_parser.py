@@ -1,5 +1,8 @@
 """Test BBCode tokenizer and parser."""
 
+import pytest
+
+import bbcodex.parser
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.parser import (
     _tokenize,
@@ -617,12 +620,100 @@ class TestTokenizerRawTags:
             Token(TokenKind.CLOSE, "code", None, 10),
         ]
 
-    def test_raw_tag_no_close_falls_through(self) -> None:
-        """Fall back to normal parsing when no close tag found."""
-        tokens = _tokenize("[code]text", raw_tags={"code"})
+    def test_raw_tag_no_close_runs_to_the_end(self) -> None:
+        """Keep the rest of the text raw when no close tag is found."""
+        tokens = _tokenize("[code][b]x[i]", raw_tags={"code"})
         assert tokens == [
             Token(TokenKind.OPEN, "code", None, 0),
-            Token(TokenKind.TEXT, "text", None, 6),
+            Token(TokenKind.TEXT, "[b]x[i]", None, 6),
+        ]
+
+    def test_raw_tag_no_close_without_content(self) -> None:
+        """Emit only the opening tag when nothing follows it."""
+        assert _tokenize("[code]", raw_tags={"code"}) == [
+            Token(TokenKind.OPEN, "code", None, 0)
+        ]
+
+    def test_raw_tag_no_close_hides_later_tags(self) -> None:
+        """Leave a later tag, even a closing one, inside the unclosed raw tag."""
+        tokens = _tokenize("[code]a[b]c[/b]d[/i]", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "code", None, 0),
+            Token(TokenKind.TEXT, "a[b]c[/b]d[/i]", None, 6),
+        ]
+
+    def test_raw_tag_no_close_ends_at_an_enclosing_close(self) -> None:
+        """End unclosed raw content at the closing tag of a tag open around it."""
+        tokens = _tokenize("[quote][code]x[b][/quote]y", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "quote", None, 0),
+            Token(TokenKind.OPEN, "code", None, 7),
+            Token(TokenKind.TEXT, "x[b]", None, 13),
+            Token(TokenKind.CLOSE, "quote", None, 17),
+            Token(TokenKind.TEXT, "y", None, 25),
+        ]
+
+    def test_enclosing_close_is_found_behind_a_tag_shaped_match(self) -> None:
+        """Tokenize the enclosing close that a bracketed attribute runs across."""
+        tokens = _tokenize("[quote][code]a[b [/quote] x] after", raw_tags={"code"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "quote", None, 0),
+            Token(TokenKind.OPEN, "code", None, 7),
+            Token(TokenKind.TEXT, "a[b ", None, 13),
+            Token(TokenKind.CLOSE, "quote", None, 17),
+            Token(TokenKind.TEXT, " x] after", None, 25),
+        ]
+
+    def test_raw_tag_no_close_ends_at_the_close_of_a_reopened_tag(self) -> None:
+        """Count a tag the parser opens again as open, within the reopening budget."""
+        source = "[b][i]a[/b][code]x[/i]y"
+        reopened = _tokenize(source, raw_tags={"code"}, reopen_budget=100)
+        assert reopened[-3:] == [
+            Token(TokenKind.TEXT, "x", None, 17),
+            Token(TokenKind.CLOSE, "i", None, 18),
+            Token(TokenKind.TEXT, "y", None, 22),
+        ]
+        shut = _tokenize(source, raw_tags={"code"})
+        assert shut[-1] == Token(TokenKind.TEXT, "x[/i]y", None, 17)
+
+    def test_raw_tag_no_close_ignores_a_tag_the_budget_cannot_reopen(self) -> None:
+        """Treat a tag as shut when the budget is too small to open it again."""
+        tokens = _tokenize(
+            "[b][i]a[/b][code]x[/i]y", raw_tags={"code"}, reopen_budget=1
+        )
+        assert tokens[-1] == Token(TokenKind.TEXT, "x[/i]y", None, 17)
+
+    def test_raw_tag_no_close_ignores_the_close_of_a_shut_tag(self) -> None:
+        """Keep a closing tag raw when its tag was already closed."""
+        tokens = _tokenize("[b]a[/b][code][/b]x", raw_tags={"code"})
+        assert tokens[-2:] == [
+            Token(TokenKind.OPEN, "code", None, 8),
+            Token(TokenKind.TEXT, "[/b]x", None, 14),
+        ]
+
+    def test_closing_tag_is_searched_for_once_per_missing_tag(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Search the text for a missing closing tag once, however many raw tags."""
+        searches: list[int] = []
+        search = bbcodex.parser._find_raw_close
+
+        def counting(text: str, name: str, start: int) -> int:
+            searches.append(start)
+            return search(text, name, start)
+
+        monkeypatch.setattr(bbcodex.parser, "_find_raw_close", counting)
+        tokens = _tokenize("[quote][code]x[/quote]" * 50, raw_tags={"code"})
+        assert len(searches) == 1
+        assert sum(token.kind is TokenKind.OPEN for token in tokens) == 100
+
+    def test_self_closing_raw_tag_has_no_raw_content(self) -> None:
+        """Skip raw scanning for a tag that is also self-closing."""
+        tokens = _tokenize("[br]a[b]", raw_tags={"br"}, self_closing_tags={"br"})
+        assert tokens == [
+            Token(TokenKind.OPEN, "br", None, 0),
+            Token(TokenKind.TEXT, "a", None, 4),
+            Token(TokenKind.OPEN, "b", None, 5),
         ]
 
     def test_raw_tag_preserves_brackets(self) -> None:

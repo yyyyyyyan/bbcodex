@@ -190,10 +190,23 @@ bb.convert("[mark]key point[/mark]")
 
 **Template mode** renders the tag as written, under every preset. Use it for a tag that no role describes. Templates use placeholders:
 
-- `{content}` --- the tag's inner content
+- `{content}` --- the tag's inner content, rendered as Markdown
+- `{text}` --- the tag's inner content as text on one line, without Markdown
 - `{attr}` --- the tag's attribute value (e.g., `[url=https://...]`)
 - `{attr.0}` --- positional attribute
 - `{attr.KEY}` --- named attribute
+
+A template may use `{content}` only once. A template that repeats it would double the output at every level of nesting, so bbcodex raises `ValueError` for it. Use `{text}` for the other places, and wherever Markdown can't go, such as a link target:
+
+```python
+from bbcodex import BBCode, TagDef
+
+bb = BBCode(extra_tags={"mail": TagDef(template="[{content}](mailto:{text})")})
+bb.convert("[mail][b]me@example.com[/b][/mail]")
+# '[**me@example.com**](mailto:me@example.com)'
+```
+
+A tag with `distribute` can't use `{text}`, because each line would repeat the text of every line. A `distribute` template and a `content_prefix` can't contain a line break, because each level of nesting would multiply the lines. bbcodex raises `ValueError` for each of these.
 
 Available template fields:
 
@@ -222,7 +235,7 @@ sub_replace = "- {1}\n"
 | Field | Type | Description |
 |-------|------|-------------|
 | `self_closing` | bool | Tag has no closing tag (e.g., `[hr]`) |
-| `raw` | bool | Content is not parsed as BBCode (e.g., `[code]`). When the template puts `{content}` on its own lines, as a fence does, one newline after the opening tag and one before the closing tag are dropped |
+| `raw` | bool | Content is not parsed as BBCode (e.g., `[code]`). When the template puts `{content}` on its own lines, as a fence does, one newline after the opening tag and one before the closing tag are dropped. A raw tag that is never closed holds the text up to the closing tag of a tag that is open around it, or else the rest of the text, as an unclosed Markdown code fence does inside a block quote; so `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. Two limits: a raw tag that has a closing tag anywhere later in the text is closed by it, even past the closing tag of the tag around it; and inside a `[list]` an unclosed raw tag still runs to the end of the text, because the regex tags that rewrite `[list]` and `[*]` run first |
 | `content_prefix` | string | Prefix for each content line (e.g., `"> "` for blockquotes) |
 | `distribute` | bool | Apply the template to each line of multi-line content separately, since every line becomes its own paragraph in the output |
 

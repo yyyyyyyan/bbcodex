@@ -7,19 +7,26 @@ from dataclasses import dataclass, fields
 from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
-from bbcodex.exceptions import UnknownTagError
+from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
 UnknownTagStrategy = Literal["passthrough", "strip", "error"]
 
+CONTENT_PLACEHOLDER = "{content}"
+TEXT_PLACEHOLDER = "{text}"
+ATTR_PLACEHOLDER_START = "{attr"
+DISTRIBUTE_FIELDS = ("template", "template_no_attr", "template_with_attr")
+
 _NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-_TEMPLATE_PLACEHOLDER_RE = re.compile(r"\{(content|attr(?:\.([^}]+))?)\}")
+_TEMPLATE_PLACEHOLDER_RE = re.compile(r"\{(content|text|attr(?:\.([^}]+))?)\}")
 _GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)\}")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
+_BLOCK_SEPARATOR = "\n\n"
+_TAB_WIDTH = 4
 MIN_FENCE_LENGTH = 3
 """Shortest run of backticks or tildes that makes a Markdown code fence."""
 
@@ -48,7 +55,11 @@ class TagDef:
     Role mode names a semantic construct (``role``) that the active
     preset renders; only ``raw`` and ``self_closing`` may be set
     alongside it.
-    Template mode uses ``{content}`` and ``{attr}`` placeholders.
+    Template mode uses ``{content}``, ``{text}`` and ``{attr}`` placeholders.
+    ``{content}`` is the rendered Markdown of the tag's children and may
+    appear at most once in a template, because a template that repeats it
+    doubles the output at every level of nesting. ``{text}`` is the
+    children's text without markup, for places such as a link target.
     A template line that holds only a code fence is lengthened past any run
     of the same character in the content, and in the attribute when the
     attribute sits on another line. An attribute on a fence line becomes
@@ -90,7 +101,10 @@ class TagDef:
         literal text. Useful for code blocks (``[code]``, ``[php]``).
     :param role: Semantic construct this tag renders as (e.g.
         ``strikethrough``). The active preset supplies the rendering.
-    :raises ValueError: If ``role`` is set together with a rendering field.
+    :raises ValueError: If ``role`` is set together with a rendering field,
+        if a template uses ``{content}`` more than once, if a
+        ``distribute`` definition uses ``{text}`` or a line break in a
+        template, or if ``content_prefix`` contains a line break.
     """
 
     template: str | None = None
@@ -109,22 +123,60 @@ class TagDef:
     role: str | None = None
 
     def __post_init__(self) -> None:
-        """Reject rendering fields on a role-mode definition.
+        """Reject a role-mode definition with rendering fields, and unbounded templates.
 
-        :raises ValueError: If ``role`` is set together with a rendering field.
+        Each rule stops the output from multiplying at every level of
+        nesting: a second ``{content}`` doubles it, and a line break in a
+        prefix or a per-line template doubles the lines.
+
+        :raises ValueError: If ``role`` is set together with a rendering field,
+            if a template uses ``{content}`` more than once, if a
+            ``distribute`` definition uses ``{text}`` or a line break in a
+            template, or if ``content_prefix`` contains a line break.
         """
-        if self.role is None:
-            return
-        conflicting = _role_conflicts(self)
-        if conflicting:
+        if self.role is not None:
+            conflicting = _role_conflicts(self)
+            if conflicting:
+                msg = (
+                    f"TagDef with role {self.role!r} also sets {conflicting}; "
+                    f"the preset renders the role, so remove {conflicting} "
+                    "or remove 'role'"
+                )
+                raise ValueError(msg)
+        for name in TEMPLATE_FIELDS:
+            template = getattr(self, name)
+            if template is None:
+                continue
+            uses = template.count(CONTENT_PLACEHOLDER)
+            if uses > 1:
+                msg = (
+                    f"TagDef {name} {template!r} uses {CONTENT_PLACEHOLDER} "
+                    f"{uses} times; use it once, and {TEXT_PLACEHOLDER} for "
+                    "the other places"
+                )
+                raise ValueError(msg)
+            if self.distribute and TEXT_PLACEHOLDER in template:
+                msg = (
+                    f"TagDef {name} {template!r} uses {TEXT_PLACEHOLDER} "
+                    f"with distribute; use {CONTENT_PLACEHOLDER}, or remove "
+                    "distribute"
+                )
+                raise ValueError(msg)
+            if self.distribute and name in DISTRIBUTE_FIELDS and "\n" in template:
+                msg = (
+                    f"TagDef {name} {template!r} contains a line break with "
+                    "distribute; remove the line break, or remove distribute"
+                )
+                raise ValueError(msg)
+        if self.content_prefix is not None and "\n" in self.content_prefix:
             msg = (
-                f"TagDef with role {self.role!r} also sets {conflicting}; "
-                f"the preset renders the role, so remove {conflicting} "
-                "or remove 'role'"
+                f"TagDef content_prefix {self.content_prefix!r} contains a "
+                "line break; a prefix must fit on one line"
             )
             raise ValueError(msg)
 
 
+TEMPLATE_FIELDS = tuple(f.name for f in fields(TagDef) if f.name.startswith("template"))
 ROLE_COMPATIBLE_FIELDS = frozenset({"role", "raw", "self_closing"})
 
 
@@ -330,6 +382,8 @@ def transform(
     nodes: tuple[Node, ...],
     tags: dict[str, TagDef],
     unknown_tags: UnknownTagStrategy = "passthrough",
+    *,
+    max_output: int | None = None,
 ) -> str:
     """Transform an AST into Markdown text.
 
@@ -341,9 +395,15 @@ def transform(
     :param tags: Tag definitions (only template-mode tags are applied).
     :param unknown_tags: How to handle unknown tags:
         ``passthrough``, ``strip``, or ``error``.
+    :param max_output: Most characters of rendered Markdown that the walk
+        may hold at once, or ``None`` for no limit. Each tag checks an upper
+        bound of its output before it builds it, and
+        ``OutputTooLargeError`` is raised when the bound would pass the
+        limit.
     :returns: The rendered Markdown text.
     """
-    stack = [_Frame(iter(nodes), [], None, is_inline=False)]
+    budget = _OutputBudget(max_output)
+    stack = [_Frame(iter(nodes), [], [], None, is_inline=False)]
     while True:
         frame = stack[-1]
         node = next(frame.children, None)
@@ -352,19 +412,64 @@ def transform(
             content = "".join(frame.parts)
             if frame.tag is None:
                 return content
-            rendered = _render_tag(
-                frame.tag, content, tags, unknown_tags, is_inline=frame.is_inline
+            text = "".join(frame.text_parts)
+            budget.used -= len(content)
+            result = _render_tag(
+                frame.tag, content, text, tags, budget, is_inline=frame.is_inline
             )
+            if result is None:
+                rendered = _handle_unknown(frame.tag, content, unknown_tags)
+                text = _handle_unknown(frame.tag, text, unknown_tags)
+            else:
+                rendered, text = result
+            parent = stack[-1]
+            if "\n" in rendered:
+                budget.check(_placed_size_bound(parent.parts, rendered))
+                rendered = _place_block(parent.parts, rendered)
+            budget.add(len(rendered))
             if rendered:
-                if "\n" in rendered:
-                    rendered = _place_block(stack[-1].parts, rendered)
-                stack[-1].parts.append(rendered)
+                parent.parts.append(rendered)
+            if text:
+                parent.text_parts.append(text)
         elif isinstance(node, TextNode):
             if node.text:
+                budget.add(len(node.text))
                 frame.parts.append(node.text)
+                frame.text_parts.append(node.text)
         else:
             is_inline = _last_char(frame.parts) not in ("", "\n")
-            stack.append(_Frame(iter(node.children), [], node, is_inline=is_inline))
+            stack.append(_Frame(iter(node.children), [], [], node, is_inline=is_inline))
+
+
+class _OutputBudget:
+    """Count the Markdown characters on ``transform``'s stack, and stop at a limit.
+
+    Text parts are not counted: the finished subtrees on the stack are
+    disjoint, so their text is at most the input's, and a hidden child's
+    text is its Markdown, which is counted. ``limit`` is ``None`` for no
+    limit.
+    """
+
+    __slots__ = ("limit", "used")
+
+    def __init__(self, limit: int | None) -> None:
+        self.limit = limit
+        self.used = 0
+
+    def check(self, extra: int) -> None:
+        """Raise before a string of ``extra`` characters would pass the limit.
+
+        :param extra: Length bound of the string about to be built.
+        :raises OutputTooLargeError: If ``used`` plus ``extra`` passes the
+            limit.
+        """
+        if self.limit is not None and self.used + extra > self.limit:
+            raise OutputTooLargeError(self.limit)
+
+    def add(self, size: int) -> None:
+        """Count ``size`` more characters, after ``check`` accepts them."""
+        self.check(size)
+        self.used += size
 
 
 @dataclass(frozen=True, slots=True)
@@ -376,6 +481,8 @@ class _Frame:
 
     :param children: Iterator over the nodes still to render at this level.
     :param parts: Non-empty rendered output of the nodes already visited.
+    :param text_parts: Non-empty text of the nodes already visited, without
+        markup.
     :param tag: The tag whose children this level renders, or ``None``
         for the top level.
     :param is_inline: Whether ``tag`` appears in inline context.
@@ -383,6 +490,7 @@ class _Frame:
 
     children: Iterator[Node]
     parts: list[str]
+    text_parts: list[str]
     tag: TagNode | None
     is_inline: bool
 
@@ -396,6 +504,12 @@ def _current_line(parts: list[str]) -> str:
         if newline:
             break
     return "".join(reversed(tails))
+
+
+def _placed_size_bound(parts: list[str], rendered: str) -> int:
+    """Bound ``_place_block``'s result: each line gains the current line's width."""
+    width = _TAB_WIDTH * len(_current_line(parts))
+    return len(rendered) + (rendered.count("\n") + 1) * (width + 1)
 
 
 def _place_block(parts: list[str], rendered: str) -> str:
@@ -413,13 +527,13 @@ def _place_block(parts: list[str], rendered: str) -> str:
     item = _LIST_ITEM_START_RE.match(line)
     after_marker = line[item.end() :] if item else line
     if not after_marker.strip():
-        indent = " " * len(line.expandtabs(4))
+        indent = " " * len(line.expandtabs(_TAB_WIDTH))
         first, *rest = rendered.split("\n")
         return "\n".join([first, *(indent + text if text else text for text in rest)])
     if not _FENCE_START_RE.match(rendered):
         return rendered
     lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
-    indent = " " * len(lead.expandtabs(4))
+    indent = " " * len(lead.expandtabs(_TAB_WIDTH))
     lines = (indent + text if text else text for text in rendered.split("\n"))
     return "\n" + "\n".join(lines)
 
@@ -436,30 +550,39 @@ def _last_char(parts: list[str]) -> str:
 def _render_tag(
     node: TagNode,
     content: str,
+    text: str,
     tags: dict[str, TagDef],
-    unknown_tags: UnknownTagStrategy,
+    budget: _OutputBudget,
     *,
     is_inline: bool = False,
-) -> str:
-    """Render a single tag node into Markdown from its rendered content.
+) -> tuple[str, str] | None:
+    """Render a single tag node into Markdown and into its parent's text.
 
     :param node: The tag node to render.
     :param content: The rendered Markdown of the node's children.
+    :param text: The text of the node's children, without markup.
     :param tags: Tag definitions.
-    :param unknown_tags: How to handle unknown tags.
+    :param budget: Checked against an upper bound of each string before it
+        is built.
     :param is_inline: Whether the tag appears in inline context.
-    :returns: The rendered Markdown text for this tag.
+    :returns: The rendered Markdown and the text that the tag adds to its
+        parent's ``{text}``, or ``None`` when no template applies and the
+        tag is unknown.
     """
     tag_def = tags.get(node.name)
 
     if tag_def is not None:
         if is_inline and "\n" not in content and tag_def.template_inline is not None:
-            return _substitute(tag_def.template_inline, content, node.attr)
+            template = _lengthen_delimiters(tag_def.template_inline, content, node.attr)
+            budget.check(_size_bound(template, len(content), len(text), node.attr))
+            return _with_text(
+                template, _substitute(template, content, text, node.attr), text
+            )
 
         selected = _select_template(tag_def, node.attr, content)
 
         if selected is None:
-            return _handle_unknown(node, content, unknown_tags)
+            return None
 
         if tag_def.distribute and "\n" in content:
             base = (
@@ -468,22 +591,40 @@ def _render_tag(
                 else tag_def.template_no_attr or tag_def.template
             )
             if base is not None:
+                lines = content.count("\n") + 1
+                delimiters = base.count("`") + base.count("~")
+                budget.check(
+                    len(content)
+                    + lines * _size_bound(base, 0, 0, node.attr)
+                    + delimiters * (len(content) + lines)
+                )
                 if _LIST_ITEM_RE.search(content):
-                    return _distribute_across_lines(base, content, node.attr)
-                return _distribute_across_paragraphs(base, content, node.attr)
+                    rendered = _distribute_across_lines(base, content, node.attr)
+                else:
+                    rendered = _distribute_across_paragraphs(base, content, node.attr)
+                return _with_text(base, rendered, text)
 
         if tag_def.raw and "\n{content}\n" in selected:
             content = _FRAMING_NEWLINE_RE.sub("", content)
 
         if tag_def.content_prefix is not None:
+            lines = content.count("\n") + 1
+            budget.check(len(content) + lines * len(tag_def.content_prefix))
             content = _apply_prefix(content.strip("\n"), tag_def.content_prefix)
 
-        rendered = _substitute(selected, content, node.attr)
-        if tag_def.content_prefix is not None and not is_inline:
-            rendered += "\n\n"
-        return rendered
+        template = _lengthen_delimiters(selected, content, node.attr)
+        separator = (
+            _BLOCK_SEPARATOR
+            if tag_def.content_prefix is not None and not is_inline
+            else ""
+        )
+        budget.check(
+            _size_bound(template, len(content), len(text), node.attr) + len(separator)
+        )
+        rendered = _substitute(template, content, text, node.attr) + separator
+        return _with_text(selected, rendered, text)
 
-    return _handle_unknown(node, content, unknown_tags)
+    return None
 
 
 def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
@@ -528,6 +669,26 @@ def _lengthen_code_spans(template: str, content: str) -> str:
     return _CODE_SPAN_RE.sub(lengthen, template)
 
 
+def _size_bound(
+    template: str, content_size: int, text_size: int, attr: str | None
+) -> int:
+    """Bound a substitution's length, so the limit is checked before it is built."""
+    attr_size = len(attr) if attr is not None else 0
+    return (
+        len(template)
+        + template.count(CONTENT_PLACEHOLDER) * content_size
+        + template.count(TEXT_PLACEHOLDER) * text_size
+        + template.count(ATTR_PLACEHOLDER_START) * attr_size
+    )
+
+
+def _with_text(template: str, rendered: str, text: str) -> tuple[str, str]:
+    """Pass up the children's text, or the Markdown when the template hides them."""
+    if CONTENT_PLACEHOLDER in template or TEXT_PLACEHOLDER in template:
+        return rendered, text
+    return rendered, rendered
+
+
 def _distribute_across_lines(
     template: str,
     content: str,
@@ -555,9 +716,11 @@ def _distribute_across_lines(
         if m:
             marker = m.group(1)
             rest = line[m.end() :]
-            result.append(marker + _substitute(template, rest, attr))
+            lengthened = _lengthen_delimiters(template, rest, attr)
+            result.append(marker + _substitute(lengthened, rest, "", attr))
         else:
-            result.append(_substitute(template, line, attr))
+            lengthened = _lengthen_delimiters(template, line, attr)
+            result.append(_substitute(lengthened, line, "", attr))
     return "\n".join(result)
 
 
@@ -581,7 +744,9 @@ def _distribute_across_paragraphs(
     blocks = [block for block in re.split(r"\n\n+", content) if block]
     return "\n\n".join(
         "\n".join(
-            _substitute(template, line, attr) for line in block.split("\n") if line
+            _substitute(_lengthen_delimiters(template, line, attr), line, "", attr)
+            for line in block.split("\n")
+            if line
         )
         for block in blocks
     )
@@ -632,25 +797,32 @@ def _apply_prefix(content: str, prefix: str) -> str:
     return "\n".join(prefix + line for line in lines)
 
 
-def _substitute(template: str, content: str, attr: str | None) -> str:
+def _lengthen_delimiters(template: str, content: str, attr: str | None) -> str:
+    """Lengthen fences and code spans, so a bound can be taken before filling."""
+    return _lengthen_code_spans(_lengthen_fences(template, content, attr), content)
+
+
+def _substitute(template: str, content: str, text: str, attr: str | None) -> str:
     """Substitute placeholders in a template string in one pass.
 
-    A single pass keeps ``{content}`` or ``{attr}`` that appear inside the
-    content or the attribute from being substituted again.
+    A single pass keeps a placeholder that appears inside the content,
+    the text or the attribute from being substituted again.
 
-    :param template: The template with ``{content}``, ``{attr}``,
-        and ``{attr.KEY}`` placeholders.
+    :param template: The template with ``{content}``, ``{text}``,
+        ``{attr}`` and ``{attr.KEY}`` placeholders.
     :param content: The transformed content string.
+    :param text: The content's text without markup.
     :param attr: The raw attribute string (or ``None``).
     :returns: The template with placeholders replaced.
     """
-    template = _lengthen_code_spans(_lengthen_fences(template, content, attr), content)
     parsed: dict[str, str] | None = None
 
     def fill(m: re.Match[str], fence: str | None = None) -> str:
         nonlocal parsed
         if m.group(1) == "content":
             return content
+        if m.group(1) == "text":
+            return _single_line(text)
         if m.group(2) is None:
             value = attr if attr is not None else ""
         else:

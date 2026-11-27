@@ -20,6 +20,20 @@ class UnknownTagError(BBCodexError):
         super().__init__(f"Unknown tag: [{tag}] at position {position}")
 
 
+class OutputTooLargeError(BBCodexError):
+    """Signal that converting would produce more output than the limit allows.
+
+    ``BBCode.convert`` sets the limit from the length of its input and the
+    instance's ``max_output_ratio``.
+
+    :param limit: The limit, in characters.
+    """
+
+    def __init__(self, limit: int) -> None:
+        self.limit = limit
+        super().__init__(f"Output exceeds the limit of {limit:,} characters")
+
+
 class ProfileNotFoundError(BBCodexError):
     """Signal that a profile cannot be found in any search path.
 

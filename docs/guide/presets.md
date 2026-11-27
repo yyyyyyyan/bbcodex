@@ -75,7 +75,7 @@ Every built-in preset defines these 24 roles. The table shows the tags of the `c
 | `highlight` | `[highlight]` | `<mark>{content}</mark>` |
 | `link` | `[url]` | `[{content}]({attr})` |
 | `email` | `[email]` | `[{content}](mailto:{attr})` |
-| `image` | `[img]` | `![image]({content})` |
+| `image` | `[img]` | `![image]({text})` |
 | `quote` | `[quote]` | `{content}` |
 | `code` | `[code]` | `` `{content}` `` |
 | `preformatted` | `[pre]` | `` ```\n{content}\n``` `` |
@@ -110,7 +110,7 @@ The other presets change these roles. A role that a preset doesn't list keeps th
 | `reddit` | `subscript` | `{content}` |
 | `reddit` | `highlight` | `{content}` |
 | `reddit` | `email` | `{content}` |
-| `reddit` | `image` | `[image]({content})` |
+| `reddit` | `image` | `[image]({text})` |
 | `reddit` | `spoiler` | `>!{content}!<` |
 | `reddit` | `table` | `{content}` |
 | `reddit` | `table_row` | `{content}\n` |

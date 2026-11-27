@@ -16,7 +16,7 @@ from typing import TYPE_CHECKING
 from bbcodex.ast import Node, TagNode, TextNode
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 MAX_NESTING_DEPTH = 100
 """Deepest tag nesting the parser builds; deeper opening tags stay text.
@@ -41,10 +41,26 @@ text, however short. The part that grows with the text keeps crafted input
 linear.
 """
 
+
+def _reopen_cost(name: str, attr: str | None) -> int:
+    """Return how many characters opening a tag again adds to the output.
+
+    :param name: Tag name (lowercase).
+    :param attr: The tag's attribute, if any.
+    :returns: The length of its opening and closing tag, at most.
+    """
+    return 2 * len(name) + len(attr or "") + _REOPEN_TAG_OVERHEAD
+
+
+_NAME_PATTERN = r"[a-zA-Z0-9*#]+"
+
 _TAG_RE = re.compile(
-    r"\[(?P<close>/)?(?P<name>[a-zA-Z0-9*#]+)"
+    rf"\[(?P<close>/)?(?P<name>{_NAME_PATTERN})"
     r"(?:[= ](?P<attr>(?:[^\[\]]*|\[[^\]]*\])*))?\]"
 )
+
+
+_CLOSE_RE = re.compile(rf"\[/(?P<name>{_NAME_PATTERN})\]")
 
 
 class TokenKind(Enum):
@@ -102,14 +118,20 @@ class _OpenTags:
         reopening costs the length of its opening and closing tag, so the
         output and the work stay proportional to the input instead of
         growing with the nesting depth and the attribute length.
+    :param raw_tags: Names of the raw tags, which are never opened again:
+        a raw tag that a closing tag ended early had no closing tag of its
+        own, and what follows it is not its content.
     """
 
-    __slots__ = ("_counts", "_entries", "reopen_budget")
+    __slots__ = ("_counts", "_entries", "raw_tags", "reopen_budget")
 
-    def __init__(self, reopen_budget: int = 0) -> None:
+    def __init__(
+        self, reopen_budget: int = 0, raw_tags: frozenset[str] = frozenset()
+    ) -> None:
         self._entries: list[_StackEntry] = []
         self._counts: Counter[str] = Counter()
         self.reopen_budget = reopen_budget
+        self.raw_tags = raw_tags
 
     def __len__(self) -> int:
         """Return the number of open tags.
@@ -175,6 +197,132 @@ class RecoveryInfo:
     position: int
 
 
+class _NameStack:
+    """Hold tag names in the order they were opened, with a count of each.
+
+    The counts let ``close`` reject a closing tag that matches no open
+    name in constant time instead of scanning the stack.
+    """
+
+    __slots__ = ("_counts", "_entries")
+
+    def __init__(self) -> None:
+        self._entries: list[tuple[str, int]] = []
+        self._counts: Counter[str] = Counter()
+
+    def __contains__(self, name: object) -> bool:
+        """Report whether a tag with this name is on the stack.
+
+        :param name: Tag name (lowercase).
+        :returns: ``True`` if a tag with that name is on the stack.
+        """
+        return isinstance(name, str) and self._counts[name] > 0
+
+    def __reversed__(self) -> Iterator[str]:
+        """Iterate over the names, innermost first.
+
+        :returns: An iterator over the tag names.
+        """
+        return (name for name, _ in reversed(self._entries))
+
+    def push(self, name: str, cost: int = 0) -> None:
+        """Push a tag name.
+
+        :param name: Tag name (lowercase).
+        :param cost: What it costs to open the tag again, kept for ``close``.
+        """
+        self._entries.append((name, cost))
+        self._counts[name] += 1
+
+    def close(self, name: str) -> list[tuple[str, int]] | None:
+        """Pop the innermost tag with a name, and the tags opened inside it.
+
+        :param name: Tag name (lowercase).
+        :returns: The name and cost of each tag that was opened inside it,
+            outermost first, or ``None`` if no tag has that name.
+        """
+        if not self._counts[name]:
+            return None
+        above: list[tuple[str, int]] = []
+        while True:
+            top = self._entries.pop()
+            self._counts[top[0]] -= 1
+            if top[0] == name:
+                above.reverse()
+                return above
+            above.append(top)
+
+    def clear(self) -> None:
+        """Forget every tag."""
+        self._entries.clear()
+        self._counts.clear()
+
+
+class _TagState:
+    """Track the tags open at this point of the source text, for raw tags.
+
+    The tokenizer uses it to find where an unclosed raw tag must end: at
+    the closing tag of a tag that is open around it. It also remembers
+    where a search for a raw tag's closing tag came up empty, so that no
+    later raw tag of that name searches the same text again.
+
+    :param reopen_budget: The reopening budget of the parser (see
+        ``_OpenTags``), or ``0`` when the parser opens no tag again. A
+        closing tag that ends the tags opened inside it leaves those tags
+        open here as well, as far as the budget goes, because the parser
+        opens them again and a later closing tag ends them.
+    """
+
+    __slots__ = ("_missing_close", "_open", "reopen_budget")
+
+    def __init__(self, reopen_budget: int = 0) -> None:
+        self._open = _NameStack()
+        self._missing_close: dict[str, int] = {}
+        self.reopen_budget = reopen_budget
+
+    def __contains__(self, name: object) -> bool:
+        """Report whether a tag with this name is open.
+
+        :param name: Tag name (lowercase).
+        :returns: ``True`` if a tag with that name is open.
+        """
+        return name in self._open
+
+    def open(self, name: str, attr: str | None) -> None:
+        """Record an opening tag.
+
+        :param name: Tag name (lowercase).
+        :param attr: The tag's attribute, if any.
+        """
+        self._open.push(name, _reopen_cost(name, attr))
+
+    def find_raw_close(self, text: str, name: str, start: int) -> int:
+        """Find the closing tag of a raw tag, searching each stretch once.
+
+        :param text: The full source text.
+        :param name: The raw tag name (lowercase).
+        :param start: Position where the raw content begins, which never
+            decreases from one call to the next.
+        :returns: Position of the closing tag, or ``-1`` if there is none.
+        """
+        if start >= self._missing_close.get(name, len(text) + 1):
+            return -1
+        close_pos = _find_raw_close(text, name, start)
+        if close_pos == -1:
+            self._missing_close[name] = start
+        return close_pos
+
+    def close(self, name: str) -> None:
+        """Record a closing tag, which also ends the tags opened inside it.
+
+        :param name: Tag name (lowercase).
+        """
+        for above, cost in self._open.close(name) or ():
+            if self.reopen_budget >= cost:
+                self.reopen_budget -= cost
+                self._open.push(above, cost)
+
+
 def _find_raw_close(text: str, name: str, start: int) -> int:
     """Find the position of a case-insensitive close tag in source text.
 
@@ -193,18 +341,38 @@ def _emit_raw_content(
     text: str,
     name: str,
     content_start: int,
+    state: _TagState,
 ) -> int:
     """Scan for the close tag and emit raw content as TEXT + CLOSE tokens.
+
+    A raw tag that is never closed gets no CLOSE token. Its content runs
+    to the closing tag of the first tag that is open around it, or to the
+    end of the text, as an unclosed Markdown code fence ends where its
+    enclosing block quote ends.
 
     :param tokens: Token list to append to (mutated in place).
     :param text: The full source text.
     :param name: The raw tag name (lowercase).
     :param content_start: Position where the raw content begins.
-    :returns: Position after the close tag, or ``-1`` if no close tag found.
+    :param state: The tags open around the raw tag.
+    :returns: Position after the close tag, or where the content of an
+        unclosed raw tag ends.
     """
-    close_pos = _find_raw_close(text, name, content_start)
+    close_pos = state.find_raw_close(text, name, content_start)
     if close_pos == -1:
-        return -1
+        end = next(
+            (
+                m.start()
+                for m in _CLOSE_RE.finditer(text, content_start)
+                if m.group("name").lower() in state
+            ),
+            len(text),
+        )
+        if content_start < end:
+            tokens.append(
+                Token(TokenKind.TEXT, text[content_start:end], None, content_start)
+            )
+        return end
     raw_content = text[content_start:close_pos]
     if raw_content:
         tokens.append(Token(TokenKind.TEXT, raw_content, None, content_start))
@@ -212,47 +380,79 @@ def _emit_raw_content(
     return close_pos + len(name) + 3  # [/name]
 
 
-def _tokenize(text: str, raw_tags: set[str] | None = None) -> list[Token]:
+def _tokenize_tag(
+    m: re.Match[str],
+    text: str,
+    tokens: list[Token],
+    raw_tags: set[str],
+    self_closing_tags: set[str],
+    state: _TagState,
+) -> int:
+    """Tokenize one matched tag, and the raw content that follows a raw tag.
+
+    :param m: The match of the tag.
+    :param text: The full source text.
+    :param tokens: Token list to append to (mutated in place).
+    :param raw_tags: Tag names whose content should not be parsed.
+    :param self_closing_tags: Tag names that have no closing tag.
+    :param state: The tags open so far (mutated in place).
+    :returns: Position where tokenizing goes on.
+    """
+    name = m.group("name").lower()
+    if m.group("close"):
+        if m.group("attr") is not None:
+            tokens.append(Token(TokenKind.TEXT, m.group(), None, m.start()))
+        else:
+            tokens.append(Token(TokenKind.CLOSE, name, None, m.start()))
+            state.close(name)
+        return m.end()
+
+    tokens.append(Token(TokenKind.OPEN, name, m.group("attr"), m.start()))
+    if name in self_closing_tags:
+        return m.end()
+    if name in raw_tags:
+        return _emit_raw_content(tokens, text, name, m.end(), state)
+    state.open(name, m.group("attr"))
+    return m.end()
+
+
+def _tokenize(
+    text: str,
+    raw_tags: set[str] | None = None,
+    self_closing_tags: set[str] | None = None,
+    reopen_budget: int = 0,
+) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
     When a tag name appears in ``raw_tags``, the tokenizer scans forward
     for the matching close tag and emits all content between as a single
-    TEXT token, without parsing inner BBCode.
+    TEXT token, without parsing inner BBCode. If there is no close tag, the
+    content runs to the closing tag of a tag open around it, or to the end
+    of the text. A tag that is also self-closing has no content, so it is
+    never raw.
 
     :param text: The raw BBCode string.
     :param raw_tags: Tag names whose content should not be parsed.
+    :param self_closing_tags: Tag names that have no closing tag.
+    :param reopen_budget: The reopening budget of the parser, so that the
+        tags it opens again count as open here too.
     :returns: A list of tokens in source order.
     """
     if raw_tags is None:
         raw_tags = set()
+    if self_closing_tags is None:
+        self_closing_tags = set()
 
     tokens: list[Token] = []
+    state = _TagState(reopen_budget)
     last_end = 0
 
-    for m in _TAG_RE.finditer(text):
+    while (m := _TAG_RE.search(text, last_end)) is not None:
         start = m.start()
-        if start < last_end:
-            continue
-
         if start > last_end:
             tokens.append(Token(TokenKind.TEXT, text[last_end:start], None, last_end))
 
-        name = m.group("name").lower()
-        if m.group("close"):
-            if m.group("attr") is not None:
-                tokens.append(Token(TokenKind.TEXT, m.group(), None, start))
-            else:
-                tokens.append(Token(TokenKind.CLOSE, name, None, start))
-        else:
-            tokens.append(Token(TokenKind.OPEN, name, m.group("attr"), start))
-
-            if name in raw_tags:
-                end = _emit_raw_content(tokens, text, name, m.end())
-                if end != -1:
-                    last_end = end
-                    continue
-
-        last_end = m.end()
+        last_end = _tokenize_tag(m, text, tokens, raw_tags, self_closing_tags, state)
 
     if last_end < len(text):
         tokens.append(Token(TokenKind.TEXT, text[last_end:], None, last_end))
@@ -329,11 +529,12 @@ def _notify_mismatched(
     """
     for i in range(len(stack) - 1, match_index, -1):
         entry = stack[i]
-        on_recovery(
-            RecoveryInfo(
-                entry.name, "Auto-closed due to nesting mismatch", entry.position
-            )
+        message = (
+            "Unclosed tag"
+            if entry.name in stack.raw_tags
+            else "Auto-closed due to nesting mismatch"
         )
+        on_recovery(RecoveryInfo(entry.name, message, entry.position))
 
 
 def _handle_close_token(
@@ -367,8 +568,8 @@ def _handle_close_token(
     closed = _auto_close_above(stack, match_index, root)
     _close_top(stack, root)
     for name, attr in closed:
-        cost = 2 * len(name) + len(attr or "") + _REOPEN_TAG_OVERHEAD
-        if stack.reopen_budget >= cost:
+        cost = _reopen_cost(name, attr)
+        if name not in stack.raw_tags and stack.reopen_budget >= cost:
             stack.reopen_budget -= cost
             stack.push(_StackEntry(name, attr, token.position, reopened=True))
     return True
@@ -400,9 +601,7 @@ def _drain_stack(
 class _Overflow:
     """Keep opening tags past ``MAX_NESTING_DEPTH`` and their closing tags as text.
 
-    :param names: Names of the opening tags kept as text, outermost first.
-    :param counts: How many times each name occurs in ``names``, so a
-        closing tag that matches none of them is rejected in constant time.
+    :param stack: The opening tags kept as text, outermost first.
     :param reported: Whether the cap was reported since the nesting last
         dropped below it.
     :param close_text_tags: Whether a real closing tag that ends tags holding
@@ -410,8 +609,7 @@ class _Overflow:
         each of them still closed by its own closing tag.
     """
 
-    names: list[str] = field(default_factory=list)
-    counts: Counter[str] = field(default_factory=Counter)
+    stack: _NameStack = field(default_factory=_NameStack)
     reported: bool = False
     close_text_tags: bool = False
 
@@ -438,8 +636,7 @@ class _Overflow:
                     token.position,
                 )
             )
-        self.names.append(token.name)
-        self.counts[token.name] += 1
+        self.stack.push(token.name)
         match = _TAG_RE.match(text, token.position)
         raw = match.group() if match else f"[{token.name}]"
         return TextNode(raw, token.position)
@@ -455,20 +652,14 @@ class _Overflow:
         :returns: The tag's original source as a ``TextNode``, or ``None``
             if no recorded tag matches.
         """
-        if not self.counts[token.name]:
+        if self.stack.close(token.name) is None:
             return None
-        while True:
-            name = self.names.pop()
-            self.counts[name] -= 1
-            if name == token.name:
-                break
         raw = text[token.position : token.position + len(token.name) + 3]
         return TextNode(raw, token.position)
 
     def clear(self) -> None:
         """Forget every recorded tag, as the nesting dropped below the cap."""
-        self.names.clear()
-        self.counts.clear()
+        self.stack.clear()
         self.reported = False
 
     def closing_tags(self, position: int) -> list[TextNode]:
@@ -477,7 +668,7 @@ class _Overflow:
         :param position: Source offset to give the closing tags.
         :returns: ``[/name]`` text nodes, innermost tag first.
         """
-        return [TextNode(f"[/{name}]", position) for name in reversed(self.names)]
+        return [TextNode(f"[/{name}]", position) for name in reversed(self.stack)]
 
 
 def _close_tag(
@@ -548,10 +739,12 @@ def parse(
     """
     self_closing_tags = {tag.lower() for tag in self_closing_tags or ()}
 
-    tokens = _tokenize(text, raw_tags)
+    reopen_budget = len(text) + _REOPEN_ALLOWANCE if reopen_misnested else 0
+    tokens = _tokenize(text, raw_tags, self_closing_tags, reopen_budget)
 
     stack = _OpenTags(
-        reopen_budget=len(text) + _REOPEN_ALLOWANCE if reopen_misnested else 0
+        reopen_budget=reopen_budget,
+        raw_tags=frozenset(raw_tags or ()),
     )
     root: list[Node] = []
     overflow = _Overflow(close_text_tags=close_text_tags)

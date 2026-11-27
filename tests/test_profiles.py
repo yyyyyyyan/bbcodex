@@ -15,6 +15,7 @@ from bbcodex.exceptions import (
     ProfileNotFoundError,
 )
 from bbcodex.profiles import (
+    _parse_role_def,
     _parse_tag_def,
     load_preset,
     load_profile,
@@ -448,6 +449,16 @@ class TestParseTagDef:
         with pytest.raises(ValueError, match="no template or regex"):
             _parse_tag_def("bad", {})
 
+    def test_repeated_content_error_names_the_role(self) -> None:
+        """Call a preset role a role when its template repeats ``{content}``."""
+        with pytest.raises(ValueError, match=r"^Role 'email': TagDef template "):
+            _parse_role_def("email", {"template": "{content}{content}"})
+
+    def test_repeated_content_error_names_the_tag(self) -> None:
+        """Name the tag when its template repeats ``{content}``."""
+        with pytest.raises(ValueError, match=r"^Tag 'bad': TagDef template "):
+            _parse_tag_def("bad", {"template": "{content}{content}"})
+
     def test_self_closing_only(self) -> None:
         """Accept a self-closing tag with no template or regex fields."""
         result = _parse_tag_def("hr", {"self_closing": True})
@@ -458,11 +469,11 @@ class TestParseTagDef:
         result = _parse_tag_def(
             "url",
             {
-                "template_no_attr": "[{content}]({content})",
+                "template_no_attr": "[{content}]({text})",
                 "template_with_attr": "[{content}]({attr})",
             },
         )
-        assert result.template_no_attr == "[{content}]({content})"
+        assert result.template_no_attr == "[{content}]({text})"
         assert result.template_with_attr == "[{content}]({attr})"
 
     def test_content_prefix(self) -> None:

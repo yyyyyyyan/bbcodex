@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
-import time
+import itertools
+import math
+import sys
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -13,12 +15,16 @@ import bbcodex
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+    from typing import Any
 
 from bbcodex import (
     BBCode,
     BBCodexError,
     CircularLayerError,
+    DEFAULT_MAX_OUTPUT_RATIO,
+    MIN_OUTPUT_LIMIT,
     Node,
+    OutputTooLargeError,
     PresetNotFoundError,
     ProfileNotFoundError,
     TagDef,
@@ -28,6 +34,13 @@ from bbcodex import (
     ValidationIssue,
 )
 from bbcodex.parser import MAX_NESTING_DEPTH
+from tests.conftest import (
+    ALL_PRESETS,
+    assert_cost_independent_of_depth,
+    assert_scales_linearly,
+)
+
+_DEPTH_TAGS = 10_000
 
 
 class TestReExports:
@@ -51,6 +64,7 @@ class TestReExports:
         assert issubclass(ProfileNotFoundError, BBCodexError)
         assert issubclass(CircularLayerError, BBCodexError)
         assert issubclass(PresetNotFoundError, BBCodexError)
+        assert issubclass(OutputTooLargeError, BBCodexError)
 
     def test_tagdef_type(self) -> None:
         """Verify TagDef is re-exported."""
@@ -760,17 +774,6 @@ class TestRoles:
         assert bb.validate("[highlight]x[/highlight]") == []
 
 
-def _seconds(call: Callable[[], object]) -> float:
-    """Return how long ``call`` takes, in seconds.
-
-    :param call: The call to time.
-    :returns: The elapsed wall-clock time.
-    """
-    start = time.perf_counter()
-    call()
-    return time.perf_counter() - start
-
-
 class TestDeepNesting:
     """Handle input nested far beyond Python's recursion limit."""
 
@@ -882,32 +885,315 @@ class TestDeepNesting:
 
     @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
     @pytest.mark.parametrize(
-        "source",
+        ("build", "small", "large"),
         [
-            pytest.param("[b]" * 20_000 + "x" + "[/b]" * 20_000, id="nested"),
-            pytest.param("[b]" * 40_000 + "x", id="unclosed"),
             pytest.param(
-                "[b]" * MAX_NESTING_DEPTH + "[/i]" * 39_000, id="orphan-closes"
+                lambda n: "[b]" * n + "x" + "[/b]" * n, 1_500, 12_000, id="nested"
             ),
-            pytest.param("[b]" * 20_000 + "[/i]" * 20_000, id="overflow-misses"),
-            pytest.param("[color][/color]" * 20_000, id="empty-siblings"),
+            pytest.param(lambda n: "[b]" * n + "x", 2_500, 20_000, id="unclosed"),
+            pytest.param(
+                lambda n: "[b]" * MAX_NESTING_DEPTH + "[/i]" * n,
+                2_500,
+                20_000,
+                id="orphan-closes",
+            ),
+            pytest.param(
+                lambda n: "[b]" * n + "[/i]" * n, 1_500, 12_000, id="overflow-misses"
+            ),
+            pytest.param(
+                lambda n: "[color][/color]" * n, 1_500, 12_000, id="empty-siblings"
+            ),
         ],
     )
-    def test_time_is_linear(self, bb: BBCode, operation: str, source: str) -> None:
-        """Process 40,000 hostile tags in time close to flat input.
+    def test_time_is_linear(
+        self,
+        bb: BBCode,
+        operation: str,
+        build: Callable[[int], str],
+        small: int,
+        large: int,
+    ) -> None:
+        """Process hostile input in time that grows linearly with its size.
 
-        Flat input with the same number of tags sets the baseline, so the
-        bound holds on slow machines; quadratic work takes several times
-        as long at this size.
+        The same input is timed at two sizes, in CPU time and as the fastest
+        of several runs, so a busy machine does not fail the test and
+        quadratic work, which grows far faster, does.
         """
-        flat = "[b]x[/b]" * (source.count("[") // 2)
-        method = getattr(bb, operation)
-        baseline = _seconds(lambda: method(flat))
-        assert _seconds(lambda: method(source)) < 3 * baseline + 0.5
+        assert_scales_linearly(build, getattr(bb, operation), small=small, large=large)
 
-    def test_convert_100k_nesting_is_linear(self, bb: BBCode) -> None:
-        """Convert 100,000 nested tags in time close to flat input."""
-        n = 100_000
-        baseline = _seconds(lambda: bb.convert("[b]x[/b]" * n))
-        nested = _seconds(lambda: bb.convert("[b]" * n + "x" + "[/b]" * n))
-        assert nested < 3 * baseline + 0.5
+    @pytest.mark.parametrize(
+        ("operation", "max_ratio"),
+        [("convert", 12.0), ("validate", 1.6), ("fix", 1.6)],
+    )
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(
+                lambda depth: "[b]" * depth + "[/i]" * (_DEPTH_TAGS - depth),
+                id="orphan-closes",
+            ),
+            pytest.param(
+                lambda depth: "[b][i]" * (depth // 2) + "[/b]" * (_DEPTH_TAGS - depth),
+                id="misnested-closes",
+            ),
+            pytest.param(
+                lambda depth: "[b]" * depth + "[b]x[/b]" * ((_DEPTH_TAGS - depth) // 2),
+                id="siblings-at-depth",
+            ),
+        ],
+    )
+    def test_cost_does_not_grow_with_depth(
+        self,
+        bb: BBCode,
+        operation: str,
+        max_ratio: float,
+        build: Callable[[int], str],
+    ) -> None:
+        """Take about as long on tags 100 levels deep as on tags 10 levels deep.
+
+        The depth stops growing at the cap, so the size check cannot see
+        work per tag that scans the open tags. Every input has the same
+        number of tags at both depths. ``convert`` is allowed more because
+        each level of nesting renders the whole content again.
+        """
+        assert_cost_independent_of_depth(
+            build,
+            getattr(bb, operation),
+            shallow=10,
+            deep=MAX_NESTING_DEPTH,
+            max_ratio=max_ratio,
+        )
+
+    def test_convert_100k_nesting_completes(self, bb: BBCode) -> None:
+        """Convert 100,000 nested tags without exhausting the stack."""
+        assert "x" in bb.convert("[b]" * 100_000 + "x" + "[/b]" * 100_000)
+
+
+class TestOutputGrowth:
+    """Bound the output of tags whose templates reuse their content."""
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize("depth", [20, 50, MAX_NESTING_DEPTH])
+    def test_nested_email_output_is_linear(self, preset: str, depth: int) -> None:
+        """Keep nested ``[email]`` output within twice the input size.
+
+        The address appears in both the link text and the ``mailto:``
+        target, and the output stays linear in depth.
+        """
+        source = "[email]" * depth + "a@b.c" + "[/email]" * depth
+        assert len(BBCode(preset=preset).convert(source)) <= 2 * len(source)
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_nested_url_without_attr_keeps_one_target(self, preset: str) -> None:
+        """Render nested ``[url]`` with no attribute as one autolink."""
+        depth = MAX_NESTING_DEPTH
+        source = "[url]" * depth + "https://x.org" + "[/url]" * depth
+        assert BBCode(preset=preset).convert(source) == "<https://x.org>"
+
+    def test_extra_tag_repeating_content_raises(self) -> None:
+        """Reject an ``extra_tags`` template that uses ``{content}`` twice."""
+        with pytest.raises(ValueError, match=r"uses \{content\} 2 times"):
+            BBCode(extra_tags={"twice": TagDef(template="{content}{content}")})
+
+    def test_extra_tag_repeating_text_output_is_linear(self) -> None:
+        """Keep nested output linear for a template that repeats ``{text}``."""
+        bb = BBCode(extra_tags={"twice": TagDef(template="{content}{text}{text}")})
+        depth = MAX_NESTING_DEPTH
+        source = "[twice]" * depth + "x" + "[/twice]" * depth
+        assert len(bb.convert(source)) <= len(source)
+
+    @pytest.mark.parametrize(
+        ("preset", "source"),
+        [
+            pytest.param(
+                "gfm",
+                "[quote]" * 50
+                + "[email]" * 50
+                + "\n" * 1000
+                + "[/email]" * 50
+                + "[/quote]" * 50,
+                id="quotes-around-emails-around-newlines",
+            ),
+            pytest.param(
+                "gfm",
+                "[quote][email]" * 50 + "\n" * 1000 + "[/email][/quote]" * 50,
+                id="quote-email-pairs-around-newlines",
+            ),
+            pytest.param(
+                "gfm",
+                "[b][email]" * 50 + "a\n" * 1000 + "[/email][/b]" * 50,
+                id="bold-email-pairs-around-lines",
+            ),
+            pytest.param(
+                "gfm",
+                "[email]abcdefghij klmnopqrs" * 100 + "x" + "[/email]" * 100,
+                id="emails-with-text-at-every-level",
+            ),
+            pytest.param(
+                "reddit",
+                "[spoiler=a\nb]" * 16 + "x\ny" + "[/spoiler]" * 16,
+                id="reddit-spoilers-with-line-break-attribute",
+            ),
+            pytest.param(
+                "reddit",
+                "[spoiler=a\nb]" * 100 + "x\ny" + "[/spoiler]" * 100,
+                id="reddit-spoilers-with-line-break-attribute-at-cap",
+            ),
+        ],
+    )
+    def test_reported_shapes_grow_with_depth_times_input(
+        self, preset: str, source: str
+    ) -> None:
+        """Keep each reported adversarial input within depth times its size.
+
+        These inputs once grew with the square of the depth, or doubled at
+        every level. Each line now gains at most 2 characters per level.
+        """
+        result = BBCode(preset=preset).convert(source)
+        assert len(result) <= 2 * MAX_NESTING_DEPTH * len(source)
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_every_nested_pair_of_tags_stays_within_the_bound(
+        self, preset: str
+    ) -> None:
+        """Keep every pair of built-in tags, nested to the cap, within the bound.
+
+        The cases are every ordered pair from a set of tags with
+        attributes, line breaks and placeholders, repeated to the
+        nesting cap around each body. The worst case must stay within
+        2 characters per level for each input character, and so below
+        the default output limit.
+        """
+        bb = BBCode(preset=preset)
+        worst = max(
+            (len(bb.convert(source)) / len(source), source[:40])
+            for source in _nested_pair_sources()
+        )
+        assert worst[0] <= 2 * MAX_NESTING_DEPTH, worst
+
+
+_PAIR_TAGS = (
+    ("[quote]", "[/quote]"),
+    ("[quote=a\nb]", "[/quote]"),
+    ("[email]", "[/email]"),
+    ("[url=x\ny]", "[/url]"),
+    ("[b]", "[/b]"),
+    ("[spoiler]", "[/spoiler]"),
+    ("[spoiler=a\nb]", "[/spoiler]"),
+    ("[img]", "[/img]"),
+)
+_PAIR_BODIES = ("a\n" * 150, "\n" * 300, "{content}{text}{attr}\n" * 3)
+
+
+def _nested_pair_sources() -> list[str]:
+    """Build every ordered tag pair, nested to the cap, around every body.
+
+    :returns: One BBCode source per pair and body.
+    """
+    half = MAX_NESTING_DEPTH // 2
+    return [
+        (outer[0] + inner[0]) * half + body + (inner[1] + outer[1]) * half
+        for outer, inner in itertools.product(_PAIR_TAGS, repeat=2)
+        for body in _PAIR_BODIES
+    ]
+
+
+class TestOutputLimit:
+    """Stop any conversion whose output would pass the limit."""
+
+    def test_template_repeating_text_raises_past_limit(self) -> None:
+        """Stop a template that repeats ``{text}`` 50 times at every level."""
+        bb = BBCode(extra_tags={"t": TagDef(template="{content}" + "{text}" * 50)})
+        source = "[t]abcdefghij" * MAX_NESTING_DEPTH + "[/t]" * MAX_NESTING_DEPTH
+        with pytest.raises(OutputTooLargeError) as info:
+            bb.convert(source)
+        assert info.value.limit == MIN_OUTPUT_LIMIT
+
+    def test_long_attribute_on_many_lines_raises(self) -> None:
+        """Stop a ``distribute`` tag that repeats a long attribute on every line."""
+        source = "[spoiler=" + "a" * 1000 + "]" + "x\n" * 10_000 + "[/spoiler]"
+        with pytest.raises(OutputTooLargeError) as info:
+            BBCode(preset="reddit").convert(source)
+        assert info.value.limit == DEFAULT_MAX_OUTPUT_RATIO * len(source)
+
+    def test_larger_ratio_allows_the_output(self) -> None:
+        """Convert the long-attribute input with a ratio that allows it."""
+        source = "[spoiler=" + "a" * 1000 + "]" + "x\n" * 10_000 + "[/spoiler]"
+        bb = BBCode(preset="reddit", max_output_ratio=1_000)
+        assert len(bb.convert(source)) > DEFAULT_MAX_OUTPUT_RATIO * len(source)
+
+    def test_with_tags_keeps_the_ratio(self) -> None:
+        """Carry ``max_output_ratio`` over to a derived instance."""
+        bb = BBCode(max_output_ratio=2).with_tags(
+            t=TagDef(template="{content}" + "{text}" * 50)
+        )
+        with pytest.raises(OutputTooLargeError) as info:
+            bb.convert("[t]" + "a" * 1_000_000 + "[/t]")
+        assert info.value.limit == 2_000_014
+
+    def test_floor_allows_short_input_with_long_template(self) -> None:
+        """Convert a short input whose output is far above the ratio."""
+        bb = BBCode(extra_tags={"t": TagDef(template="x" * 10_000 + "{content}")})
+        assert bb.convert("[t]a[/t]") == "x" * 10_000 + "a"
+
+    def test_regex_pass_output_is_limited(self) -> None:
+        """Stop a regex tag whose replacement repeats its group past the limit."""
+        tag = TagDef(pattern=r"\[r\](.*?)\[/r\]", replace="{1}" * 300)
+        source = "[r]" + "a" * 10_000 + "[/r]"
+        with pytest.raises(OutputTooLargeError):
+            BBCode(extra_tags={"r": tag}).convert(source)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("a" * 2_000_000, id="plain-text"),
+            pytest.param("[b]" + "a" * 2_000_000 + "[/b]", id="text-in-a-tag"),
+        ],
+    )
+    def test_text_is_counted_once(self, source: str) -> None:
+        """Convert text that fits the ratio, counting each character once."""
+        bb = BBCode(
+            max_output_ratio=1.5, extra_tags={"b": TagDef(template="{content}")}
+        )
+        assert bb.convert(source) == "a" * 2_000_000
+
+    @pytest.mark.parametrize(
+        ("ratio", "source"),
+        [
+            pytest.param(
+                DEFAULT_MAX_OUTPUT_RATIO,
+                "[quote]" * 100 + "a\n" * 20_000 + "[/quote]" * 100,
+                id="hundred-quotes-default-ratio",
+            ),
+            pytest.param(
+                DEFAULT_MAX_OUTPUT_RATIO,
+                "[quote][b]" * 50 + "a\n" * 20_000 + "[/b][/quote]" * 50,
+                id="quote-bold-pairs-default-ratio",
+            ),
+            pytest.param(
+                3, "[quote]" + "a\n" * 500_000 + "[/quote]", id="one-quote-ratio-3"
+            ),
+        ],
+    )
+    def test_prefixed_content_is_counted_once(self, ratio: float, source: str) -> None:
+        """Convert quoted input above the floor whose output fits the ratio."""
+        result = BBCode(max_output_ratio=ratio).convert(source)
+        assert len(result) <= ratio * len(source)
+
+    @pytest.mark.parametrize("ratio", [1e308, sys.float_info.max, 10**400])
+    def test_huge_ratio_converts(self, ratio: float) -> None:
+        """Convert with a ratio so large that the limit would overflow a float."""
+        assert BBCode(max_output_ratio=ratio).convert("[b]x[/b]") == "**x**"
+
+    @pytest.mark.parametrize("ratio", [0, -1, math.inf, math.nan])
+    def test_ratio_that_is_not_positive_and_finite_raises(self, ratio: float) -> None:
+        """Reject a ratio that would remove or invert the limit."""
+        with pytest.raises(ValueError, match="positive, finite number"):
+            BBCode(max_output_ratio=ratio)
+
+    @pytest.mark.parametrize("ratio", [None, "10", True])
+    def test_ratio_that_is_not_a_number_raises(self, ratio: object) -> None:
+        """Reject a ratio that is not a number, ``None`` included."""
+        options: dict[str, Any] = {"max_output_ratio": ratio}
+        with pytest.raises(TypeError, match="max_output_ratio must be a number"):
+            BBCode(**options)

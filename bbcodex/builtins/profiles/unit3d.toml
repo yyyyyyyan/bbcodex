@@ -87,10 +87,10 @@ role = "table_header"
 
 # YouTube / Video (render as YouTube link)
 [tags.youtube]
-template = "https://www.youtube.com/watch?v={content}"
+template = "https://www.youtube.com/watch?v={text}"
 
 [tags.video]
-template = "https://www.youtube.com/watch?v={content}"
+template = "https://www.youtube.com/watch?v={text}"
 
 # Comparison (strip to content)
 [tags.comparison]

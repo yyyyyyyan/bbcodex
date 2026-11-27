@@ -22,7 +22,7 @@ template = "{content}"
 
 # Reddit markdown doesn't support image embeds; convert to link
 [roles.image]
-template = "[image]({content})"
+template = "[image]({text})"
 
 # No highlight in Reddit markdown
 [roles.highlight]

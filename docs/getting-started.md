@@ -148,6 +148,27 @@ except UnknownTagError as e:
 
 See [API Reference](api.md) for all exception types.
 
+### Limit the output size
+
+`convert` refuses to produce more than `max_output_ratio` characters of Markdown for each character of input. The default ratio is 250, and the limit is never below 1,000,000 characters. Real posts stay far below it. Past the limit, `convert` raises `OutputTooLargeError` before it builds the output. Raise the ratio if your input legitimately needs more:
+
+```python
+from bbcodex import BBCode, OutputTooLargeError
+
+post = "[spoiler=" + "a" * 1000 + "]" + "x\n" * 10_000 + "[/spoiler]"
+try:
+    BBCode(preset="reddit").convert(post)
+except OutputTooLargeError as e:
+    print(f"Refused: more than {e.limit:,} characters")
+# Refused: more than 5,255,000 characters
+
+markdown = BBCode(preset="reddit", max_output_ratio=1_000).convert(post)
+print(len(markdown))
+# 10089998
+```
+
+The ratio must be a positive, finite number, so the limit can be raised but not switched off.
+
 ## Command-line interface
 
 The CLI requires the `cli` extra (`pip install bbcodex[cli]`).

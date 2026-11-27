@@ -2,17 +2,23 @@
 
 from __future__ import annotations
 
-import time
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
 
 from bbcodex.ast import TagNode, TextNode
-from bbcodex.exceptions import UnknownTagError
+from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
 from bbcodex.transform import apply_regex_tags, parse_attrs, TagDef, transform
+from tests.conftest import assert_scales_linearly
+
+transform_module = sys.modules["bbcodex.transform"]
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from bbcodex.ast import Node
+    from bbcodex.transform import UnknownTagStrategy
 
 
 class TestTemplateBasics:
@@ -460,15 +466,18 @@ class TestListItemBlock:
 
     def test_many_siblings_before_a_block_stay_linear(self) -> None:
         """Walk back over a long line once, so a hostile flat input stays fast."""
-        siblings = tuple(TextNode("x", i) for i in range(200_000))
-        nodes = (
-            *siblings,
-            TagNode("code", None, (TextNode("a\nb", 3),), position=200_000),
-        )
-        started = time.perf_counter()
-        result = transform(nodes, {"code": self._CODE})
-        assert result.endswith("\n```\na\nb\n```")
-        assert time.perf_counter() - started < 8
+
+        def build(n: int) -> tuple[Node, ...]:
+            return (
+                *(TextNode("x", i) for i in range(n)),
+                TagNode("code", None, (TextNode("a\nb", 3),), position=n),
+            )
+
+        def render(nodes: tuple[Node, ...]) -> str:
+            return transform(nodes, {"code": self._CODE})
+
+        assert render(build(10)).endswith("\n```\na\nb\n```")
+        assert_scales_linearly(build, render, small=50_000, large=400_000)
 
 
 class TestAttributeLineBreaks:
@@ -1335,3 +1344,193 @@ class TestTagDefRoleField:
         """Reject a rendering field set together with ``role``."""
         with pytest.raises(ValueError, match=rf"remove \['{field}'\] or remove 'role'"):
             make()
+
+
+class TestTextPlaceholder:
+    """Test the ``{text}`` placeholder, the children's text without markup."""
+
+    _LINK = TagDef(template="[{content}]({text})")
+
+    def test_text_drops_markup_of_known_tags(self) -> None:
+        """Render a child tag's Markdown in ``{content}``, not in ``{text}``."""
+        tags = {"a": self._LINK, "b": TagDef(template="**{content}**")}
+        bold = TagNode("b", None, (TextNode("x.org", 6),), position=3)
+        nodes = (TagNode("a", None, (bold,), position=0),)
+        assert transform(nodes, tags) == "[**x.org**](x.org)"
+
+    @pytest.mark.parametrize(
+        ("unknown_tags", "expected"),
+        [
+            ("passthrough", "[[u]x[/u]]([u]x[/u])"),
+            ("strip", "[x](x)"),
+        ],
+    )
+    def test_text_follows_unknown_tag_strategy(
+        self, unknown_tags: UnknownTagStrategy, expected: str
+    ) -> None:
+        """Keep an unknown child tag in ``{text}`` exactly as in ``{content}``."""
+        unknown = TagNode("u", None, (TextNode("x", 6),), position=3)
+        nodes = (TagNode("a", None, (unknown,), position=0),)
+        assert transform(nodes, {"a": self._LINK}, unknown_tags) == expected
+
+    def test_text_of_nested_tags_is_innermost_text(self) -> None:
+        """Give each nested level the same text, so the output grows linearly."""
+        inner = TagNode("a", None, (TextNode("x", 6),), position=3)
+        nodes = (TagNode("a", None, (inner,), position=0),)
+        assert transform(nodes, {"a": self._LINK}) == "[[x](x)](x)"
+
+    def test_text_of_child_that_hides_its_content_is_its_output(self) -> None:
+        """Pass up what a child shows when its template drops its content."""
+        tags = {"a": self._LINK, "v": TagDef(template_with_attr="v/{attr}")}
+        child = TagNode("v", "abc", (TextNode("hidden", 7),), position=3)
+        nodes = (TagNode("a", None, (child,), position=0),)
+        assert transform(nodes, tags) == "[v/abc](v/abc)"
+
+
+class TestTagDefPlaceholders:
+    """Test the placeholder rules that bound template output."""
+
+    @pytest.mark.parametrize(
+        ("make", "field"),
+        [
+            (lambda: TagDef(template="{content}{content}"), "template"),
+            (
+                lambda: TagDef(template_no_attr="{content}{content}"),
+                "template_no_attr",
+            ),
+            (
+                lambda: TagDef(template_with_attr="{content}{content}"),
+                "template_with_attr",
+            ),
+            (
+                lambda: TagDef(template_block="{content}{content}"),
+                "template_block",
+            ),
+            (
+                lambda: TagDef(template_inline="{content}{content}"),
+                "template_inline",
+            ),
+        ],
+    )
+    def test_repeated_content_raises(
+        self, make: Callable[[], TagDef], field: str
+    ) -> None:
+        """Reject a template that uses ``{content}`` twice, in every template field."""
+        with pytest.raises(ValueError, match=rf"{field} .* uses \{{content\}} 2 times"):
+            make()
+
+    def test_text_with_distribute_raises(self) -> None:
+        """Reject ``{text}`` on a ``distribute`` definition."""
+        with pytest.raises(ValueError, match=r"uses \{text\} with distribute"):
+            TagDef(template="[{content}]({text})", distribute=True)
+
+    def test_text_may_repeat(self) -> None:
+        """Render a template that uses ``{text}`` twice beside one ``{content}``."""
+        tags = {"a": TagDef(template="{text} {content} {text}")}
+        nodes = (TagNode("a", None, (TextNode("x", 3),), position=0),)
+        assert transform(nodes, tags) == "x x x"
+
+    def test_text_placeholder_in_input_stays_literal(self) -> None:
+        """Keep ``{text}`` literal when it comes from the content or attribute."""
+        tags = {"a": TagDef(template="{content}|{text}|{attr}")}
+        nodes = (TagNode("a", "{text}", (TextNode("{text}", 0),), position=0),)
+        assert transform(nodes, tags) == "{text}|{text}|{text}"
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda: TagDef(template="**{content}**\n", distribute=True),
+            lambda: TagDef(template_with_attr="{attr}\n{content}", distribute=True),
+            lambda: TagDef(template_no_attr="\n{content}", distribute=True),
+        ],
+    )
+    def test_line_break_in_distribute_template_raises(
+        self, make: Callable[[], TagDef]
+    ) -> None:
+        """Reject a per-line template that would add lines at every level."""
+        with pytest.raises(ValueError, match="contains a line break with distribute"):
+            make()
+
+    def test_line_break_in_content_prefix_raises(self) -> None:
+        """Reject a prefix that would add lines at every level."""
+        with pytest.raises(ValueError, match="a prefix must fit on one line"):
+            TagDef(template="{content}", content_prefix="\n> ")
+
+    def test_text_is_flattened_to_one_line(self) -> None:
+        """Collapse the line breaks and spaces of ``{text}`` into single spaces."""
+        tags = {"a": TagDef(template="[{content}]({text})")}
+        nodes = (TagNode("a", None, (TextNode(" x\n\n  y ", 3),), position=0),)
+        assert transform(nodes, tags) == "[ x\n\n  y ](x y)"
+
+    def test_distribute_flattens_the_attribute(self) -> None:
+        """Keep one output line per input line when the attribute has a line break."""
+        tags = {"s": TagDef(template_with_attr="{attr}: {content}", distribute=True)}
+        nodes = (TagNode("s", "a\nb", (TextNode("x\ny", 9),), position=0),)
+        assert transform(nodes, tags) == "a b: x\na b: y"
+
+
+class TestOutputBudget:
+    """Test the ``max_output`` limit of ``transform``."""
+
+    def test_text_past_limit_raises(self) -> None:
+        """Raise when the text alone passes the limit."""
+        nodes = (TextNode("abc", 0),)
+        with pytest.raises(OutputTooLargeError) as info:
+            transform(nodes, {}, max_output=2)
+        assert info.value.limit == 2
+
+    def test_unknown_tag_past_limit_raises(self) -> None:
+        """Count the tags that ``passthrough`` writes back."""
+        nodes = (TagNode("zz", None, (TextNode("x", 4),), position=0),)
+        with pytest.raises(OutputTooLargeError):
+            transform(nodes, {}, max_output=9)
+
+    def test_limit_is_checked_before_distributing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Raise before a ``distribute`` tag builds any of its lines."""
+        monkeypatch.setattr(
+            transform_module,
+            "_distribute_across_paragraphs",
+            lambda *_: pytest.fail("built first"),
+        )
+        tags = {"s": TagDef(template_with_attr="{attr}{content}", distribute=True)}
+        child = TextNode("x\n" * 100, 103)
+        nodes = (TagNode("s", "a" * 100, (child,), position=0),)
+        with pytest.raises(OutputTooLargeError):
+            transform(nodes, tags, max_output=5_000)
+
+    def test_limit_is_checked_before_prefixing(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Raise before a ``content_prefix`` tag prefixes its lines."""
+        monkeypatch.setattr(
+            transform_module, "_apply_prefix", lambda *_: pytest.fail("built first")
+        )
+        tags = {"q": TagDef(template="{content}", content_prefix="> " * 50)}
+        nodes = (TagNode("q", None, (TextNode("\n" * 100, 3),), position=0),)
+        with pytest.raises(OutputTooLargeError):
+            transform(nodes, tags, max_output=1_000)
+
+    def test_text_at_the_limit_is_counted_once(self) -> None:
+        """Accept text whose length equals the limit."""
+        assert transform((TextNode("abc", 0),), {}, max_output=3) == "abc"
+
+    def test_output_within_limit_is_unchanged(self) -> None:
+        """Render normally when the output fits the limit."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (TagNode("b", None, (TextNode("x", 3),), position=0),)
+        assert transform(nodes, tags, max_output=100) == "**x**"
+
+    def test_limit_is_checked_before_indenting_a_block(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Raise before a block is indented to match a long line of spaces."""
+        monkeypatch.setattr(
+            transform_module, "_place_block", lambda *_: pytest.fail("built first")
+        )
+        tags = {"c": TagDef(template="{content}")}
+        block = TagNode("c", None, (TextNode("x\n" * 100, 1_003),), position=1_000)
+        nodes = (TextNode(" " * 1_000, 0), block)
+        with pytest.raises(OutputTooLargeError):
+            transform(nodes, tags, max_output=10_000)

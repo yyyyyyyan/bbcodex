@@ -3,11 +3,18 @@
 from __future__ import annotations
 
 import os
+import time
 from pathlib import Path
+from typing import TYPE_CHECKING, TypeVar
 
 import pytest
 
 import bbcodex
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
+T = TypeVar("T")
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 PRESET_FIXTURES = "presets"
@@ -16,6 +23,117 @@ MATRIX_NAME = "matrix"
 _BUILTINS_DIR = Path(bbcodex.__file__).parent / "builtins"
 ALL_PROFILES = sorted(p.stem for p in (_BUILTINS_DIR / "profiles").glob("*.toml"))
 ALL_PRESETS = sorted(p.stem for p in (_BUILTINS_DIR / "presets").glob("*.toml"))
+
+
+_MAX_GROWTH_EXPONENT = 1.3
+_MAX_DEPTH_COST_RATIO = 1.6
+_TIMER_FLOOR = 0.01
+_REPEATS = 3
+_TIMER_TICKS_IN_FLOOR = 3
+
+
+def _fastest_seconds(
+    run: Callable[[T], object], value: T, repeats: int, timer: Callable[[], float]
+) -> float:
+    """Return the least time of ``repeats`` runs, the measure load disturbs least."""
+    best = float("inf")
+    for _ in range(repeats):
+        start = timer()
+        run(value)
+        best = min(best, timer() - start)
+    return best
+
+
+def _timer_floor() -> float:
+    """Return the shortest time worth comparing: a few ticks of the process timer."""
+    resolution = time.get_clock_info("process_time").resolution
+    return max(_TIMER_FLOOR, _TIMER_TICKS_IN_FLOOR * resolution)
+
+
+def _check_arguments(low: int, high: int, repeats: int) -> None:
+    """Reject sizes and repeat counts the timing checks cannot use."""
+    if low < 1 or repeats < 1:
+        msg = f"size ({low}) and repeats ({repeats}) must be at least 1"
+        raise ValueError(msg)
+    if high <= low:
+        msg = f"the second size ({high}) must be larger than the first ({low})"
+        raise ValueError(msg)
+
+
+def assert_scales_linearly(
+    build: Callable[[int], T],
+    run: Callable[[T], object],
+    *,
+    small: int,
+    large: int,
+    repeats: int = _REPEATS,
+    timer: Callable[[], float] = time.process_time,
+) -> None:
+    """Assert that the time of ``run`` grows no faster than roughly linearly.
+
+    Time the same call on inputs of two sizes. Linear work takes
+    ``large / small`` times as long, quadratic work takes its square, and
+    the check fails between the two (``_MAX_GROWTH_EXPONENT``). Comparing
+    two sizes needs no baseline of a different workload, and a constant
+    factor per unit of input cancels out. A fixed cost does not cancel: it
+    loosens the check, so keep it small. Inputs are built before timing, so
+    building them is not part of the measure. The time is CPU time and each
+    size keeps the fastest of ``repeats`` runs, so a busy machine does not
+    fail the check. A size or ``repeats`` below 1, or a ``large`` that is not
+    larger than ``small``, raises ``ValueError``.
+
+    :param build: Build the input for a size.
+    :param run: The call to time, given the input.
+    :param small: The smaller input size.
+    :param large: The larger input size.
+    :param repeats: How many times to run each size.
+    :param timer: The clock, in seconds. Tests of this helper pass a fake.
+    """
+    _check_arguments(small, large, repeats)
+    small_time = _fastest_seconds(run, build(small), repeats, timer)
+    large_time = _fastest_seconds(run, build(large), repeats, timer)
+    bound = small_time * (large / small) ** _MAX_GROWTH_EXPONENT + _timer_floor()
+    assert large_time < bound, (
+        f"time grew from {small_time:.4f}s at {small} to {large_time:.4f}s at "
+        f"{large}, more than the bound of {bound:.4f}s for linear growth"
+    )
+
+
+def assert_cost_independent_of_depth(
+    build: Callable[[int], T],
+    run: Callable[[T], object],
+    *,
+    shallow: int,
+    deep: int,
+    max_ratio: float = _MAX_DEPTH_COST_RATIO,
+    timer: Callable[[], float] = time.process_time,
+) -> None:
+    """Assert that ``run`` costs about the same on shallow and deep inputs.
+
+    ``build(depth)`` must make inputs with the same number of tags at every
+    depth. Growth in the input size cannot show work that scales with the
+    nesting cap, because the depth stops growing there. This check does:
+    work per tag that scans a stack ``deep`` levels high costs about
+    ``deep / shallow`` times as much as one that scans ``shallow`` levels.
+    The bound leaves room for ordinary differences in constant factors. A
+    depth below 1, or a ``deep`` that is not larger than ``shallow``, raises
+    ``ValueError``.
+
+    :param build: Build the input for a depth.
+    :param run: The call to time, given the input.
+    :param shallow: The smaller depth.
+    :param deep: The larger depth.
+    :param max_ratio: How many times as long the deep input may take.
+    :param timer: The clock, in seconds. Tests of this helper pass a fake.
+    """
+    _check_arguments(shallow, deep, _REPEATS)
+    shallow_time = _fastest_seconds(run, build(shallow), _REPEATS, timer)
+    deep_time = _fastest_seconds(run, build(deep), _REPEATS, timer)
+    bound = shallow_time * max_ratio + _timer_floor()
+    assert deep_time < bound, (
+        f"time grew from {shallow_time:.4f}s at depth {shallow} to "
+        f"{deep_time:.4f}s at depth {deep}, more than the bound of {bound:.4f}s"
+    )
 
 
 def read_fixture(profile: str, name: str, ext: str) -> str:
