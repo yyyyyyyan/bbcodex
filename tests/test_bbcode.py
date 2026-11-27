@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,7 @@ import pytest
 import bbcodex
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 from bbcodex import (
@@ -25,6 +27,7 @@ from bbcodex import (
     UnknownTagError,
     ValidationIssue,
 )
+from bbcodex.parser import MAX_NESTING_DEPTH
 
 
 class TestReExports:
@@ -757,3 +760,156 @@ class TestRoles:
         """Accept ``[highlight]`` under every preset, not only obsidian."""
         bb = BBCode(preset=preset, unknown_tags="error")
         assert bb.validate("[highlight]x[/highlight]") == []
+
+
+def _seconds(call: Callable[[], object]) -> float:
+    """Return how long ``call`` takes, in seconds.
+
+    :param call: The call to time.
+    :returns: The elapsed wall-clock time.
+    """
+    start = time.perf_counter()
+    call()
+    return time.perf_counter() - start
+
+
+class TestDeepNesting:
+    """Handle input nested far beyond Python's recursion limit."""
+
+    _CAP = MAX_NESTING_DEPTH
+
+    @pytest.fixture
+    def bb(self) -> BBCode:
+        """Build a BBCode with the default profile."""
+        return BBCode()
+
+    def test_convert_at_cap(self, bb: BBCode) -> None:
+        """Render every level up to the nesting cap as tags."""
+        n = self._CAP
+        result = bb.convert("[b]" * n + "x" + "[/b]" * n)
+        assert result == "**" * n + "x" + "**" * n
+
+    def test_convert_past_cap_keeps_excess_as_text(self, bb: BBCode) -> None:
+        """Keep tags past the cap, and their closing tags, as text."""
+        cap, extra = self._CAP, 9_000
+        n = cap + extra
+        result = bb.convert("[b]" * n + "x" + "[/b]" * n)
+        assert result == "**" * cap + "[b]" * extra + "x" + "[/b]" * extra + "**" * cap
+
+    def test_convert_unclosed_past_cap(self, bb: BBCode) -> None:
+        """Convert 10,000 unclosed tags without error."""
+        cap, extra = self._CAP, 9_000
+        result = bb.convert("[b]" * (cap + extra) + "x")
+        assert result == "**" * cap + "[b]" * extra + "x" + "**" * cap
+
+    def test_convert_nested_quotes_past_cap(self, bb: BBCode) -> None:
+        """Convert quotes nested 10,000 levels deep."""
+        cap, extra = self._CAP, 9_000
+        n = cap + extra
+        result = bb.convert("[quote]" * n + "x" + "[/quote]" * n)
+        assert result == "> " * cap + "[quote]" * extra + "x" + "[/quote]" * extra
+
+    def test_fix_unclosed_past_cap(self, bb: BBCode) -> None:
+        """Close every unclosed tag, including those past the cap."""
+        n = 10_000
+        result = bb.fix("[b]" * n + "x")
+        assert result == "[b]" * n + "x" + "[/b]" * n
+
+    def test_fix_round_trips_deep_valid_input(self, bb: BBCode) -> None:
+        """Leave valid input past the cap unchanged."""
+        n = 10_000
+        source = "[b]" * n + "x" + "[/b]" * n
+        assert bb.fix(source) == source
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("[b]" * 10_000 + "x", id="unclosed"),
+            pytest.param("[b]" * 100 + "[i][u]x", id="unclosed-mixed"),
+            pytest.param("[b]" * 10_000 + "x" + "[/b]" * 50, id="partly-closed"),
+        ],
+    )
+    def test_fix_is_idempotent_past_cap(self, bb: BBCode, source: str) -> None:
+        """Leave the output of ``fix`` unchanged by a second ``fix``."""
+        fixed = bb.fix(source)
+        assert bb.fix(fixed) == fixed
+        messages = {issue.message for issue in bb.validate(fixed)}
+        assert messages == {f"Nesting deeper than {self._CAP} levels; tag kept as text"}
+
+    def test_validate_reports_cap_once_for_siblings(self, bb: BBCode) -> None:
+        """Report the cap once for many sibling tags past it."""
+        cap = self._CAP
+        issues = bb.validate("[b]" * cap + "[i][/i]" * 1_000 + "[/b]" * cap)
+        assert len(issues) == 1
+
+    def test_deep_quotes_with_large_content_stay_small(self, bb: BBCode) -> None:
+        """Bound the output of large content inside quotes nested past the cap.
+
+        Each quote level prefixes every line with ``> ``, so the output
+        grows with depth times content. At 100 levels, 10,000 lines give
+        about 2 MB; at 1,000 levels they gave 20 MB.
+        """
+        lines = 10_000
+        depth = 150
+        source = "[quote]" * depth + "a\n" * lines + "[/quote]" * depth
+        result = bb.convert(source)
+        assert len(result) < lines * (2 * 100 + 10)
+
+    def test_validate_reports_cap_once(self, bb: BBCode) -> None:
+        """Report the cap once, at the first tag past it."""
+        cap, n = self._CAP, 10_000
+        issues = bb.validate("[b]" * n + "x" + "[/b]" * n)
+        assert issues == [
+            ValidationIssue(
+                "b",
+                f"Nesting deeper than {cap} levels; tag kept as text",
+                cap * len("[b]"),
+            )
+        ]
+
+    def test_strict_validate_deep_input(self) -> None:
+        """Check unknown tags in deep input without recursion errors."""
+        bb = BBCode(unknown_tags="error")
+        n = self._CAP - 1
+        issues = bb.validate("[zz]" * n + "x" + "[/zz]" * n)
+        assert len(issues) == n
+        assert {issue.message for issue in issues} == {"Unknown tag"}
+
+    def test_strict_validate_past_cap(self) -> None:
+        """Validate 100,000 nested known tags with unknown tags as errors."""
+        bb = BBCode(unknown_tags="error")
+        n = 100_000
+        issues = bb.validate("[b]" * n + "x" + "[/b]" * n)
+        assert len(issues) == 1
+
+    @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("[b]" * 20_000 + "x" + "[/b]" * 20_000, id="nested"),
+            pytest.param("[b]" * 40_000 + "x", id="unclosed"),
+            pytest.param(
+                "[b]" * MAX_NESTING_DEPTH + "[/i]" * 39_000, id="orphan-closes"
+            ),
+            pytest.param("[b]" * 20_000 + "[/i]" * 20_000, id="overflow-misses"),
+            pytest.param("[color][/color]" * 20_000, id="empty-siblings"),
+        ],
+    )
+    def test_time_is_linear(self, bb: BBCode, operation: str, source: str) -> None:
+        """Process 40,000 hostile tags in time close to flat input.
+
+        Flat input with the same number of tags sets the baseline, so the
+        bound holds on slow machines; quadratic work takes several times
+        as long at this size.
+        """
+        flat = "[b]x[/b]" * (source.count("[") // 2)
+        method = getattr(bb, operation)
+        baseline = _seconds(lambda: method(flat))
+        assert _seconds(lambda: method(source)) < 3 * baseline + 0.5
+
+    def test_convert_100k_nesting_is_linear(self, bb: BBCode) -> None:
+        """Convert 100,000 nested tags in time close to flat input."""
+        n = 100_000
+        baseline = _seconds(lambda: bb.convert("[b]x[/b]" * n))
+        nested = _seconds(lambda: bb.convert("[b]" * n + "x" + "[/b]" * n))
+        assert nested < 3 * baseline + 0.5

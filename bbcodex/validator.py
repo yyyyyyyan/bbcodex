@@ -76,7 +76,8 @@ def fix(
     Parse the text with error recovery and re-emit a corrected version.
     Unclosed tags are closed and misnested tags are reordered. Orphan
     closing tags are preserved as literal text (the parser treats them
-    as plain text, so they round-trip faithfully).
+    as plain text, so they round-trip faithfully). Unclosed tags past the
+    nesting cap are closed too, so fixing the output again changes nothing.
 
     .. note::
 
@@ -89,7 +90,12 @@ def fix(
     :param raw_tags: Tag names whose content should not be parsed as BBCode.
     :returns: The fixed BBCode text.
     """
-    ast = parse(text, self_closing_tags=self_closing_tags, raw_tags=raw_tags)
+    ast = parse(
+        text,
+        self_closing_tags=self_closing_tags,
+        raw_tags=raw_tags,
+        close_text_tags=True,
+    )
     return emit_bbcode(ast)
 
 
@@ -100,13 +106,19 @@ def _check_unknown_tags(
 ) -> None:
     """Walk the AST and report tags not in the known tag set.
 
+    The walk uses an explicit stack, so deeply nested input does not
+    exhaust Python's recursion limit. Issues are appended in walk order;
+    the caller sorts them by position.
+
     :param nodes: The AST nodes to check.
     :param tags: Known tag definitions (keys are tag names).
     :param issues: The issues list to append to (mutated in place).
     """
-    for node in nodes:
+    stack = list(nodes)
+    while stack:
+        node = stack.pop()
         if isinstance(node, TextNode):
             continue
         if node.name not in tags:
             issues.append(ValidationIssue(node.name, "Unknown tag", node.position))
-        _check_unknown_tags(node.children, tags, issues)
+        stack.extend(node.children)

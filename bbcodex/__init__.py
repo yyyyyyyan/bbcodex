@@ -258,6 +258,12 @@ class BBCode:
         and transform the AST into Markdown using the configured tag
         definitions.
 
+        Nesting is capped at 100 levels (``MAX_NESTING_DEPTH`` in
+        ``bbcodex.parser``). An opening tag nested deeper, and the closing
+        tag that matches it, appear in the output as written; they are
+        text, so ``unknown_tags`` does not apply to them. The cap bounds
+        how much work and output deep nesting can cause.
+
         :param text: The BBCode source text.
         :returns: The converted Markdown text.
         """
@@ -273,7 +279,9 @@ class BBCode:
         """Validate BBCode text and return a list of issues.
 
         Check for structural issues (unclosed tags, mismatched nesting)
-        and optionally unknown tags.
+        and optionally unknown tags. Nesting past 100 levels is reported
+        at the first tag past the cap, and again only after the nesting
+        has dropped below it; see ``convert()``.
 
         :param text: The BBCode source text.
         :returns: A list of validation issues sorted by position.
@@ -298,7 +306,8 @@ class BBCode:
 
         Parse the text with error recovery and re-emit a corrected
         version. Unclosed tags are closed and misnested tags are
-        reordered.
+        reordered. Tags nested past 100 levels are kept as written, and
+        any of them left unclosed get a closing tag; see ``convert()``.
 
         :param text: The BBCode source text.
         :returns: The fixed BBCode text.

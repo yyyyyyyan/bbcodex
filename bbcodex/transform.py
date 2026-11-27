@@ -10,7 +10,7 @@ from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.exceptions import UnknownTagError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
 UnknownTagStrategy = Literal["passthrough", "strip", "error"]
 
@@ -306,40 +306,74 @@ def transform(
         ``passthrough``, ``strip``, or ``error``.
     :returns: The rendered Markdown text.
     """
-    parts: list[str] = []
-    last_char = ""
-
-    for node in nodes:
-        if isinstance(node, TextNode):
-            parts.append(node.text)
+    stack = [_Frame(iter(nodes), [], None, is_inline=False)]
+    while True:
+        frame = stack[-1]
+        node = next(frame.children, None)
+        if node is None:
+            stack.pop()
+            content = "".join(frame.parts)
+            if frame.tag is None:
+                return content
+            rendered = _render_tag(
+                frame.tag, content, tags, unknown_tags, is_inline=frame.is_inline
+            )
+            if rendered:
+                stack[-1].parts.append(rendered)
+        elif isinstance(node, TextNode):
             if node.text:
-                last_char = node.text[-1]
+                frame.parts.append(node.text)
         elif isinstance(node, TagNode):
-            is_inline = last_char not in ("", "\n")
-            result = _transform_tag(node, tags, unknown_tags, is_inline=is_inline)
-            parts.append(result)
-            if result:
-                last_char = result[-1]
-
-    return "".join(parts)
+            is_inline = _last_char(frame.parts) not in ("", "\n")
+            stack.append(_Frame(iter(node.children), [], node, is_inline=is_inline))
 
 
-def _transform_tag(
+@dataclass(frozen=True, slots=True)
+class _Frame:
+    """Hold one level of the explicit stack that ``transform`` walks.
+
+    The stack replaces recursion, so input nested thousands of levels
+    deep does not exhaust Python's recursion limit.
+
+    :param children: Iterator over the nodes still to render at this level.
+    :param parts: Non-empty rendered output of the nodes already visited.
+    :param tag: The tag whose children this level renders, or ``None``
+        for the top level.
+    :param is_inline: Whether ``tag`` appears in inline context.
+    """
+
+    children: Iterator[Node]
+    parts: list[str]
+    tag: TagNode | None
+    is_inline: bool
+
+
+def _last_char(parts: list[str]) -> str:
+    """Return the last character of the rendered parts, or ``""``.
+
+    :param parts: Non-empty rendered output so far.
+    :returns: The last character of the last part.
+    """
+    return parts[-1][-1] if parts else ""
+
+
+def _render_tag(
     node: TagNode,
+    content: str,
     tags: dict[str, TagDef],
     unknown_tags: UnknownTagStrategy,
     *,
     is_inline: bool = False,
 ) -> str:
-    """Transform a single tag node into Markdown.
+    """Render a single tag node into Markdown from its rendered content.
 
-    :param node: The tag node to transform.
+    :param node: The tag node to render.
+    :param content: The rendered Markdown of the node's children.
     :param tags: Tag definitions.
     :param unknown_tags: How to handle unknown tags.
     :param is_inline: Whether the tag appears in inline context.
     :returns: The rendered Markdown text for this tag.
     """
-    content = transform(node.children, tags, unknown_tags)
     tag_def = tags.get(node.name)
 
     if tag_def is not None:

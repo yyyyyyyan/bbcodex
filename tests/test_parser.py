@@ -1,7 +1,14 @@
 """Test BBCode tokenizer and parser."""
 
-from bbcodex.ast import TagNode, TextNode
-from bbcodex.parser import _tokenize, parse, Token, TokenKind
+from bbcodex.ast import Node, TagNode, TextNode
+from bbcodex.parser import (
+    _tokenize,
+    MAX_NESTING_DEPTH,
+    parse,
+    RecoveryInfo,
+    Token,
+    TokenKind,
+)
 
 
 class TestTokenizerPlainText:
@@ -641,3 +648,90 @@ class TestParseRawTags:
         assert result == (
             TagNode("php", None, (TextNode("[MP3 / 320]", 5),), position=0),
         )
+
+
+def _depth(nodes: tuple[Node, ...]) -> int:
+    """Return how many tag levels deep the first branch of ``nodes`` goes.
+
+    :param nodes: Parsed nodes.
+    :returns: The number of nested tag levels along the first tag child.
+    """
+    depth = 0
+    while True:
+        tags = [node for node in nodes if isinstance(node, TagNode)]
+        if not tags:
+            return depth
+        depth += 1
+        nodes = tags[0].children
+
+
+class TestNestingCap:
+    """Keep opening tags past ``MAX_NESTING_DEPTH`` as text."""
+
+    def test_at_cap_builds_every_level(self) -> None:
+        """Build tags for every level up to the cap."""
+        n = MAX_NESTING_DEPTH
+        assert _depth(parse("[b]" * n + "x" + "[/b]" * n)) == n
+
+    def test_past_cap_keeps_source_text(self) -> None:
+        """Keep the excess opening and closing tags as their source text."""
+        n = MAX_NESTING_DEPTH
+        nodes = parse("[b]" * n + "[B=Big]x[/B]" + "[/b]" * n)
+        assert _depth(nodes) == n
+        innermost = nodes[0]
+        for _ in range(n - 1):
+            assert isinstance(innermost, TagNode)
+            innermost = innermost.children[0]
+        assert isinstance(innermost, TagNode)
+        texts = [
+            child.text for child in innermost.children if isinstance(child, TextNode)
+        ]
+        assert texts == ["[B=Big]", "x", "[/B]"]
+
+    def test_recovery_reported_once_per_crossing(self) -> None:
+        """Report the cap once each time nesting crosses it."""
+        n = MAX_NESTING_DEPTH
+        events: list[RecoveryInfo] = []
+        deep = "[b]" * (n + 2) + "x" + "[/b]" * (n + 2)
+        parse(deep + deep, on_recovery=events.append)
+        assert [event.position for event in events] == [n * 3, len(deep) + n * 3]
+
+    def test_recovery_not_repeated_for_siblings(self) -> None:
+        """Report the cap once while the nesting stays at the cap."""
+        n = MAX_NESTING_DEPTH
+        events: list[RecoveryInfo] = []
+        parse("[b]" * n + "[i][/i]" * 50 + "[/b]" * n, on_recovery=events.append)
+        assert len(events) == 1
+
+    def test_close_text_tags_closes_unclosed_overflow(self) -> None:
+        """Add text closing tags for unclosed tags past the cap."""
+        n = MAX_NESTING_DEPTH
+        source = "[b]" * n + "[i][u]x"
+        nodes = parse(source, close_text_tags=True)
+        innermost = nodes[0]
+        for _ in range(n - 1):
+            assert isinstance(innermost, TagNode)
+            innermost = innermost.children[0]
+        assert isinstance(innermost, TagNode)
+        texts = [
+            child.text for child in innermost.children if isinstance(child, TextNode)
+        ]
+        assert texts == ["[i]", "[u]", "x", "[/u]", "[/i]"]
+
+    def test_overflow_close_after_stack_empties(self) -> None:
+        """Treat a closing tag as an orphan once its text opening tag is closed over."""
+        n = MAX_NESTING_DEPTH
+        events: list[RecoveryInfo] = []
+        source = "[b]" * n + "[i]" + "[/b]" * n + "[/i]"
+        nodes = parse(source, on_recovery=events.append)
+        assert nodes[-1] == TextNode("[/i]", len(source) - len("[/i]"))
+        assert [event.message for event in events][-1] == "Orphan closing tag"
+
+    def test_close_drops_text_tags_opened_inside(self) -> None:
+        """Drop text tags opened inside a text tag when it closes."""
+        n = MAX_NESTING_DEPTH
+        source = "[b]" * n + "[i][u]x[/i][/u]" + "[/b]" * n
+        events: list[RecoveryInfo] = []
+        nodes = parse(source, on_recovery=events.append)
+        assert _depth(nodes) == n
+        assert [event.message for event in events][-1] == "Orphan closing tag"

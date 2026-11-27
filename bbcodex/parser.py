@@ -8,14 +8,23 @@ stack-based parser with lenient error recovery.
 from __future__ import annotations
 
 import re
+from collections import Counter
 from dataclasses import dataclass, field
 from enum import Enum
-from typing import TYPE_CHECKING
+from typing import SupportsIndex, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+MAX_NESTING_DEPTH = 100
+"""Deepest tag nesting the parser builds; deeper opening tags stay text.
+
+Rendering copies, and for quotes re-prefixes, each level's content into
+its parent, so time and output size grow with depth times content size.
+The cap bounds that factor, and real posts never nest this deep.
+"""
 
 _TAG_RE = re.compile(
     r"\[(?P<close>/)?(?P<name>[a-zA-Z0-9*#]+)"
@@ -61,6 +70,38 @@ class _StackEntry:
     attr: str | None
     position: int
     children: list[Node] = field(default_factory=list)
+
+
+class _OpenTags(list[_StackEntry]):
+    """Hold the parser stack of open tags and count them by name.
+
+    The counts let ``_find_matching_open`` reject a closing tag that
+    matches no open tag in constant time instead of scanning the stack.
+    """
+
+    __slots__ = ("counts",)
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.counts: Counter[str] = Counter()
+
+    def append(self, entry: _StackEntry) -> None:
+        """Push an open tag.
+
+        :param entry: The open tag.
+        """
+        super().append(entry)
+        self.counts[entry.name] += 1
+
+    def pop(self, index: SupportsIndex = -1) -> _StackEntry:
+        """Pop an open tag.
+
+        :param index: Position of the tag to pop (default: the top).
+        :returns: The popped tag.
+        """
+        entry = super().pop(index)
+        self.counts[entry.name] -= 1
+        return entry
 
 
 @dataclass(frozen=True, slots=True)
@@ -185,7 +226,7 @@ def _pop_as_tag(stack: list[_StackEntry]) -> TagNode:
 
 
 def _find_matching_open(
-    stack: list[_StackEntry],
+    stack: _OpenTags,
     name: str,
 ) -> int | None:
     """Find the index of the innermost matching open tag on the stack.
@@ -194,6 +235,8 @@ def _find_matching_open(
     :param name: The tag name to match (lowercase).
     :returns: The stack index of the match, or ``None`` if not found.
     """
+    if not stack.counts[name]:
+        return None
     for i in range(len(stack) - 1, -1, -1):
         if stack[i].name == name:
             return i
@@ -241,10 +284,10 @@ def _notify_mismatched(
 def _handle_close_token(
     token: Token,
     text: str,
-    stack: list[_StackEntry],
+    stack: _OpenTags,
     root: list[Node],
     on_recovery: Callable[[RecoveryInfo], None] | None,
-) -> None:
+) -> bool:
     """Handle a CLOSE token during parsing.
 
     :param token: The close token to process.
@@ -252,6 +295,8 @@ def _handle_close_token(
     :param stack: The current parser stack (mutated in place).
     :param root: The root node list (mutated in place).
     :param on_recovery: Optional callback invoked at each recovery point.
+    :returns: Whether the token closed an open tag (``False`` for an
+        orphan closing tag).
     """
     match_index = _find_matching_open(stack, token.name)
 
@@ -260,12 +305,14 @@ def _handle_close_token(
             on_recovery(RecoveryInfo(token.name, "Orphan closing tag", token.position))
         raw = text[token.position : token.position + len(token.name) + 3]
         _current_children(stack, root).append(TextNode(raw, token.position))
-    else:
-        if on_recovery is not None:
-            _notify_mismatched(stack, match_index, on_recovery)
-        _auto_close_above(stack, match_index, root)
-        tag = _pop_as_tag(stack)
-        _current_children(stack, root).append(tag)
+        return False
+
+    if on_recovery is not None:
+        _notify_mismatched(stack, match_index, on_recovery)
+    _auto_close_above(stack, match_index, root)
+    tag = _pop_as_tag(stack)
+    _current_children(stack, root).append(tag)
+    return True
 
 
 def _drain_stack(
@@ -291,32 +338,121 @@ def _drain_stack(
             _current_children(stack, root).append(tag)
 
 
+@dataclass(slots=True)
+class _Overflow:
+    """Keep opening tags past ``MAX_NESTING_DEPTH`` and their closing tags as text.
+
+    :param names: Names of the opening tags kept as text, outermost first.
+    :param counts: How many times each name occurs in ``names``, so a
+        closing tag that matches none of them is rejected in constant time.
+    :param reported: Whether the cap was reported since the nesting last
+        dropped below it.
+    """
+
+    names: list[str] = field(default_factory=list)
+    counts: Counter[str] = field(default_factory=Counter)
+    reported: bool = False
+
+    def open_as_text(
+        self,
+        token: Token,
+        text: str,
+        on_recovery: Callable[[RecoveryInfo], None] | None,
+    ) -> TextNode:
+        """Record an opening tag past the cap and return it as text.
+
+        :param token: The opening tag token.
+        :param text: The full source text.
+        :param on_recovery: Optional callback, called when the nesting first
+            goes past the cap.
+        :returns: The tag's original source as a ``TextNode``.
+        """
+        if not self.reported and on_recovery is not None:
+            self.reported = True
+            on_recovery(
+                RecoveryInfo(
+                    token.name,
+                    f"Nesting deeper than {MAX_NESTING_DEPTH} levels; tag kept as text",
+                    token.position,
+                )
+            )
+        self.names.append(token.name)
+        self.counts[token.name] += 1
+        match = _TAG_RE.match(text, token.position)
+        raw = match.group() if match else f"[{token.name}]"
+        return TextNode(raw, token.position)
+
+    def close_as_text(self, token: Token, text: str) -> TextNode | None:
+        """Return a closing tag as text if it matches a recorded opening tag.
+
+        Tags recorded after the match are dropped, as a closing tag closes
+        the tags opened inside it.
+
+        :param token: The closing tag token.
+        :param text: The full source text.
+        :returns: The tag's original source as a ``TextNode``, or ``None``
+            if no recorded tag matches.
+        """
+        if not self.counts[token.name]:
+            return None
+        while True:
+            name = self.names.pop()
+            self.counts[name] -= 1
+            if name == token.name:
+                break
+        raw = text[token.position : token.position + len(token.name) + 3]
+        return TextNode(raw, token.position)
+
+    def clear(self) -> None:
+        """Forget every recorded tag, as the nesting dropped below the cap."""
+        self.names.clear()
+        self.counts.clear()
+        self.reported = False
+
+    def closing_tags(self, position: int) -> list[TextNode]:
+        """Return text closing tags for the recorded tags still open.
+
+        :param position: Source offset to give the closing tags.
+        :returns: ``[/name]`` text nodes, innermost tag first.
+        """
+        return [TextNode(f"[/{name}]", position) for name in reversed(self.names)]
+
+
 def parse(
     text: str,
     self_closing_tags: set[str] | None = None,
     on_recovery: Callable[[RecoveryInfo], None] | None = None,
     raw_tags: set[str] | None = None,
+    *,
+    close_text_tags: bool = False,
 ) -> tuple[Node, ...]:
     """Parse BBCode text into an AST.
 
     Orphan close tags (no matching open tag) are preserved as ``TextNode``
     using the original source substring to keep the user's exact input.
 
+    Nesting is capped at ``MAX_NESTING_DEPTH`` levels. A deeper opening
+    tag, and the closing tag that matches it, are kept as text using
+    their original source substrings. ``on_recovery`` is called once each
+    time the nesting goes past the cap, and again only after it has
+    dropped below the cap.
+
     :param text: The BBCode source text.
     :param self_closing_tags: Tag names that are self-closing (e.g. ``{"hr", "*"}``).
     :param on_recovery: Optional callback invoked at each recovery point.
     :param raw_tags: Tag names whose content should not be parsed as BBCode.
+    :param close_text_tags: Add text closing tags for opening tags past the
+        cap that are never closed, so the result re-parses with every
+        real closing tag matching a real tag.
     :returns: A tuple of top-level AST nodes.
     """
-    if self_closing_tags is None:
-        self_closing_tags = set()
-    else:
-        self_closing_tags = {tag.lower() for tag in self_closing_tags}
+    self_closing_tags = {tag.lower() for tag in self_closing_tags or ()}
 
     tokens = _tokenize(text, raw_tags)
 
-    stack: list[_StackEntry] = []
+    stack = _OpenTags()
     root: list[Node] = []
+    overflow = _Overflow()
 
     for token in tokens:
         match token.kind:
@@ -336,12 +472,21 @@ def parse(
                             position=token.position,
                         )
                     )
+                elif len(stack) >= MAX_NESTING_DEPTH:
+                    _current_children(stack, root).append(
+                        overflow.open_as_text(token, text, on_recovery)
+                    )
                 else:
                     stack.append(_StackEntry(token.name, token.attr, token.position))
 
             case TokenKind.CLOSE:
-                _handle_close_token(token, text, stack, root, on_recovery)
+                kept = overflow.close_as_text(token, text)
+                if kept is not None:
+                    _current_children(stack, root).append(kept)
+                elif _handle_close_token(token, text, stack, root, on_recovery):
+                    overflow.clear()
 
+    if close_text_tags:
+        _current_children(stack, root).extend(overflow.closing_tags(len(text)))
     _drain_stack(stack, root, on_recovery)
-
     return tuple(root)

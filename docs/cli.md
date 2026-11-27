@@ -12,6 +12,8 @@ All commands support `-h` / `--help` for usage information.
 
 Convert BBCode to Markdown.
 
+Tags nested more than 100 levels deep are kept as written, together with their closing tags. `validate` reports the first such tag, and `fix` closes any of them left open.
+
 ```bash
 bbcodex convert [FILE] [OPTIONS]
 ```
