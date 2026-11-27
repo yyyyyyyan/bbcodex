@@ -21,9 +21,7 @@ fonted
 `inline_code`
 
 ```
-
 preformatted
-
 ```
 
 <table>

@@ -36,10 +36,6 @@ replace = "#### {1}\n"
 [tags.hide]
 role = "spoiler"
 
-[tags.pre]
-role = "preformatted"
-raw = true
-
 [tags.plain]
 template = "{content}"
 raw = true

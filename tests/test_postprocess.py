@@ -56,6 +56,19 @@ class TestNormalizeBlockSpacing:
         result = normalize_block_spacing(text)
         assert result == "> line 1\n> line 2\n> line 3"
 
+    def test_empty_quote_line_stays_inside_the_blockquote(self) -> None:
+        """Keep a bare ``>`` line between quote lines with no blank line around it."""
+        text = "> [!NOTE]\n>\n> body"
+        assert normalize_block_spacing(text) == text
+
+    def test_bare_quote_line_gets_blank_line_before_a_paragraph(self) -> None:
+        """Separate a quote that ends in a bare ``>`` line from the next paragraph."""
+        assert normalize_block_spacing(">\n> a\n>\ntext") == ">\n> a\n>\n\ntext"
+
+    def test_bare_quote_line_gets_blank_line_after_a_paragraph(self) -> None:
+        """Separate a paragraph from a quote that starts with a bare ``>`` line."""
+        assert normalize_block_spacing("text\n>\n> a") == "text\n\n>\n> a"
+
     def test_html_block_gets_blank_lines(self) -> None:
         """Insert blank lines around HTML detail blocks."""
         text = "paragraph\n<details>\ncontent\n</details>\nparagraph"

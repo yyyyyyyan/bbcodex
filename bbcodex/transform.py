@@ -19,6 +19,16 @@ _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
 _TEMPLATE_PLACEHOLDER_RE = re.compile(r"\{(content|attr(?:\.([^}]+))?)\}")
 _GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)\}")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
+_FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
+MIN_FENCE_LENGTH = 3
+"""Shortest run of backticks or tildes that makes a Markdown code fence."""
+
+_FENCE_RUN_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
+_TEMPLATE_FENCE_RE = re.compile(
+    r"^(?P<indent>(?:[ ]{0,3}(?:>[ ]?|[-*+][ ]|\d+[.)][ ]))*[ ]{0,3})"
+    rf"(?P<fence>`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})(?P<rest>[^\n]*)$",
+    re.MULTILINE,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -30,6 +40,8 @@ class TagDef:
     preset renders; only ``raw`` and ``self_closing`` may be set
     alongside it.
     Template mode uses ``{content}`` and ``{attr}`` placeholders.
+    A template line that holds only a code fence is lengthened past any run
+    of the same character in the content or the attribute.
     Templates can also use ``{attr.0}`` (positional value) or ``{attr.KEY}``
     (named pair value) to access structured parts of the attribute string.
     Regex mode uses ``{1}``, ``{2}``, etc. for capture groups.
@@ -56,6 +68,9 @@ class TagDef:
         multi-line content independently, since every line becomes its own
         paragraph in the output. Takes priority over ``template_block``.
     :param raw: When ``True``, the tag's content is not parsed as BBCode.
+        When the template puts ``{content}`` on its own lines, as a fence
+        does, one newline after the opening tag and one before the
+        closing tag are dropped.
         The tokenizer treats everything between the open and close tag as
         literal text. Useful for code blocks (``[code]``, ``[php]``).
     :param role: Semantic construct this tag renders as (e.g.
@@ -403,12 +418,39 @@ def _render_tag(
                     return _distribute_across_lines(base, content, node.attr)
                 return _distribute_across_paragraphs(base, content, node.attr)
 
-        if tag_def.content_prefix is not None:
-            content = _apply_prefix(content, tag_def.content_prefix)
+        if tag_def.raw and "\n{content}\n" in selected:
+            content = _FRAMING_NEWLINE_RE.sub("", content)
 
-        return _substitute(selected, content, node.attr)
+        if tag_def.content_prefix is not None:
+            content = _apply_prefix(content.strip("\n"), tag_def.content_prefix)
+
+        fenced = _lengthen_fences(selected, content, node.attr)
+        rendered = _substitute(fenced, content, node.attr)
+        if tag_def.content_prefix is not None and not is_inline:
+            rendered += "\n\n"
+        return rendered
 
     return _handle_unknown(node, content, unknown_tags)
+
+
+def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
+    """Lengthen the template's code fences past any run of their character."""
+    scanned = content if attr is None else f"{content}\n{attr}"
+    longest = {"`": 0, "~": 0}
+    for run in _FENCE_RUN_RE.findall(scanned):
+        longest[run[0]] = max(longest[run[0]], len(run))
+
+    def lengthen(m: re.Match[str]) -> str:
+        fence = m.group("fence")
+        rest = m.group("rest")
+        if "{content}" in rest or (fence[0] == "`" and "`" in rest):
+            return m.group()
+        if not longest[fence[0]]:
+            return m.group()
+        length = max(len(fence), longest[fence[0]] + 1)
+        return f"{m.group('indent')}{fence[0] * length}{rest}"
+
+    return _TEMPLATE_FENCE_RE.sub(lengthen, template)
 
 
 def _distribute_across_lines(

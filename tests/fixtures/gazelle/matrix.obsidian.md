@@ -44,6 +44,7 @@
 
 > [!info]- Spoiler
 > hidden content
+
 > [!info]- Click me
 > hidden content
 

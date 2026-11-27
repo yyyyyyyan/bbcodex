@@ -37,9 +37,7 @@ $$E = mc^2$$
 `inline_code`
 
 ```
-
 preformatted
-
 ```
 
 - item one

@@ -53,11 +53,6 @@ template = "{content}"
 [tags.spoiler]
 role = "spoiler"
 
-# Pre (code block)
-[tags.pre]
-role = "preformatted"
-raw = true
-
 # Lists (wrapper-based [list]...[/list]) — regex
 [tags.list_unordered]
 pattern = '\[list\]\s*([\s\S]*?)\[/list\]'

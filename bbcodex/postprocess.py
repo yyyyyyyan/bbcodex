@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import re
 
+from bbcodex.transform import MIN_FENCE_LENGTH
+
 _HEADING_RE = re.compile(r"^#{1,6} ")
-_FENCED_RE = re.compile(r"^(`{3,}|~{3,})")
-_BLOCKQUOTE_RE = re.compile(r"^> ")
+_FENCED_RE = re.compile(rf"^(`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})")
+_BLOCKQUOTE_RE = re.compile(r"^>( |$)")
 _HTML_BLOCK_RE = re.compile(r"^</?(?:details|summary)\b")  # converter-emitted only
 _UNORDERED_LIST_RE = re.compile(r"^- ")
 _ORDERED_LIST_RE = re.compile(r"^\d+\. ")

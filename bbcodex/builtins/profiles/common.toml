@@ -47,6 +47,7 @@ role = "email"
 
 [tags.pre]
 role = "preformatted"
+raw = true
 
 [tags.note]
 role = "note"

@@ -205,6 +205,8 @@ Available template fields:
 | `template_block` | Content contains one or more newlines |
 | `template_inline` | Content contains no newlines (single-line) |
 
+A template line that holds only a code fence (three or more backticks or tildes, with an optional info string, indentation, `>` or a list marker before it) is lengthened when the content or the attribute holds a run of the same character that is as long. The fence gets one more character than the longest run, so the content cannot close the block early. A line that also holds `{content}`, such as an inline span, is left as written.
+
 **Regex mode** uses `pattern` and `replace` for structural transforms (e.g., lists):
 
 ```toml
@@ -220,7 +222,7 @@ sub_replace = "- {1}\n"
 | Field | Type | Description |
 |-------|------|-------------|
 | `self_closing` | bool | Tag has no closing tag (e.g., `[hr]`) |
-| `raw` | bool | Content is not parsed as BBCode (e.g., `[code]`) |
+| `raw` | bool | Content is not parsed as BBCode (e.g., `[code]`). When the template puts `{content}` on its own lines, as a fence does, one newline after the opening tag and one before the closing tag are dropped |
 | `content_prefix` | string | Prefix for each content line (e.g., `"> "` for blockquotes) |
 | `distribute` | bool | Apply the template to each line of multi-line content separately, since every line becomes its own paragraph in the output |
 

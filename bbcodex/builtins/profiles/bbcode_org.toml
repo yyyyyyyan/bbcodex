@@ -48,10 +48,6 @@ role = "table_cell"
 [tags.th]
 role = "table_header"
 
-[tags.pre]
-role = "preformatted"
-raw = true
-
 # Code with language
 [tags.code]
 role = "code"

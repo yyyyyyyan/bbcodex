@@ -74,7 +74,3 @@ role = "table_cell"
 
 [tags.th]
 role = "table_header"
-
-[tags.pre]
-role = "preformatted"
-raw = true

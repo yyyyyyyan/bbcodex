@@ -34,3 +34,27 @@ hidden
 
 > [!NOTE]
 > Take note of this.
+
+`````
+before
+```
+**kept as typed**
+````
+after
+`````
+
+> first quote
+> with a second line
+>
+> and a second paragraph
+
+> a separate quote
+
+> [!NOTE]
+> a multi-line
+> callout
+
+> a quote after an alert
+
+> [!WARNING]
+> an alert after a quote

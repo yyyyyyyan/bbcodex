@@ -83,19 +83,26 @@ class TestProfilePresetMatrix:
 
 
 class TestPreformattedAndMediaOutput:
-    """Document two outputs that are wrong today, kept out of the matrix samples."""
+    """Pin the output of ``[pre]`` in every built-in profile."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="[pre] adds blank lines inside the fences",
-    )
-    @pytest.mark.parametrize("profile", ["bbcode_org", "gazelle", "phpbb", "unit3d"])
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
     def test_pre_keeps_its_content_verbatim(self, profile: str) -> None:
         """Render ``[pre]`` content between the fences with no extra blank lines."""
         result = BBCode(profile=profile, preset="gfm").convert(
             "[pre]\npreformatted\ntext\n[/pre]"
         )
         assert result == "```\npreformatted\ntext\n```"
+
+    def test_pre_keeps_inner_windows_line_breaks(self) -> None:
+        """Keep line breaks inside ``[pre]`` as written, so the output can mix them."""
+        result = BBCode(profile="phpbb", preset="gfm").convert(
+            "[pre]\r\nA\r\nB\r\n[/pre]"
+        )
+        assert result == "```\nA\r\nB\n```"
+
+
+class TestXenforoMediaOutput:
+    """Pin the XenForo ``[media]`` output that is wrong today."""
 
     @pytest.mark.xfail(
         strict=True,

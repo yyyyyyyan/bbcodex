@@ -206,6 +206,166 @@ class TestCodeTag:
         assert transform(nodes, tags) == "```\nline1\nline2\n```"
 
 
+class TestFenceLength:
+    """Test that a fenced block outlasts every backtick run in its content."""
+
+    _FENCED = TagDef(
+        template="`{content}`", template_block="```{attr}\n{content}\n```", raw=True
+    )
+
+    @pytest.mark.parametrize(
+        ("attr", "content", "expected"),
+        [
+            pytest.param(None, "a\nb", "```\na\nb\n```", id="no-backticks"),
+            pytest.param(None, "a\n``\nb", "```\na\n``\nb\n```", id="short-run"),
+            pytest.param(
+                None, "a\n```\nb", "````\na\n```\nb\n````", id="three-backticks"
+            ),
+            pytest.param(
+                None, "a\n````\nb", "`````\na\n````\nb\n`````", id="four-backticks"
+            ),
+            pytest.param(
+                None, "a ``` b\nc", "````\na ``` b\nc\n````", id="inside-a-line"
+            ),
+            pytest.param(
+                "py", "x\n```\ny", "````py\nx\n```\ny\n````", id="info-string"
+            ),
+        ],
+    )
+    def test_fence_is_longer_than_any_backtick_run(
+        self, attr: str | None, content: str, expected: str
+    ) -> None:
+        """Keep the content inside the block, whatever backticks it holds."""
+        nodes = (TagNode("code", attr, (TextNode(content, 6),), position=0),)
+        assert transform(nodes, {"code": self._FENCED}) == expected
+
+    @pytest.mark.parametrize(
+        ("template", "attr", "content", "expected"),
+        [
+            pytest.param(
+                "> ```\n> {content}\n> ```",
+                None,
+                "a\n```\nb",
+                "> ````\n> a\n```\nb\n> ````",
+                id="blockquote",
+            ),
+            pytest.param(
+                "  ```\n{content}\n  ```",
+                None,
+                "a\n```\nb",
+                "  ````\na\n```\nb\n  ````",
+                id="indented",
+            ),
+            pytest.param(
+                "```\n{content}\n  ```",
+                None,
+                "a\n```\nb",
+                "````\na\n```\nb\n  ````",
+                id="indented-closing-only",
+            ),
+            pytest.param(
+                "- ```\n  {content}\n  ```",
+                None,
+                "x ``` y",
+                "- ````\n  x ``` y\n  ````",
+                id="list-item",
+            ),
+            pytest.param(
+                "~~~\n{content}\n~~~",
+                None,
+                "a\n~~~\nb",
+                "~~~~\na\n~~~\nb\n~~~~",
+                id="tilde",
+            ),
+            pytest.param(
+                "~~~\n{content}\n~~~",
+                None,
+                "a\n```\nb",
+                "~~~\na\n```\nb\n~~~",
+                id="tilde-fence-ignores-backticks",
+            ),
+            pytest.param(
+                "```\n{content}\n```",
+                None,
+                "a\n~~~\nb",
+                "```\na\n~~~\nb\n```",
+                id="backtick-fence-ignores-tildes",
+            ),
+            pytest.param(
+                "```{content}```",
+                None,
+                "a ```` b",
+                "```a ```` b```",
+                id="inline-span-is-not-a-fence",
+            ),
+            pytest.param(
+                "```\n{attr}\n{content}\n```",
+                "```",
+                "x",
+                "````\n```\nx\n````",
+                id="attribute-run",
+            ),
+        ],
+    )
+    def test_fence_follows_the_template_shape(
+        self, template: str, attr: str | None, content: str, expected: str
+    ) -> None:
+        """Keep the content in the block for the fence shapes a template can use."""
+        tags = {"c": TagDef(template=template, template_with_attr=template, raw=True)}
+        nodes = (TagNode("c", attr, (TextNode(content, 6),), position=0),)
+        assert transform(nodes, tags) == expected
+
+    def test_inline_code_is_not_a_fence(self) -> None:
+        """Leave a single-line code span alone: it has no fence to lengthen."""
+        nodes = (TagNode("code", None, (TextNode("a```b", 6),), position=0),)
+        assert transform(nodes, {"code": self._FENCED}) == "`a```b`"
+
+
+class TestRawBlockFraming:
+    """Test the newlines that frame the content of a raw fenced block."""
+
+    _FENCED = TagDef(template="```\n{content}\n```", raw=True)
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param(
+                "\nline1\nline2\n", "```\nline1\nline2\n```", id="one-newline"
+            ),
+            pytest.param("\r\nline1\r\n", "```\nline1\n```", id="windows-newline"),
+            pytest.param("\r\nA\r\nB\r\n", "```\nA\r\nB\n```", id="inner-windows"),
+            pytest.param("\n\nline1\n\n", "```\n\nline1\n\n```", id="blank-lines"),
+            pytest.param("line1\nline2", "```\nline1\nline2\n```", id="no-framing"),
+        ],
+    )
+    def test_drops_one_framing_newline_per_side(
+        self, content: str, expected: str
+    ) -> None:
+        """Keep the content between the fences as written, minus the tag-line breaks."""
+        nodes = (TagNode("pre", None, (TextNode(content, 5),), position=0),)
+        assert transform(nodes, {"pre": self._FENCED}) == expected
+
+    def test_drops_the_framing_newlines_before_the_content_prefix(self) -> None:
+        """Keep the prefix off the blank line that the tag line breaks leave."""
+        tags = {
+            "pre": TagDef(template="```\n{content}\n```", raw=True, content_prefix="> ")
+        }
+        nodes = (TagNode("pre", None, (TextNode("\nfoo\n", 5),), position=0),)
+        assert transform(nodes, tags) == "```\n> foo\n```\n\n"
+
+    def test_keeps_the_newlines_of_a_tag_that_is_not_raw(self) -> None:
+        """Only raw tags lose framing newlines; parsed tags keep their input."""
+        tags = {"pre": TagDef(template="```\n{content}\n```")}
+        nodes = (TagNode("pre", None, (TextNode("\nline1\n", 5),), position=0),)
+        assert transform(nodes, tags) == "```\n\nline1\n\n```"
+
+    def test_keeps_the_newlines_of_a_template_without_own_lines(self) -> None:
+        """A raw tag whose template is not a fence passes its content through whole."""
+        tags = {"plain": TagDef(template="{content}", raw=True)}
+        nodes = (TagNode("plain", None, (TextNode("\nline1\n", 7),), position=0),)
+        assert transform(nodes, tags) == "\nline1\n"
+
+
 class TestContentPrefix:
     """Test ``content_prefix`` line prefixing."""
 
@@ -213,19 +373,45 @@ class TestContentPrefix:
         """Apply prefix to single-line content."""
         tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
         nodes = (TagNode("quote", None, (TextNode("text", 7),), position=0),)
-        assert transform(nodes, tags) == "> text"
+        assert transform(nodes, tags) == "> text\n\n"
 
     def test_multiline_prefix(self) -> None:
         """Apply prefix to each line of multi-line content."""
         tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
         nodes = (TagNode("quote", None, (TextNode("line1\nline2", 7),), position=0),)
-        assert transform(nodes, tags) == "> line1\n> line2"
+        assert transform(nodes, tags) == "> line1\n> line2\n\n"
 
     def test_trailing_newline_not_prefixed(self) -> None:
         """Avoid adding a stray prefix to a trailing empty line."""
         tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
         nodes = (TagNode("quote", None, (TextNode("line1\n", 7),), position=0),)
-        assert transform(nodes, tags) == "> line1\n"
+        assert transform(nodes, tags) == "> line1\n\n"
+
+    def test_framing_newlines_do_not_become_empty_quote_lines(self) -> None:
+        """Drop the line breaks around the content, which would be empty ``>`` lines."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TagNode("quote", None, (TextNode("\nline1\n\nline2\n", 7),), position=0),
+        )
+        assert transform(nodes, tags) == "> line1\n> \n> line2\n\n"
+
+    def test_sibling_quotes_are_separated_by_a_blank_line(self) -> None:
+        """End each block quote with a blank line, so two quotes stay two."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TagNode("quote", None, (TextNode("a", 7),), position=0),
+            TagNode("quote", None, (TextNode("b", 20),), position=13),
+        )
+        assert transform(nodes, tags) == "> a\n\n> b\n\n"
+
+    def test_quote_in_the_middle_of_a_line_has_no_block_boundary(self) -> None:
+        """Leave a quote that follows text on the same line without a trailing break."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TextNode("text ", 0),
+            TagNode("quote", None, (TextNode("q", 12),), position=5),
+        )
+        assert transform(nodes, tags) == "text > q"
 
     def test_no_prefix_by_default(self) -> None:
         """Skip prefixing when ``content_prefix`` is ``None``."""
@@ -247,7 +433,7 @@ class TestQuoteTag:
             )
         }
         nodes = (TagNode("quote", None, (TextNode("text", 7),), position=0),)
-        assert transform(nodes, tags) == "> text"
+        assert transform(nodes, tags) == "> text\n\n"
 
     def test_quote_with_attr(self) -> None:
         """Render quote with author attribution."""
@@ -259,7 +445,7 @@ class TestQuoteTag:
             )
         }
         nodes = (TagNode("quote", "Author", (TextNode("text", 14),), position=0),)
-        assert transform(nodes, tags) == "**Author:**\n> text"
+        assert transform(nodes, tags) == "**Author:**\n> text\n\n"
 
 
 class TestRegexTags:
@@ -724,7 +910,7 @@ class TestTemplateInline:
             ),
         }
         nodes = (TagNode("note", None, (TextNode("detail", 10),), position=0),)
-        assert transform(nodes, tags) == "> **Note:**\n> detail"
+        assert transform(nodes, tags) == "> **Note:**\n> detail\n\n"
 
     def test_block_template_used_after_newline(self) -> None:
         """Select block template when tag follows a newline."""
@@ -739,7 +925,7 @@ class TestTemplateInline:
             TextNode("line\n", 0),
             TagNode("note", None, (TextNode("detail", 15),), position=5),
         )
-        assert transform(nodes, tags) == "line\n> **Note:**\n> detail"
+        assert transform(nodes, tags) == "line\n> **Note:**\n> detail\n\n"
 
     def test_block_template_when_content_has_newlines(self) -> None:
         """Select block template when inline content contains newlines."""
