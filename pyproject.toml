@@ -31,6 +31,7 @@ classifiers = [
 Homepage = "https://github.com/yyyyyyyan/bbcodex"
 Source = "https://github.com/yyyyyyyan/bbcodex"
 Issues = "https://github.com/yyyyyyyan/bbcodex/issues"
+Changelog = "https://github.com/yyyyyyyan/bbcodex/blob/main/CHANGELOG.md"
 
 [project.scripts]
 bbcodex = "bbcodex.cli:app"
@@ -48,6 +49,7 @@ include = [
     "/scripts",
     "/docs",
     "/README.md",
+    "/CHANGELOG.md",
     "/CONTRIBUTING.md",
     "/COPYING",
     "/mkdocs.yml",

@@ -53,6 +53,7 @@ nav:
   - Contributing:
       - Contributor guide: contributing.md
       - Writing standard: writing-standard.md
+      - Release bbcodex: releasing.md
 
 markdown_extensions:
   - admonition

@@ -1,4 +1,4 @@
-.PHONY: lint format typecheck test check pre-commit pre-push secrets docs docs-fmt docs-lint docs-serve
+.PHONY: lint format typecheck test check pre-commit pre-push secrets changelog docs docs-fmt docs-lint docs-serve
 
 lint:
 	uv run --locked ruff check bbcodex/ tests/ scripts/
@@ -23,10 +23,14 @@ secrets:
 
 check: pre-commit typecheck test
 
+changelog:
+	@test -n "$(TAG)" || { echo "changelog: set TAG, for example make changelog TAG=v0.1.1" >&2; exit 1; }
+	uvx git-cliff@2.14.2 --unreleased --tag $(TAG) --prepend CHANGELOG.md
+
 docs:
 	uv run --locked --group docs mkdocs build --strict
 
-DOCS_LINT_PATHS = docs/writing-standard.md docs/adr/0009-profiles-map-tags-to-roles.md
+DOCS_LINT_PATHS = docs/writing-standard.md docs/releasing.md docs/adr/0009-profiles-map-tags-to-roles.md
 VALE = .vale/bin/vale
 
 $(VALE): scripts/install_vale.sh

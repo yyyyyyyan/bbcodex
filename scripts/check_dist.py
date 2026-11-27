@@ -25,6 +25,7 @@ REQUIRED_WHEEL_FILES = frozenset({f"{PACKAGE}/py.typed"})
 SDIST_TOP_LEVEL = frozenset(
     {
         ".gitignore",
+        "CHANGELOG.md",
         "COPYING",
         "CONTRIBUTING.md",
         "PKG-INFO",

@@ -26,6 +26,7 @@ UUID_NAME = "3f2b8c1e-9d4a-4b7e-8a61-0c5d2e7f9a10"
 ROOT = "bbcodex-0.1.0"
 TRACKED = {
     ".gitignore",
+    "CHANGELOG.md",
     "COPYING",
     "CONTRIBUTING.md",
     "Makefile",
