@@ -870,7 +870,7 @@ class TestCompletion:
     ) -> None:
         """Return empty list when profile discovery raises OSError."""
 
-        def raise_oserror(dirs: list[Path]) -> dict[str, Path]:
+        def raise_oserror(dirs: list[Path], kind: str) -> dict[str, Path]:
             raise OSError("simulated filesystem error")
 
         monkeypatch.setattr(bbcodex.cli, "_discover_toml_files", raise_oserror)
@@ -883,7 +883,7 @@ class TestCompletion:
     ) -> None:
         """Return empty list when preset discovery raises OSError."""
 
-        def raise_oserror(dirs: list[Path]) -> dict[str, Path]:
+        def raise_oserror(dirs: list[Path], kind: str) -> dict[str, Path]:
             raise OSError("simulated filesystem error")
 
         monkeypatch.setattr(bbcodex.cli, "_discover_toml_files", raise_oserror)

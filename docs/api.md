@@ -7,6 +7,7 @@
         - TagDef
         - BBCodexError
         - CircularLayerError
+        - InvalidNameError
         - PresetNotFoundError
         - ProfileNotFoundError
         - UnknownTagError

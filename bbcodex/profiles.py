@@ -5,6 +5,7 @@ from __future__ import annotations
 import dataclasses
 import importlib.resources
 import tomllib
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -12,6 +13,7 @@ from typing import Any, cast, get_args
 
 from bbcodex.exceptions import (
     CircularLayerError,
+    InvalidNameError,
     PresetNotFoundError,
     ProfileNotFoundError,
 )
@@ -25,6 +27,11 @@ _TEMPLATE_FIELDS = frozenset(
 _REGEX_FIELDS = frozenset({"pattern", "replace", "sub_pattern", "sub_replace"})
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
 _ROLE_FORBIDDEN_FIELDS = _REGEX_FIELDS | {"raw", "role"}
+_FORBIDDEN_NAME_CHARS = frozenset("/\\:")
+_WINDOWS_DEVICE_NAMES = frozenset(
+    {"con", "prn", "aux", "nul"}
+    | {f"{device}{number}" for device in ("com", "lpt") for number in range(1, 10)}
+)
 _TAGS_SECTION = "tags"
 _ROLES_SECTION = "roles"
 
@@ -57,7 +64,8 @@ def load_profile(
 
     Search ``profile_dirs`` in order, with built-in profiles as the last
     fallback. The first match wins for file location; layer resolution then
-    searches all dirs.
+    searches all dirs. A profile name or layer name that is not a plain
+    name raises ``InvalidNameError``.
 
     :param name: Profile name (without ``.toml`` extension).
     :param profile_dirs: Directories to search, in priority order.
@@ -78,9 +86,12 @@ def load_preset(name: str) -> dict[str, TagDef]:
 
     :param name: Preset name (e.g. ``gfm``, ``reddit``).
     :returns: Role definitions keyed by role name.
+    :raises InvalidNameError: If ``name`` is not a plain name.
     :raises PresetNotFoundError: If the preset or one of its layers is
         not found.
     """
+    if not is_valid_name(name):
+        raise InvalidNameError(name, "preset")
     preset_path = _builtin_presets_path() / f"{name}.toml"
     if not preset_path.is_file():
         raise PresetNotFoundError(name)
@@ -161,22 +172,56 @@ def _find_profile_file(name: str, profile_dirs: list[Path]) -> Path:
     :param profile_dirs: Directories to search.
     :returns: Path to the profile TOML file.
     """
-    return _find_toml_file(name, profile_dirs, _builtin_profiles_path())
+    return _find_toml_file(name, profile_dirs, _builtin_profiles_path(), "profile")
+
+
+def is_valid_name(name: str) -> bool:
+    """Report whether ``name`` is a plain profile, preset, or layer name.
+
+    A plain name stays inside the directory it is looked up in. It is not
+    empty, does not start with ``.`` (which rules out ``.`` and ``..``),
+    equals its own final path component, contains no slash, backslash or
+    colon and no control character, and is not a Windows device name such
+    as ``nul``. Letters in any script, digits, ``.``, ``_`` and ``-`` are
+    fine.
+
+    :param name: The name to check.
+    :returns: ``True`` if ``name`` is a plain name.
+    """
+    return (
+        name != ""
+        and not name.startswith(".")
+        and Path(name).name == name
+        and name.split(".", 1)[0].casefold() not in _WINDOWS_DEVICE_NAMES
+        and not any(
+            char in _FORBIDDEN_NAME_CHARS or unicodedata.category(char)[0] == "C"
+            for char in name
+        )
+    )
 
 
 def _find_toml_file(
     name: str,
     search_dirs: list[Path],
     builtin_fallback: Path | None,
+    kind: str,
 ) -> Path:
     """Find a TOML file by name across search directories.
+
+    Reject a name that is not a plain name before it touches the file
+    system. The directories themselves are trusted: a symbolic link inside
+    one is followed, so a link can lead to a file outside it.
 
     :param name: File stem (without ``.toml`` extension).
     :param search_dirs: Directories to search, in priority order.
     :param builtin_fallback: Optional built-in directory to search last.
+    :param kind: What the name identifies, for the error message.
     :returns: Path to the TOML file.
+    :raises InvalidNameError: If ``name`` is not a plain name.
     :raises ProfileNotFoundError: If not found in any directory.
     """
+    if not is_valid_name(name):
+        raise InvalidNameError(name, kind)
     filename = f"{name}.toml"
     for directory in search_dirs:
         candidate = directory / filename
@@ -215,7 +260,7 @@ def _resolve_layers(
         if layer_name in path:
             raise CircularLayerError(layer_name, path)
 
-        layer_path = _find_toml_file(layer_name, search_dirs, builtin_fallback)
+        layer_path = _find_toml_file(layer_name, search_dirs, builtin_fallback, "layer")
         with layer_path.open("rb") as f:
             layer_data = tomllib.load(f)
 

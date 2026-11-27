@@ -31,6 +31,28 @@ class ProfileNotFoundError(BBCodexError):
         super().__init__(f"Profile not found: {name}")
 
 
+class InvalidNameError(BBCodexError):
+    """Signal that a profile, preset, or layer name is not a plain name.
+
+    A plain name cannot reach a file outside the profile directories: it is
+    not empty, does not start with ``.``, contains no slash, backslash or
+    colon and no control character, and is not a Windows device name.
+
+    :param name: The rejected name.
+    :param kind: What the name identifies: ``profile``, ``preset`` or
+        ``layer``.
+    """
+
+    def __init__(self, name: str, kind: str = "profile") -> None:
+        self.name = name
+        self.kind = kind
+        super().__init__(
+            f"Invalid {kind} name {name!r}: a name must not be empty, start "
+            "with '.', contain '/', '\\' or ':' or a control character, or be "
+            "a Windows device name such as 'nul'"
+        )
+
+
 class CircularLayerError(BBCodexError):
     """Signal that a circular layer dependency was detected.
 

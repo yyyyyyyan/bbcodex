@@ -10,13 +10,14 @@ from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.exceptions import UnknownTagError
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Sequence
 
 UnknownTagStrategy = Literal["passthrough", "strip", "error"]
 
 _NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-_ATTR_KEY_RE = re.compile(r"\{attr\.([^}]+)\}")
+_TEMPLATE_PLACEHOLDER_RE = re.compile(r"\{(content|attr(?:\.([^}]+))?)\}")
+_GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)\}")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 
 
@@ -216,6 +217,16 @@ def _find_eq_in_token(raw: str, start: int) -> int | None:
     return None
 
 
+def _fill_groups(tmpl: str, texts: Sequence[str]) -> str:
+    """Fill numbered placeholders in one pass, so group text stays as captured."""
+
+    def fill(m: re.Match[str]) -> str:
+        index = int(m.group(1))
+        return texts[index - 1] if 1 <= index <= len(texts) else m.group()
+
+    return _GROUP_PLACEHOLDER_RE.sub(fill, tmpl)
+
+
 def _build_replacer(tmpl: str) -> Callable[[re.Match[str]], str]:
     """Build a replacement function for regex substitution.
 
@@ -224,10 +235,7 @@ def _build_replacer(tmpl: str) -> Callable[[re.Match[str]], str]:
     """
 
     def replacer(m: re.Match[str]) -> str:
-        result = tmpl
-        for i in range(1, m.lastindex + 1 if m.lastindex is not None else 1):
-            result = result.replace(f"{{{i}}}", m.group(i))
-        return result
+        return _fill_groups(tmpl, [m.group(i) or "" for i in range(1, m.re.groups + 1)])
 
     return replacer
 
@@ -249,12 +257,11 @@ def _build_sub_replacer(
     """
 
     def replacer(m: re.Match[str]) -> str:
-        result = outer_tmpl
-        for i in range(1, m.lastindex + 1 if m.lastindex is not None else 1):
-            group_text = m.group(i)
-            transformed = sub_compiled.sub(sub_replacer, group_text)
-            result = result.replace(f"{{{i}}}", transformed)
-        return result
+        transformed = [
+            "" if m.group(i) is None else sub_compiled.sub(sub_replacer, m.group(i))
+            for i in range(1, m.re.groups + 1)
+        ]
+        return _fill_groups(outer_tmpl, transformed)
 
     return replacer
 
@@ -509,7 +516,10 @@ def _apply_prefix(content: str, prefix: str) -> str:
 
 
 def _substitute(template: str, content: str, attr: str | None) -> str:
-    """Substitute placeholders in a template string.
+    """Substitute placeholders in a template string in one pass.
+
+    A single pass keeps ``{content}`` or ``{attr}`` that appear inside the
+    content or the attribute from being substituted again.
 
     :param template: The template with ``{content}``, ``{attr}``,
         and ``{attr.KEY}`` placeholders.
@@ -517,14 +527,19 @@ def _substitute(template: str, content: str, attr: str | None) -> str:
     :param attr: The raw attribute string (or ``None``).
     :returns: The template with placeholders replaced.
     """
-    result = template
+    parsed: dict[str, str] | None = None
 
-    if "{attr." in result:
-        parsed = parse_attrs(attr) if attr is not None else {}
-        result = _ATTR_KEY_RE.sub(lambda m: parsed.get(m.group(1), ""), result)
+    def fill(m: re.Match[str]) -> str:
+        nonlocal parsed
+        if m.group(1) == "content":
+            return content
+        if m.group(2) is None:
+            return attr if attr is not None else ""
+        if parsed is None:
+            parsed = parse_attrs(attr) if attr is not None else {}
+        return parsed.get(m.group(2), "")
 
-    result = result.replace("{content}", content)
-    return result.replace("{attr}", attr if attr is not None else "")
+    return _TEMPLATE_PLACEHOLDER_RE.sub(fill, template)
 
 
 def _handle_unknown(

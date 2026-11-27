@@ -17,6 +17,7 @@ from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.exceptions import (
     BBCodexError,
     CircularLayerError,
+    InvalidNameError,
     PresetNotFoundError,
     ProfileNotFoundError,
     UnknownTagError,
@@ -50,6 +51,7 @@ __all__ = [
     "BBCode",
     "BBCodexError",
     "CircularLayerError",
+    "InvalidNameError",
     "Node",
     "PresetNotFoundError",
     "ProfileNotFoundError",
@@ -164,9 +166,14 @@ class BBCode:
     to derive a new instance with additional or overridden tags --- the
     original instance is never mutated.
 
-    :param profile: Profile name to load (default: ``"common"``).
+    :param profile: Profile name to load (default: ``"common"``, used only
+        when this is ``None``). A name that is not a plain name, such as an
+        empty one or one with a path separator, raises ``InvalidNameError``,
+        and so does a bad layer name in the profile.
     :param preset: Markdown preset that renders role-mode tags (default:
-        the profile's ``markdown_preset``, else ``"gfm"``).
+        the profile's ``markdown_preset``, else ``"gfm"``, used only when
+        this is ``None``). A bad name raises ``InvalidNameError`` here and in
+        ``markdown_preset``.
     :param profile_dirs: Additional directories to search for profiles.
     :param unknown_tags: Override unknown tag handling
         (``"passthrough"``, ``"strip"``, or ``"error"``).
@@ -190,9 +197,15 @@ class BBCode:
             [Path(d) for d in profile_dirs] if profile_dirs is not None else []
         )
 
-        resolved_profile = load_profile(profile or "common", resolved_dirs)
+        resolved_profile = load_profile(
+            "common" if profile is None else profile, resolved_dirs
+        )
 
-        preset_name = preset or resolved_profile.default_preset or "gfm"
+        preset_name = preset
+        if preset_name is None:
+            preset_name = resolved_profile.default_preset
+        if preset_name is None:
+            preset_name = "gfm"
         roles = MappingProxyType(load_preset(preset_name))
 
         merged = _bind_roles(

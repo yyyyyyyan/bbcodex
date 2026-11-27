@@ -24,11 +24,12 @@ except ImportError:
 
 import bbcodex
 from bbcodex import BBCode
-from bbcodex.exceptions import BBCodexError, ProfileNotFoundError
+from bbcodex.exceptions import BBCodexError, InvalidNameError, ProfileNotFoundError
 from bbcodex.profiles import (
     _builtin_presets_path,
     _builtin_profiles_path,
     _find_profile_file,
+    is_valid_name,
     load_preset,
     load_profile,
 )
@@ -122,7 +123,7 @@ def _complete_profile(
     try:
         dirs = _build_profile_dirs(None)
         search_dirs = [*dirs, _builtin_profiles_path()]
-        return list(_discover_toml_files(search_dirs))
+        return list(_discover_toml_files(search_dirs, "profile"))
     except OSError:
         return []
 
@@ -142,7 +143,7 @@ def _complete_preset(
     :returns: List of available preset names.
     """
     try:
-        return list(_discover_toml_files([_builtin_presets_path()]))
+        return list(_discover_toml_files([_builtin_presets_path()], "preset"))
     except OSError:
         return []
 
@@ -279,7 +280,11 @@ def _resolve_settings(
     """
     config = _load_user_config()
 
-    effective_profile = profile or config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
+    effective_profile = (
+        profile
+        if profile is not None
+        else config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
+    )
     dirs = _build_profile_dirs(profile_dir)
 
     valid_strategies: set[str] = {"passthrough", "strip", "error"}
@@ -351,10 +356,10 @@ def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -
     :param profile_dirs: Directories to search for the profile.
     :returns: The preset name.
     """
-    if preset is not None and preset != "":
+    if preset is not None:
         return preset
     profile_default = load_profile(profile, profile_dirs).default_preset
-    if profile_default is not None and profile_default != "":
+    if profile_default is not None:
         return profile_default
     return _load_user_config().get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
@@ -633,10 +638,14 @@ def fix(
             )
 
 
-def _discover_toml_files(dirs: list[Path]) -> dict[str, Path]:
+def _discover_toml_files(dirs: list[Path], kind: str) -> dict[str, Path]:
     """Discover TOML files across directories (first match wins).
 
+    Print a warning for each file that is left out because its name is
+    not a plain name.
+
     :param dirs: Directories to scan, in priority order.
+    :param kind: ``profile`` or ``preset``, for the warning.
     :returns: Mapping of stem name to file path.
     """
     found: dict[str, Path] = {}
@@ -644,7 +653,16 @@ def _discover_toml_files(dirs: list[Path]) -> dict[str, Path]:
         if not d.is_dir():
             continue
         for toml_file in sorted(d.glob("*.toml")):
-            found[toml_file.stem] = toml_file
+            if is_valid_name(toml_file.stem):
+                found[toml_file.stem] = toml_file
+            else:
+                err_console.print(
+                    Text.assemble(
+                        ("! ", "yellow"),
+                        (f"Skipped {toml_file}: ", ""),
+                        (str(InvalidNameError(toml_file.stem, kind)), ""),
+                    )
+                )
     return dict(sorted(found.items()))
 
 
@@ -682,7 +700,7 @@ def profiles_list(
 
     # Discover profiles
     profile_search_dirs = [*dirs, _builtin_profiles_path()]
-    profiles = _discover_toml_files(profile_search_dirs)
+    profiles = _discover_toml_files(profile_search_dirs, "profile")
 
     out_console.print(Text("PROFILES", style="bold"))
     for name, path in profiles.items():
@@ -701,7 +719,7 @@ def profiles_list(
     out_console.print()
 
     # Discover presets
-    presets = _discover_toml_files([_builtin_presets_path()])
+    presets = _discover_toml_files([_builtin_presets_path()], "preset")
 
     out_console.print(Text("PRESETS", style="bold"))
     for name, path in presets.items():
@@ -729,6 +747,8 @@ def _find_profile_or_preset(name: str, dirs: list[Path]) -> tuple[Path, bool]:
     """
     try:
         return _find_profile_file(name, dirs), False
+    except InvalidNameError as exc:
+        _handle_error(exc)
     except BBCodexError:
         preset_path = _builtin_presets_path() / f"{name}.toml"
         if preset_path.is_file():

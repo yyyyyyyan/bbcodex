@@ -287,6 +287,50 @@ class TestRegexTags:
         result = apply_regex_tags("[quote=Alice|42]hi[/quote]", tags)
         assert result == "> **Alice** (post #42):\n> hi"
 
+    @pytest.mark.parametrize(
+        ("pattern", "replace", "text", "expected"),
+        [
+            pytest.param(
+                r"\[q\](a)(b)?\[/q\]", "<{1}|{2}>", "[q]a[/q]", "<a|>", id="trailing"
+            ),
+            pytest.param(
+                r"\[q\](a)(x)?(b)\[/q\]",
+                "{1}-{2}-{3}",
+                "[q]ab[/q]",
+                "a--b",
+                id="middle",
+            ),
+        ],
+    )
+    def test_unmatched_group_becomes_empty(
+        self, pattern: str, replace: str, text: str, expected: str
+    ) -> None:
+        """Replace the placeholder of a group that did not match with nothing."""
+        tags = {"q": TagDef(pattern=pattern, replace=replace)}
+        assert apply_regex_tags(text, tags) == expected
+
+    @pytest.mark.parametrize(
+        ("replace", "text", "expected"),
+        [
+            pytest.param("{1}|{2}", "[q]{2}|z[/q]", "{2}|z", id="group-1-text"),
+            pytest.param("{2}|{1}", "[q]a|{1}[/q]", "{1}|a", id="group-2-text"),
+        ],
+    )
+    def test_group_text_that_looks_like_a_placeholder_is_kept(
+        self, replace: str, text: str, expected: str
+    ) -> None:
+        """Keep a placeholder literal when it comes from the text of a group."""
+        tags = {"q": TagDef(pattern=r"\[q\](.*?)\|(.*?)\[/q\]", replace=replace)}
+        assert apply_regex_tags(text, tags) == expected
+
+    @pytest.mark.parametrize("placeholder", ["{01}", "{0}", "{9}", "{\u0661}"])
+    def test_placeholder_without_a_group_stays_as_written(
+        self, placeholder: str
+    ) -> None:
+        """Leave a placeholder alone unless it is the plain number of a group."""
+        tags = {"q": TagDef(pattern=r"\[q\](a)\[/q\]", replace="{1} " + placeholder)}
+        assert apply_regex_tags("[q]a[/q]", tags) == "a " + placeholder
+
     def test_multiple_regex_tags_applied_in_sequence(self) -> None:
         """Apply multiple regex tags in insertion order."""
         tags = {
@@ -337,6 +381,39 @@ class TestSubPattern:
         }
         result = apply_regex_tags("[list][*]a[*]b[/list]", tags)
         assert result == "- a\n- b\n"
+
+    @pytest.mark.parametrize(
+        ("sub_pattern", "sub_replace", "expected"),
+        [
+            pytest.param("x", "X", "X", id="cannot-match-empty"),
+            pytest.param("^(.*)$", "- {1};", "- x;", id="can-match-empty"),
+        ],
+    )
+    def test_unmatched_outer_group_becomes_empty(
+        self, sub_pattern: str, sub_replace: str, expected: str
+    ) -> None:
+        """Substitute an outer group that did not match as empty text."""
+        tags = {
+            "l": TagDef(
+                pattern=r"\[l\](x)(y)?\[/l\]",
+                replace="{1}{2}",
+                sub_pattern=sub_pattern,
+                sub_replace=sub_replace,
+            )
+        }
+        assert apply_regex_tags("[l]x[/l]", tags) == expected
+
+    def test_group_text_that_looks_like_a_placeholder_is_kept(self) -> None:
+        """Keep ``{2}`` literal when it comes from the text of an outer group."""
+        tags = {
+            "l": TagDef(
+                pattern=r"\[l\](.*?)\|(.*?)\[/l\]",
+                replace="{1}/{2}",
+                sub_pattern="x",
+                sub_replace="X",
+            )
+        }
+        assert apply_regex_tags("[l]{2}|y[/l]", tags) == "{2}/y"
 
     def test_ordered_list(self) -> None:
         """Convert [*] items to ordered list markers within [list=1]."""
@@ -548,6 +625,25 @@ class TestParseAttrs:
         """Treat ``123=bar`` as positional, not a named pair."""
         result = parse_attrs("123=bar")
         assert result == {"0": "123=bar"}
+
+
+class TestTemplateSinglePass:
+    """Test that template placeholders are never substituted twice."""
+
+    def test_content_that_looks_like_the_attribute_placeholder_is_kept(self) -> None:
+        """Keep ``{attr}`` literal when it comes from the tag's content."""
+        tags = {"url": TagDef(template_with_attr="[{content}]({attr})")}
+        nodes = (TagNode("url", "http://e.com", (TextNode("{attr}", 0),), position=0),)
+        assert transform(nodes, tags) == "[{attr}](http://e.com)"
+
+    @pytest.mark.parametrize("placeholder", ["{content}", "{attr}"])
+    def test_attribute_that_looks_like_a_placeholder_is_kept(
+        self, placeholder: str
+    ) -> None:
+        """Keep a placeholder literal when it comes from an attribute value."""
+        tags = {"t": TagDef(template_with_attr="{attr.k}|{content}")}
+        nodes = (TagNode("t", f"k={placeholder}", (TextNode("X", 0),), position=0),)
+        assert transform(nodes, tags) == f"{placeholder}|X"
 
 
 class TestAttrKeySubstitution:

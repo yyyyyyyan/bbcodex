@@ -83,6 +83,37 @@ From the library:
 converter = BBCode(profile="myprofile", profile_dirs=["./profiles"])
 ```
 
+### Names
+
+A profile, a layer and a preset are looked up by name, and the name is the file name without `.toml`. A name is accepted when it:
+
+- is not empty, and does not start with `.`
+- contains no `/`, no `\`, no `:` and no control character
+- is not a Windows device name such as `nul`, `con` or `com1`, with or without an extension
+
+Letters in any script, digits, `.`, `_`, `-` and spaces are fine, so `phpbb.v3` and `fórum` work. Any other name raises `InvalidNameError`, which keeps a name taken from user input, from `layers`, from `markdown_preset` or from `config.toml` from reaching a file outside the profile directories. An empty name is rejected too: only `None` selects the default.
+
+```python
+from bbcodex import BBCode, InvalidNameError
+
+try:
+    BBCode(profile="../secrets")
+except InvalidNameError as error:
+    print(error)
+```
+
+```
+Invalid profile name '../secrets': a name must not be empty, start with '.', contain '/', '\' or ':' or a control character, or be a Windows device name such as 'nul'
+```
+
+`profiles list` and shell completion skip a file whose name is not accepted, and print one warning for each:
+
+```
+! Skipped ~/.config/bbcodex/profiles/.old.toml: Invalid profile name '.old': a name must not be empty, ...
+```
+
+The directories in `profile_dirs` and `--profile-dir` are trusted. bbcodex checks the name, not what the file is: a symbolic link inside one of these directories is followed, so a link can lead to a file outside it.
+
 ### Profile format
 
 A profile is a TOML file with these top-level keys and one `[tags.<name>]` table per tag:
