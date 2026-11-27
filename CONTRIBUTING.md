@@ -29,9 +29,7 @@ bbcodex uses [uv](https://docs.astral.sh/uv/) for dependency management.
 
    The hooks run ruff, pydoclint and ty from `uv.lock`, so run step 2 first.
    `ty` runs on `git push`, not on commit. Git worktrees share `.git/hooks`,
-   so one install covers every worktree of the clone. If you installed the
-   old `pre-commit` hooks before, replace them with
-   `uv run --locked prek install --force`.
+   so one install covers every worktree of the clone.
 
 4. Optional: with [direnv](https://direnv.net/) installed, run
    `direnv allow` in each checkout or worktree, and again after `.envrc`

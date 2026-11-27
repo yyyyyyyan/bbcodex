@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import sys
 from typing import Any, cast, TYPE_CHECKING
 
@@ -9,10 +10,16 @@ import pytest
 
 from bbcodex import BBCode
 from bbcodex.ast import TagNode, TextNode
-from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN
+from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN, TEXT_CLOSE, TEXT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
 from bbcodex.profiles import load_profile
-from bbcodex.transform import apply_regex_tags, parse_attrs, TagDef, transform
+from bbcodex.transform import (
+    _literal_head,
+    apply_regex_tags,
+    parse_attrs,
+    TagDef,
+    transform,
+)
 from tests.conftest import (
     ALL_PRESETS,
     assert_scales_linearly,
@@ -870,6 +877,83 @@ class TestRegexTags:
         assert "- Second item.\n" in result
 
 
+class TestRegexTagSkip:
+    """Skip a regex tag only when the text can't hold a match."""
+
+    @pytest.mark.parametrize(
+        ("pattern", "expected"),
+        [
+            pytest.param(r"\[char\]heart\[/char\]", "[char]", id="tag-opener"),
+            pytest.param(r"\[list=1\]\s*+(.*?)\[/list\]", "[list=1]", id="attribute"),
+            pytest.param(r"\[#\][ \t]*(.*?)", "[#]", id="plain-hash"),
+            pytest.param(r"==(?<!===)([^=\n]+)==", "==", id="literal-then-lookbehind"),
+            pytest.param(r"(?<!=)==([^=]+)==", "", id="lookbehind-first"),
+            pytest.param(r"\[b\]?x", "[b", id="optional-char-dropped"),
+            pytest.param(r"ab*c", "a", id="star-char-dropped"),
+            pytest.param(r"ab+c", "ab", id="plus-char-kept"),
+            pytest.param(r"a{2}b", "", id="counted-char-dropped"),
+            pytest.param(r"x\|y", "x|y", id="escaped-bar"),
+            pytest.param(r"\[a\]|\[b\]", "", id="top-level-alternative"),
+            pytest.param(r"x[|]y", "x", id="bar-in-set"),
+            pytest.param(r"x[]|]y", "x", id="bracket-first-in-set"),
+            pytest.param(r"x(a|b)", "x", id="bar-in-group"),
+            pytest.param(r"(?i)\[b\]", "", id="leading-flags"),
+            pytest.param(r"\w+", "", id="class-escape"),
+            pytest.param(r"a(?#()|b", "", id="comment"),
+            pytest.param("a(?x:#(\n)|b", "", id="verbose-group"),
+            pytest.param(r"a(b)?(?(1)c|d)", "", id="conditional"),
+        ],
+    )
+    def test_literal_head(self, pattern: str, expected: str) -> None:
+        """Return the literal that every match starts with, up to its first ``]``."""
+        assert _literal_head(pattern) == expected
+
+    @pytest.mark.parametrize(
+        ("pattern", "source"),
+        [
+            pytest.param(r"\[x\]", "[X]", id="other-case"),
+            pytest.param(r"\[s\]", "[\N{LATIN SMALL LETTER LONG S}]", id="long-s"),
+        ],
+    )
+    def test_head_matches_as_the_pattern_does(self, pattern: str, source: str) -> None:
+        """Run a tag whose head the text holds only under case-insensitive matching."""
+        tags = {"t": TagDef(pattern=pattern, replace="hit")}
+        assert apply_regex_tags(source, tags) == "hit"
+
+    def test_alternative_after_a_comment_runs(self) -> None:
+        """Run a tag whose top-level alternative follows a comment with a ``(``."""
+        tags = {"t": TagDef(pattern=r"a(?#()|b", replace="hit")}
+        assert apply_regex_tags("b", tags) == "hit"
+
+    @pytest.mark.parametrize(
+        "tag",
+        [
+            pytest.param(TagDef(pattern="abc[", replace="x"), id="pattern"),
+            pytest.param(
+                TagDef(pattern="abc", replace="x", sub_pattern="(", sub_replace="y"),
+                id="sub-pattern",
+            ),
+        ],
+    )
+    def test_invalid_pattern_raises_without_its_head(self, tag: TagDef) -> None:
+        """Raise for an invalid pattern even when the text lacks its head."""
+        with pytest.raises(re.error):
+            apply_regex_tags("b", {"t": tag})
+
+    def test_head_written_by_an_earlier_tag(self) -> None:
+        """Run a tag whose head was absent when first looked for, then written.
+
+        The first tag looks for ``[b]`` before the second one writes it, so
+        the third must not reuse that answer.
+        """
+        tags = {
+            "b_first": TagDef(pattern=r"\[b\]x", replace="unused"),
+            "a": TagDef(pattern=r"\[a\]", replace="[b]"),
+            "b": TagDef(pattern=r"\[b\]", replace="B"),
+        }
+        assert apply_regex_tags("[a]", tags) == "B"
+
+
 class TestBuiltinRegexTags:
     """Match the built-in regex tags in linear time, nested or not."""
 
@@ -1623,8 +1707,8 @@ class TestDistribute:
         nodes = (TagNode("t", None, (TextNode("a\n\nb", 3),), position=0),)
         assert transform(nodes, tags) == "NOATTR:a\n\nNOATTR:b"
 
-    def test_issue_12_bold_across_mixed_blocks(self) -> None:
-        """Distribute bold across paragraphs and list items (issue #12)."""
+    def test_bold_across_paragraphs_and_list_items(self) -> None:
+        """Distribute bold across paragraphs and list items."""
         tags = {"b": TagDef(template="**{content}**", distribute=True)}
         content = "First paragraph\n\n- list item\n\nSecond paragraph"
         nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
@@ -2794,3 +2878,80 @@ class TestSizeBounds:
         nodes = (TagNode("c", None, (TextNode(content, 3),), position=0),)
         transform(nodes, tags)
         assert "distribute" in checked_bounds
+
+
+class TestLineHugger:
+    """Check that applying a template with the text found once gives the same lines."""
+
+    _TEMPLATES = (
+        ("**{content}**", None),
+        ("*{content}*", None),
+        ("<u>{content}</u>", None),
+        ("~~{content}~~", None),
+        (">!{content}!<", None),
+        ("{attr}: >!{content}!<", "T"),
+        ("[{content}]({attr|url})", "http://x.y/a b"),
+        ("`{content}`", None),
+        ("{content}", None),
+        ("a {attr|html} {content}", "<&>"),
+    )
+    _LINES = (
+        "",
+        "x",
+        "  ",
+        " x ",
+        "\u00a0x\u00a0",
+        "a\\",
+        "a\\ ",
+        "`a`",
+        "``` b",
+        "**b**",
+        "{content}",
+        "\x00content\x00",
+        "tab\t",
+        f"{TEXT_OPEN}    y{TEXT_CLOSE}",
+        f"{TEXT_OPEN}x{TEXT_CLOSE}",
+    )
+
+    @pytest.mark.parametrize(("template", "attr"), _TEMPLATES)
+    def test_same_lines_as_applying_the_template_to_each(
+        self, template: str, attr: str | None
+    ) -> None:
+        """Give each line what splitting it, lengthening and substituting give."""
+        syntax: frozenset[str] = frozenset()
+        hug, _ = transform_module._line_hugger(template, attr, syntax)
+
+        def reference(line: str) -> str:
+            blank = transform_module._BLANK_OR_MARK
+            text = transform_module._split_edges(line)[1] if line.strip(blank) else line
+            lengthened = transform_module._lengthen_delimiters(template, text, attr)
+            return str(transform_module._substitute(lengthened, text, "", attr, syntax))
+
+        assert [hug(line) for line in self._LINES] == [
+            reference(line) for line in self._LINES
+        ]
+
+    @pytest.mark.parametrize("template", ["---", "***", "___"])
+    def test_a_template_that_is_a_rule_keeps_its_paragraphs(
+        self, template: str
+    ) -> None:
+        """Keep a blank line between rules, as each rule is a block of its own."""
+        tags = {"r": TagDef(template=template, distribute=True)}
+        nodes = (TagNode("r", None, (TextNode("x\ny", 3),), position=0),)
+        assert transform(nodes, tags) == f"{template}\n\n{template}"
+
+    @pytest.mark.parametrize(
+        ("template", "attr", "affixes"),
+        [
+            pytest.param("**{content}**", None, ("**", "**"), id="bold"),
+            pytest.param("{attr}: >!{content}!<", "T", ("T: >!", "!<"), id="attribute"),
+            pytest.param("`{content}`", None, None, id="code-span"),
+            pytest.param("{text}", None, None, id="no-content"),
+        ],
+    )
+    def test_what_goes_before_and_after_a_line(
+        self, template: str, attr: str | None, affixes: tuple[str, str] | None
+    ) -> None:
+        """Find the text a template puts around a line, or none when it varies."""
+        found = transform_module._line_affixes(template, attr, frozenset())
+        assert found == affixes

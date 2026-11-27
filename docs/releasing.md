@@ -6,10 +6,8 @@ Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. The workflow builds
 
 - Maintainer rights on the repository, and on the `bbcodex` project on PyPI and TestPyPI.
 - A pending publisher on each index, registered once. Use the project `bbcodex`, the owner `yyyyyyyan`, the repository `bbcodex` and the workflow `release.yml`. Use the environment `pypi` on PyPI and `testpypi` on TestPyPI. The registration is at `https://pypi.org/manage/account/publishing/` and `https://test.pypi.org/manage/account/publishing/`.
-- The GitHub environments `pypi` and `testpypi`. On the Free plan, GitHub offers environments only for public repositories, so create them when the repository goes public. Restrict `pypi` to the tags `v*` and add a required reviewer.
+- The GitHub environments `pypi` and `testpypi`. Restrict `pypi` to the tags `v*` and add a required reviewer.
 - A clean `main` that passes CI.
-
-While the repository is private, leave `PYPI_PUBLISH` unset. GitHub environments do not exist on a private repository on the Free plan, so the publish jobs cannot run, and the workflow only builds and checks the package.
 
 ## Check the build with a dry run
 

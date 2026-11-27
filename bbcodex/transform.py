@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import functools
 import re
 from dataclasses import dataclass, fields, replace
+from functools import partial
 from typing import cast, Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
@@ -60,6 +62,7 @@ _GROUP_FILL_RE = re.compile(r"(?:\{[1-9][0-9]*\|url\})+|\{([1-9][0-9]*)\}")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _LINE_MARKERS_RE = re.compile(r"(?:[ ]*(?:>(?!!)[ ]?|[-+*] |\d+[.)] ))+")
 _RULE_RE = re.compile(r"[-*_]{3,}$")
+_STRUCTURE_RE = re.compile(r"^[ \t]*(?:[>+*_<\d-]|\[!)", re.MULTILINE)
 _BLOCK_ONLY_RE = re.compile(
     r"(?:</?(?:details|summary|table|tr|td|th)\b|\[![A-Za-z]+\]|[-*_]{3,}$)"
 )
@@ -67,8 +70,10 @@ _NON_MARKER_RE = re.compile(r"[^>+*\-0-9.) \t]")
 _MARKER_SCAN_LIMIT = 256
 _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
 _BLOCK_SEPARATOR = "\n\n"
+_CONTENT_MARK = "\x00content\x00"
 _TRAILING_BLANK = " \t" + SPAN_MARKS
 """What a paragraph break drops from the end of a line, marks aside."""
+_EDGE_OR_MARK = EDGE_WHITESPACE + SPAN_MARKS
 _BLANK_OR_MARK = " \t\n\r\x0b\x0c\u00a0" + SPAN_MARKS
 """What content that holds no text is made of."""
 _URL_STOPS = " \t\n\"'<>()"
@@ -617,6 +622,7 @@ def apply_regex_tags(
         return f"{_SLOT}{len(saved) - 1}{_SLOT}"
 
     wrap = protect if protect_output else str
+    present: dict[str, bool] = {}
     for pattern, template, tag_def in regex_defs:
         compiled = re.compile(pattern, _REGEX_FLAGS)
         if tag_def.sub_pattern is not None and tag_def.sub_replace is not None:
@@ -627,9 +633,86 @@ def apply_regex_tags(
             )
         else:
             replacer = _build_replacer(template, wrap, encode_url)
-        text = compiled.sub(replacer, text)
+        head = _literal_head(pattern)
+        if head and not _holds(text, head, present):
+            continue
+        text, count = compiled.subn(replacer, text)
+        if count:
+            present.clear()
 
     return restore(text) if saved else text
+
+
+def _holds(text: str, head: str, seen: dict[str, bool]) -> bool:
+    """Tell whether ``text`` holds ``head`` as a pattern matches, cached in ``seen``."""
+    if head not in seen:
+        seen[head] = re.search(re.escape(head), text, _REGEX_FLAGS) is not None
+    return seen[head]
+
+
+_LITERAL_ESCAPES = frozenset("[]*?/.#=+(){}|^$-")
+_LITERAL_CHARS = frozenset("=/_:<>!@&;, #-%~\"'`")
+_ZERO_OR_MANY = frozenset("?*{")
+_UNSCANNED_GROUP_RE = re.compile(r"\(\?(?:#|\(|[aiLmsux-]*x)")
+
+
+@functools.lru_cache(maxsize=1024)
+def _literal_head(pattern: str) -> str:
+    """Return text that every match of ``pattern`` starts with, or ``""``.
+
+    It is the pattern's leading run of plain and escaped characters, up to
+    the first ``]``, so that patterns for one tag share it and it is
+    searched for once. A character that a quantifier may drop or repeat is
+    left out, and a pattern that starts with flags or has an alternative at
+    its top level has none. Neither does one with a comment, a conditional
+    or a verbose group, which the scan for alternatives does not model.
+    """
+    if (
+        pattern.startswith("(?")
+        or _UNSCANNED_GROUP_RE.search(pattern)
+        or _has_top_level_alternative(pattern)
+    ):
+        return ""
+    head: list[str] = []
+    index = 0
+    while index < len(pattern) and head[-1:] != ["]"]:
+        char = pattern[index]
+        if char == "\\" and pattern[index + 1 : index + 2] in _LITERAL_ESCAPES:
+            head.append(pattern[index + 1])
+            index += 2
+        elif char.isalnum() or char in _LITERAL_CHARS:
+            head.append(char)
+            index += 1
+        else:
+            break
+    if head and pattern[index : index + 1] in _ZERO_OR_MANY:
+        head.pop()
+    return "".join(head)
+
+
+def _has_top_level_alternative(pattern: str) -> bool:
+    """Tell whether ``pattern`` has a ``|`` outside every group and set."""
+    depth = 0
+    in_set = False
+    index = 0
+    while index < len(pattern):
+        char = pattern[index]
+        if char == "\\":
+            index += 1
+        elif in_set:
+            in_set = char != "]"
+        elif char == "[":
+            in_set = True
+            index += pattern.startswith("^", index + 1)
+            index += pattern.startswith("]", index + 1)
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif char == "|" and not depth:
+            return True
+        index += 1
+    return False
 
 
 def _mask_raw_content(
@@ -1373,9 +1456,8 @@ def _split_edges(content: str) -> tuple[str, str, str]:
     break is left as it is. The edges are found through the marks around
     the text, and the marks stay in the text.
     """
-    edge = EDGE_WHITESPACE + SPAN_MARKS
-    start = len(content) - len(content.lstrip(edge))
-    end = max(start, len(content.rstrip(edge)))
+    start = len(content) - len(content.lstrip(_EDGE_OR_MARK))
+    end = max(start, len(content.rstrip(_EDGE_OR_MARK)))
     head, middle, tail = content[:start], content[start:end], content[end:]
     lead = " " if strip_markers(head) else ""
     trail = " " if strip_markers(tail) else ""
@@ -1418,13 +1500,57 @@ def _hug_line(
     The spaces would sit at the start or end of a line, where they change
     nothing, so only the text is marked up. A line with no text is kept.
     """
-    text = _split_edges(line)[1] if line.strip(_BLANK_OR_MARK) else line
+    text = _line_text(line)
     lengthened = _lengthen_delimiters(template, text, attr)
     return _substitute(lengthened, text, "", attr, syntax)
 
 
+def _line_text(line: str) -> str:
+    """Return the text of a line to mark up: the line without its edge spaces."""
+    if not line or (line[0] not in _EDGE_OR_MARK and line[-1] not in _EDGE_OR_MARK):
+        return line
+    return _split_edges(line)[1] if line.strip(_BLANK_OR_MARK) else line
+
+
+def _line_hugger(
+    template: str, attr: str | None, syntax: frozenset[str]
+) -> tuple[Callable[[str], str], bool]:
+    """Return a function that applies a template to one line, and whether it shows it.
+
+    Each line gets the same text before and after it when the template has
+    no fence or code span to lengthen, and that text is found once instead
+    of once per line. Such a template shows the line, so a rendered line is
+    not a rule unless the line is one. Any other template keeps the old
+    path for each line.
+    """
+    affixes = _line_affixes(template, attr, syntax)
+    if affixes is None:
+        return (lambda line: _hug_line(template, line, attr, syntax)), False
+    before, after = affixes
+    return (lambda line: before + _line_text(line) + after), True
+
+
+def _line_affixes(
+    template: str, attr: str | None, syntax: frozenset[str]
+) -> tuple[str, str] | None:
+    """Return the text a template puts before and after a line, or ``None``.
+
+    There is none when a delimiter can grow with the line, or when
+    ``{content}`` is not used exactly once.
+    """
+    if _lengthens_delimiters(template) or _placeholder_uses(template, "content") != 1:
+        return None
+    if _CONTENT_MARK in template or _CONTENT_MARK in (attr or ""):
+        return None
+    filled = _substitute(template, _CONTENT_MARK, "", attr, syntax)
+    before, _, after = filled.partition(_CONTENT_MARK)
+    return None if _CONTENT_MARK in after else (before, after)
+
+
 def _split_code(content: str) -> list[tuple[bool, str]]:
     """Split content into runs of code-fence lines and runs of the other lines."""
+    if _FENCE_RUN_RE.search(content) is None:
+        return [(False, content)]
     runs: list[tuple[bool, list[str]]] = []
     for line in _template_lines(content):
         in_code = line.in_code or line.fence is not None
@@ -1435,9 +1561,7 @@ def _split_code(content: str) -> list[tuple[bool, str]]:
     return [(in_code, "\n".join(lines)) for in_code, lines in runs]
 
 
-def _hug_block_line(
-    template: str, line: str, attr: str | None, syntax: frozenset[str]
-) -> str:
+def _hug_block_line(hug: Callable[[str], str], line: str) -> str:
     """Apply a template to the text of one line, after its list and quote markers.
 
     A line that holds a marker and no text, a block HTML tag, or a rule has
@@ -1448,7 +1572,7 @@ def _hug_block_line(
     rest = line[len(prefix) :]
     if (prefix and not rest.strip(_BLANK_OR_MARK)) or _BLOCK_ONLY_RE.match(rest):
         return line
-    return prefix + _hug_line(template, rest, attr, syntax)
+    return prefix + hug(rest)
 
 
 def _distribute_across_lines(
@@ -1470,15 +1594,14 @@ def _distribute_across_lines(
     :param syntax: The flavor extensions that the attribute must not form.
     :returns: Content with the template distributed across each line.
     """
+    hug, shows_line = _line_hugger(template, attr, syntax)
     result: list[str] = []
     for is_code, run in _split_code(content):
         if is_code:
             result.append(run)
             continue
-        result.extend(
-            _hug_block_line(template, line, attr, syntax) if line else ""
-            for line in run.split("\n")
-        )
+        line_hug = hug if shows_line and _plain(run) else partial(_hug_block_line, hug)
+        result.extend(line_hug(line) if line else "" for line in run.split("\n"))
     return "\n".join(result)
 
 
@@ -1503,24 +1626,34 @@ def _distribute_across_paragraphs(
     :param syntax: The flavor extensions that the attribute must not form.
     :returns: Content with the template applied to each line.
     """
+    hug, shows_line = _line_hugger(template, attr, syntax)
     blocks: list[tuple[bool, str]] = []
     for is_code, run in _split_code(content):
         if is_code:
             blocks.append((True, run))
             continue
+        plain = shows_line and _plain(run)
+        paragraphs = _hug_plain_paragraph if plain else _hug_paragraph
         for block in re.split(r"\n\n+", run):
-            blocks.extend(
-                (False, text) for text in _hug_paragraph(template, block, attr, syntax)
-            )
+            blocks.extend((False, text) for text in paragraphs(hug, block))
     joined = blocks[0][1] if blocks else ""
     for (was_code, _), (is_code, text) in zip(blocks, blocks[1:], strict=False):
         joined += ("\n" if was_code or is_code else "\n\n") + text
     return joined
 
 
-def _hug_paragraph(
-    template: str, block: str, attr: str | None, syntax: frozenset[str]
-) -> list[str]:
+def _plain(run: str) -> bool:
+    """Tell whether no line of a run can start a marker, a rule or a block tag."""
+    return _STRUCTURE_RE.search(run) is None
+
+
+def _hug_plain_paragraph(hug: Callable[[str], str], block: str) -> list[str]:
+    """Apply a template to the lines of a block that holds only text."""
+    lines = [hug(line) for line in block.split("\n") if line]
+    return ["\n".join(lines)] if lines else []
+
+
+def _hug_paragraph(hug: Callable[[str], str], block: str) -> list[str]:
     """Apply a template to the lines of one block, each rule line on its own.
 
     A rule next to a text line would make that line a heading, so a rule is
@@ -1532,7 +1665,7 @@ def _hug_paragraph(
             continue
         if _RULE_RE.match(line) or not paragraphs or _RULE_RE.match(paragraphs[-1][0]):
             paragraphs.append([])
-        paragraphs[-1].append(_hug_block_line(template, line, attr, syntax))
+        paragraphs[-1].append(_hug_block_line(hug, line))
     return ["\n".join(lines) for lines in paragraphs]
 
 

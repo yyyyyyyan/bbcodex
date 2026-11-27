@@ -112,6 +112,8 @@ _SPECIAL_RE = re.compile(f"[{re.escape(_ESCAPABLE)}]")
 _SPAN_SPECIAL_RE = re.compile(
     f"{TEXT_OPEN}[^{SPAN_MARKS}\\n]*[{re.escape(_ESCAPABLE)}|]"
 )
+_URL_CHECK_LENGTH = 32
+"""Visible characters that ``is_unsafe_url`` reads, more than its longest prefix."""
 _URL_UNSAFE_RE = re.compile(r"[\x00-\x20\x7f<>()\\\"']")
 _SAFE_IMAGE_DATA_RE = re.compile(rf"data:image/(?:{'|'.join(SAFE_IMAGE_TYPES)})[;,]")
 _INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp"})
@@ -201,6 +203,8 @@ def is_unsafe_url(value: str, *, image: bool) -> bool:
     control and format character, Unicode ones included. Renderers strip
     Unicode spaces from the ends of a link target, and browsers remove
     tabs and line breaks anywhere in it.
+    Only the first ``_URL_CHECK_LENGTH`` visible characters are read, which
+    hold every prefix that the check compares.
 
     :param value: The URL.
     :param image: Whether the URL is an image source, where a raster
@@ -208,11 +212,13 @@ def is_unsafe_url(value: str, *, image: bool) -> bool:
     :returns: ``True`` for a ``javascript:``, ``vbscript:`` or ``data:``
         URL, other than a PNG, JPEG, GIF or WebP ``data:`` URL in an image.
     """
-    url = "".join(
-        char
-        for char in html.unescape(value)
-        if unicodedata.category(char) not in _INVISIBLE_CATEGORIES
-    ).lower()
+    visible: list[str] = []
+    for char in html.unescape(value):
+        if unicodedata.category(char) not in _INVISIBLE_CATEGORIES:
+            visible.append(char)
+            if len(visible) == _URL_CHECK_LENGTH:
+                break
+    url = "".join(visible).lower()
     if image and _SAFE_IMAGE_DATA_RE.match(url):
         return False
     return url.startswith(UNSAFE_SCHEMES)
@@ -253,9 +259,17 @@ def escape_markdown(
     marker: int | None = None
     if line_start:
         value, marker = _block_marker(value)
-    return "".join(
-        "\\" + char if index == marker else _escape_char(value, index, syntax)
-        for index, char in enumerate(value)
+    positions = [m.start() for m in _SPECIAL_RE.finditer(value)]
+    if marker is not None and marker not in positions:
+        bisect.insort(positions, marker)
+    return _escape_at(
+        value,
+        positions,
+        lambda index: (
+            "\\" + value[index]
+            if index == marker
+            else _escape_char(value, index, syntax)
+        ),
     )
 
 
@@ -378,17 +392,26 @@ def escape_marked_line(line: str, syntax: frozenset[str]) -> str:
     if not spans:
         return plain
     escapes = _line_escapes(plain, spans, syntax)
-    out: list[str] = []
-    cursor = 0
-    for index in _escape_positions(plain, spans, escapes):
-        out.append(plain[cursor:index])
-        out.append(
+    return _escape_at(
+        plain,
+        _escape_positions(plain, spans, escapes),
+        lambda index: (
             escapes[index]
             if index in escapes
             else _escape_char(plain, index, syntax, end="\n")
-        )
+        ),
+    )
+
+
+def _escape_at(text: str, positions: list[int], escape: Callable[[int], str]) -> str:
+    """Rebuild text with the character at each of the increasing positions escaped."""
+    out: list[str] = []
+    cursor = 0
+    for index in positions:
+        out.append(text[cursor:index])
+        out.append(escape(index))
         cursor = index + 1
-    out.append(plain[cursor:])
+    out.append(text[cursor:])
     return "".join(out)
 
 
