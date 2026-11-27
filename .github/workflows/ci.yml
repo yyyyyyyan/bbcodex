@@ -13,9 +13,9 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
-  lint:
+  checks:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20
     permissions:
       contents: read
     steps:
@@ -26,65 +26,27 @@ jobs:
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.10"
-      - run: uv sync --locked --dev --extra cli
-      - run: make pre-commit
+      - run: uv sync --locked --dev --group docs --extra cli
+      - name: Lint and format hooks
+        run: make pre-commit
         env:
           SKIP: docs-lint,docs-fmt
-      - run: make secrets
-      - run: make typecheck
-
-  test:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    strategy:
-      matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.13.10"
-          python-version: ${{ matrix.python-version }}
-      - run: uv sync --locked --dev --extra cli
-      - run: make test
-
-  docs:
-    if: ${{ github.event_name == 'pull_request' }}
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.13.10"
-      - run: uv sync --locked --group docs --extra cli
-      - run: make docs
-      - run: make docs-lint
-
-  package:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 15
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.13.10"
-      - run: uv build --no-sources
-      - run: uvx twine@7.0.0 check --strict dist/*
-      - run: uvx check-wheel-contents@0.6.3 dist/*.whl
+      - name: Scan the history for secrets
+        run: make secrets
+      - name: Type check
+        run: make typecheck
+      - name: Build the docs
+        if: ${{ github.event_name == 'pull_request' }}
+        run: make docs
+      - name: Lint the docs
+        if: ${{ github.event_name == 'pull_request' }}
+        run: make docs-lint
+      - name: Build the sdist and wheel
+        run: uv build --no-sources
+      - name: Check the package metadata
+        run: uvx twine@7.0.0 check --strict dist/*
+      - name: Check the wheel contents
+        run: uvx check-wheel-contents@0.6.3 dist/*.whl
       - name: Check the built files against the tracked files
         env:
           TRACKED_FILES: ${{ runner.temp }}/tracked-files
@@ -102,34 +64,42 @@ jobs:
           "$SMOKE_VENV/bin/bbcodex" --help
           "$SMOKE_VENV/bin/python" -I -c "import bbcodex; assert 'smoke' in bbcodex.__file__"
 
+  test:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      matrix:
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11", "3.14"]' || '["3.11", "3.12", "3.13", "3.14"]') }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+          python-version: ${{ matrix.python-version }}
+      - run: uv sync --locked --dev --extra cli
+      - run: make test
+
   ci-success:
     if: ${{ !cancelled() }}
-    needs: [lint, test, docs, package]
+    needs: [checks, test]
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     permissions: {}
     steps:
       - name: Fail unless every needed job succeeded
         env:
-          LINT_RESULT: ${{ needs.lint.result }}
+          CHECKS_RESULT: ${{ needs.checks.result }}
           TEST_RESULT: ${{ needs.test.result }}
-          PACKAGE_RESULT: ${{ needs.package.result }}
-          DOCS_RESULT: ${{ needs.docs.result }}
-          EVENT_NAME: ${{ github.event_name }}
         run: |
-          pr_only_expected=success
-          if [ "$EVENT_NAME" != "pull_request" ]; then
-            pr_only_expected=skipped
-          fi
           status=0
-          for pair in \
-            "lint:$LINT_RESULT:success" \
-            "test:$TEST_RESULT:success" \
-            "package:$PACKAGE_RESULT:success" \
-            "docs:$DOCS_RESULT:$pr_only_expected"; do
-            IFS=: read -r job result expected <<< "$pair"
-            if [ "$result" != "$expected" ]; then
-              echo "$job finished with '$result', expected '$expected'"
+          for pair in "checks:$CHECKS_RESULT" "test:$TEST_RESULT"; do
+            IFS=: read -r job result <<< "$pair"
+            if [ "$result" != "success" ]; then
+              echo "$job finished with '$result', expected 'success'"
               status=1
             fi
           done

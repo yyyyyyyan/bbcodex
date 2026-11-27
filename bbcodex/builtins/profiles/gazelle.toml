@@ -54,7 +54,7 @@ template = "{content}"
 template = "{content}"
 
 [tags.mature]
-template = "<details><summary>Mature: {attr}</summary>\n\n{content}\n\n</details>"
+template = "<details><summary>Mature: {attr|html}</summary>\n\n{content}\n\n</details>"
 template_no_attr = "<details><summary>Mature content</summary>\n\n{content}\n\n</details>"
 
 # Inline lists (Gazelle-specific, no wrapper tag) — regex
@@ -86,17 +86,18 @@ replace = '{1}'
 
 # Audio (render as Markdown links)
 [tags.aud]
-template = "[Audio]({text})"
+template = "[Audio]({text|url})"
 
 [tags.audio]
-template = "[Audio]({text})"
+template = "[Audio]({text|url})"
 
 [tags.mp3]
-template = "[Audio]({text})"
+template = "[Audio]({text|url})"
 
 # LaTeX (dollar-sign math syntax — supported in GFM, Obsidian, etc.)
 [tags.tex]
 template = "$${content}$$"
+raw = true
 
 # Code with language
 [tags.code]

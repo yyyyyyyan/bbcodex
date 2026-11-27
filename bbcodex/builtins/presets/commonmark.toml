@@ -19,11 +19,11 @@ distribute = true
 
 # Links and images
 [roles.link]
-template = "[{content}]({attr})"
-template_no_attr = "<{text}>"
+template = "[{content}]({attr|url})"
+template_no_attr = "<{text|url}>"
 
 [roles.image]
-template = "![image]({text})"
+template = "![image]({text|image})"
 
 # Quotes
 [roles.quote]
@@ -39,7 +39,7 @@ template_block = "```{attr}\n{content}\n```"
 # Spoiler (HTML details element — valid in CommonMark)
 [roles.spoiler]
 template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
-template_with_attr = "<details><summary>{attr}</summary>\n\n{content}\n\n</details>"
+template_with_attr = "<details><summary>{attr|html}</summary>\n\n{content}\n\n</details>"
 
 # Horizontal rule
 [roles.hr]
@@ -98,8 +98,8 @@ content_prefix = "> "
 
 # Email
 [roles.email]
-template = "[{content}](mailto:{attr})"
-template_no_attr = "[{content}](mailto:{text})"
+template = "[{content}](mailto:{attr|url})"
+template_no_attr = "[{content}](mailto:{text|url})"
 
 # Preformatted
 [roles.preformatted]

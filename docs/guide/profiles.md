@@ -201,10 +201,32 @@ A template may use `{content}` only once. A template that repeats it would doubl
 ```python
 from bbcodex import BBCode, TagDef
 
-bb = BBCode(extra_tags={"mail": TagDef(template="[{content}](mailto:{text})")})
+bb = BBCode(extra_tags={"mail": TagDef(template="[{content}](mailto:{text|url})")})
 bb.convert("[mail][b]me@example.com[/b][/mail]")
 # '[**me@example.com**](mailto:me@example.com)'
 ```
+
+A `{text}` or `{attr}` value is escaped for Markdown, so `[quote=[x](http://evil)]` shows its author as text, not as a link. A filter after the name, as in `{attr|url}`, names another place for the value:
+
+| Filter | Use it for | What it does |
+|---|---|---|
+| `url` | a link target or autolink | Percent-encodes spaces, control characters, `<`, `>`, `(`, `)`, `\`, `"` and `'` |
+| `image` | an image source | The same as `url`, and allows PNG, JPEG, GIF and WebP `data:image/` URLs |
+| `html` | text inside an HTML block, such as `<summary>` | Escapes `&`, `<`, `>`, `"` and `'` |
+| `raw` | a value that must stay as written | Inserts the value unchanged |
+
+When a link target starts with a `url` or `image` value that uses `javascript:`, `vbscript:` or `data:`, the tag renders without the link. A target starts at the start of the template, or after `(`, `<`, `"`, `'`, `=` or whitespace, so `<a href="{attr|url}">` is checked too. A template that shows `{content}` gives the content, one that shows `{text}` gives the text, escaped, and one that shows neither gives nothing. A target with a fixed scheme before the value, such as `mailto:{text|url}`, is not checked:
+
+```python
+from bbcodex import BBCode
+
+BBCode().convert("[url=javascript:alert(1)]click me[/url]")
+# 'click me'
+```
+
+Inside a fenced code block in the template, an unfiltered value is inserted as written. Only `html` makes a value safe inside HTML text or an HTML attribute that is not a URL: an unfiltered value in an HTML attribute, as in `<a title="{attr}">`, is escaped for Markdown, not for HTML. No check reads the scheme of an `html` value, so write a URL in an HTML attribute with `url`, as in `<a href="{attr|url}">`, or use a Markdown link. `{content}` takes no filter, because it is Markdown already. An unknown filter, and a filter on a fence line, where the value becomes the info string, raise `ValueError`.
+
+In regex mode, `{1|url}` percent-encodes a group. Adjacent groups, as in `{1|url}{2|url}`, make one URL. Regex output has no tag to drop, so an unsafe URL also gets its `:` and `&` percent-encoded, and a browser reads it as a relative path.
 
 A tag with `distribute` can't use `{text}`, because each line would repeat the text of every line. A `distribute` template and a `content_prefix` can't contain a line break, because each level of nesting would multiply the lines. bbcodex raises `ValueError` for each of these.
 

@@ -226,6 +226,10 @@ class TestRedditPreset:
         """Build a BBCode with the default profile and the reddit preset."""
         return BBCode(preset="reddit")
 
+    def test_image_with_a_data_url_is_not_linked(self, bb: BBCode) -> None:
+        """Drop the link for a ``data:`` image, which reddit renders as a link."""
+        assert bb.convert("[img]data:image/svg+xml,x[/img]") == "data:image/svg+xml,x"
+
     def test_underline_stripped(self, bb: BBCode) -> None:
         """Strip underline tags to plain text."""
         assert bb.convert("[u]text[/u]") == "text"
@@ -349,6 +353,15 @@ class TestExtraTags:
             },
         )
         assert bb.convert("[size=3]hello[/size]") == "hello"
+
+    def test_mixed_mode_extra_tag_raises(self) -> None:
+        """Reject an ``extra_tags`` definition that mixes template and regex."""
+        with pytest.raises(ValueError, match="mixes template and regex fields"):
+            BBCode(
+                extra_tags={
+                    "zz": TagDef(template="T{content}", pattern="x", replace="y")
+                },
+            )
 
 
 class TestWithTags:
@@ -1130,6 +1143,11 @@ class TestOutputLimit:
         with pytest.raises(OutputTooLargeError) as info:
             bb.convert("[t]" + "a" * 1_000_000 + "[/t]")
         assert info.value.limit == 2_000_014
+
+    def test_raw_attribute_in_a_fence_is_counted_as_inserted(self) -> None:
+        """Count a fence's info string at its own length, not its escaped one."""
+        source = "[code=" + "*" * 600_000 + "]x\ny[/code]"
+        assert len(BBCode(max_output_ratio=1).convert(source)) == 600_011
 
     def test_floor_allows_short_input_with_long_template(self) -> None:
         """Convert a short input whose output is far above the ratio."""

@@ -56,6 +56,7 @@ cli = [
 
 [package.dev-dependencies]
 dev = [
+    { name = "markdown-it-py" },
     { name = "prek" },
     { name = "pydoclint" },
     { name = "pytest" },
@@ -81,6 +82,7 @@ provides-extras = ["cli"]
 
 [package.metadata.requires-dev]
 dev = [
+    { name = "markdown-it-py", specifier = ">=4.0.0" },
     { name = "prek", specifier = ">=0.5.11" },
     { name = "pydoclint", specifier = ">=0.8.3" },
     { name = "pytest", specifier = ">=9.0.2" },

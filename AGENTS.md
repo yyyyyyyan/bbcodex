@@ -49,6 +49,7 @@ Text goes through one module per stage: `bbcodex/parser.py` builds the tree, `bb
 | `bbcodex/transform.py` | `TagDef`, `UnknownTagStrategy`, attribute parsing (`parse_attrs`), the regex pre-pass (`apply_regex_tags`) and `transform` |
 | `bbcodex/postprocess.py` | `normalize_block_spacing`, the Markdown blank-line cleanup |
 | `bbcodex/emit.py` | `emit_bbcode`, which writes a tree back as BBCode for `fix` |
+| `bbcodex/escape.py` | `encode` and the encoders it picks for a placeholder value: Markdown escaping, percent-encoding and HTML escaping, plus `is_unsafe_url` |
 | `bbcodex/validator.py` | `validate`, `fix` and `ValidationIssue` |
 | `bbcodex/profiles.py` | `load_profile`, `load_preset` and `resolve_profile`: TOML loading and layer resolution, with cycle detection |
 | `bbcodex/exceptions.py` | `BBCodexError` and its subclasses |

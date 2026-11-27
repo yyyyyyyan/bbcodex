@@ -21,7 +21,7 @@ template = "{content}"
 
 # Media (render as link)
 [tags.media]
-template = "[Media: {attr}]({text})"
+template = "[Media: {attr}]({text|url})"
 
 # Attachments (render as placeholder)
 [tags.attach]

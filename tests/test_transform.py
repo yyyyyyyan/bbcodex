@@ -1346,10 +1346,40 @@ class TestTagDefRoleField:
             make()
 
 
+class TestTagDefModes:
+    """Test that a ``TagDef`` is in one mode, template or regex."""
+
+    @pytest.mark.parametrize(
+        "make",
+        [
+            lambda: TagDef(template="T{content}", pattern="x", replace="y"),
+            lambda: TagDef(template_inline="T", sub_pattern="x", sub_replace="y"),
+            lambda: TagDef(template_block="T", replace="y"),
+        ],
+        ids=["template", "template_inline", "template_block"],
+    )
+    def test_template_and_regex_fields_raise(self, make: Callable[[], TagDef]) -> None:
+        """Reject a template field set together with a regex field."""
+        with pytest.raises(ValueError, match="mixes template and regex fields"):
+            make()
+
+    def test_error_names_the_fields(self) -> None:
+        """Name the template and the regex fields that clash."""
+        with pytest.raises(
+            ValueError,
+            match=r"fields: 'template' with 'pattern', 'replace'; use one mode",
+        ):
+            TagDef(template="T", pattern="x", replace="y")
+
+    def test_regex_fields_alone_are_accepted(self) -> None:
+        """Accept a regex-mode definition with its parsing flags."""
+        assert TagDef(pattern="x", replace="y", self_closing=True).pattern == "x"
+
+
 class TestTextPlaceholder:
     """Test the ``{text}`` placeholder, the children's text without markup."""
 
-    _LINK = TagDef(template="[{content}]({text})")
+    _LINK = TagDef(template="[{content}]({text|url})")
 
     def test_text_drops_markup_of_known_tags(self) -> None:
         """Render a child tag's Markdown in ``{content}``, not in ``{text}``."""
@@ -1534,3 +1564,270 @@ class TestOutputBudget:
         nodes = (TextNode(" " * 1_000, 0), block)
         with pytest.raises(OutputTooLargeError):
             transform(nodes, tags, max_output=10_000)
+
+
+class TestPlaceholderFilters:
+    """Test the filters that encode a placeholder value for its place."""
+
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param("[{content}]({attr|url})", "[t](a%20b%29)", id="url"),
+            pytest.param(
+                "<summary>{attr|html}</summary>", "<summary>a b)</summary>", id="html"
+            ),
+            pytest.param("**{attr}**", "**a b)**", id="markdown"),
+            pytest.param("{attr|raw}", "a b)", id="raw"),
+        ],
+    )
+    def test_attribute_is_encoded_for_its_place(
+        self, template: str, expected: str
+    ) -> None:
+        """Encode an attribute as its filter says, and Markdown-escape it by default."""
+        nodes = (TagNode("a", "a b)", (TextNode("t", 8),), position=0),)
+        assert transform(nodes, {"a": TagDef(template=template)}) == expected
+
+    def test_unfiltered_attribute_is_markdown_escaped(self) -> None:
+        """Escape Markdown in an attribute that has no filter."""
+        nodes = (TagNode("q", "[x](http://evil)", (TextNode("t", 20),), position=0),)
+        tags = {"q": TagDef(template="**{attr}:** {content}")}
+        assert transform(nodes, tags) == "**\\[x\\](http://evil):** t"
+
+    @pytest.mark.parametrize(
+        ("template", "attr", "expected"),
+        [
+            pytest.param(
+                "```{content}```\n{attr}",
+                "<img src=x>",
+                "```y```\n&lt;img src=x>",
+                id="after-a-code-span",
+            ),
+            pytest.param(
+                "```\n{attr}\n```\n{attr}",
+                "*x*",
+                "```\n*x*\n```\n\\*x\\*",
+                id="after-a-closed-fence",
+            ),
+        ],
+    )
+    def test_attribute_outside_a_fence_is_escaped(
+        self, template: str, attr: str, expected: str
+    ) -> None:
+        """Escape a value that only looks like it follows a fence opener."""
+        nodes = (TagNode("c", attr, (TextNode("y", 6),), position=0),)
+        assert transform(nodes, {"c": TagDef(template=template)}) == expected
+
+    def test_fence_is_lengthened_past_raw_text(self) -> None:
+        """Keep a fence closed when the raw text inside it holds a fence."""
+        tags = {"f": TagDef(template="```\n{text}\n```")}
+        nodes = (TagNode("f", None, (TextNode("```", 3),), position=0),)
+        assert transform(nodes, tags) == "````\n```\n````"
+
+    def test_attribute_after_other_placeholders_starts_a_line(self) -> None:
+        """Escape a block marker in a value that only placeholders precede."""
+        nodes = (TagNode("x", "# h", (), position=0),)
+        assert transform(nodes, {"x": TagDef(template="{content} {attr}")}) == " \\# h"
+
+    @pytest.mark.parametrize(
+        "prefix",
+        [
+            pytest.param("> ", id="block-quote"),
+            pytest.param("- ", id="bullet"),
+            pytest.param("1. ", id="ordered"),
+            pytest.param("> - ", id="nested"),
+        ],
+    )
+    def test_attribute_after_a_container_marker_starts_a_line(
+        self, prefix: str
+    ) -> None:
+        """Escape a block marker in a value that a quote or list marker precedes."""
+        nodes = (TagNode("x", "# h", (), position=0),)
+        tags = {"x": TagDef(template=prefix + "{attr}")}
+        assert transform(nodes, tags) == prefix + "\\# h"
+
+    def test_attribute_of_spaces_and_stars_is_no_thematic_break(self) -> None:
+        """Escape a lone ``*`` so ``**{attr}**`` can't become a horizontal rule."""
+        nodes = (TagNode("n", " * ", (), position=0),)
+        assert transform(nodes, {"n": TagDef(template="**{attr}**")}) == "** \\* **"
+
+    def test_attribute_in_a_code_block_is_raw(self) -> None:
+        """Insert an unfiltered attribute inside a fenced block as written."""
+        nodes = (TagNode("c", "*x*", (TextNode("y", 6),), position=0),)
+        tags = {"c": TagDef(template="```\n{attr}\n{content}\n```")}
+        assert transform(nodes, tags) == "```\n*x*\ny\n```"
+
+    @pytest.mark.parametrize(
+        ("make", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(template="[{content}]({attr|link})"),
+                r"unknown filter 'link'; valid filters are \['html', 'image', "
+                r"'raw', 'url'\]",
+                id="unknown-filter",
+            ),
+            pytest.param(
+                lambda: TagDef(template="<td>{content|html}</td>"),
+                r"filters \{content\}, which is Markdown",
+                id="filtered-content",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="(a)", replace="{1|html}"),
+                r"unknown filter 'html'; valid filters are \['url'\]",
+                id="group-filter",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x\n```{attr|url}\n{content}\n```"),
+                r"filters a placeholder on the fence line '```\{attr\|url\}'",
+                id="fence-line-filter",
+            ),
+        ],
+    )
+    def test_bad_filter_raises(self, make: Callable[[], TagDef], message: str) -> None:
+        """Reject a filter that is unknown, on ``{content}`` or on a fence line."""
+        with pytest.raises(ValueError, match=message):
+            make()
+
+    def test_group_url_filter_encodes_the_group(self) -> None:
+        """Percent-encode a regex group that lands in a link destination."""
+        tag = TagDef(pattern=r"\[\[(.+?)\]\]", replace="[{1}](http://w/{1|url})")
+        assert apply_regex_tags("[[a b)]]", {"w": tag}) == "[a b)](http://w/a%20b%29)"
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "[two=java|script:alert(1)]",
+                "[go](javascript%3Aalert%281%29)",
+                id="split-scheme",
+            ),
+            pytest.param(
+                "[two=&#10|6;avascript:alert(1)]",
+                "[go](%26#106;avascript%3Aalert%281%29)",
+                id="split-entity",
+            ),
+            pytest.param("[two=https://a|/b c]", "[go](https://a/b%20c)", id="safe"),
+        ],
+    )
+    def test_adjacent_url_groups_are_one_url(self, text: str, expected: str) -> None:
+        """Check the scheme of adjacent ``{N|url}`` groups as one joined URL."""
+        tag = TagDef(
+            pattern=r"\[two=([^|\]]+)\|([^\]]+)\]", replace="[go]({1|url}{2|url})"
+        )
+        assert apply_regex_tags(text, {"two": tag}) == expected
+
+
+class TestUnsafeLinks:
+    """Test that a tag with an unsafe link target renders without the link."""
+
+    _LINK = TagDef(template="[{content}]({attr|url})")
+
+    @pytest.mark.parametrize(
+        ("tags", "attr", "is_inline", "expected"),
+        [
+            pytest.param({"a": _LINK}, "javascript:alert(1)", False, "*x*", id="block"),
+            pytest.param(
+                {"a": TagDef(template="?", template_inline="[{content}]({attr|url})")},
+                "javascript:alert(1)",
+                True,
+                "*x*",
+                id="inline",
+            ),
+            pytest.param(
+                {"a": _LINK}, "https://ok", False, "[*x*](https://ok)", id="safe"
+            ),
+        ],
+    )
+    def test_unsafe_target_renders_the_content(
+        self,
+        tags: dict[str, TagDef],
+        attr: str,
+        *,
+        is_inline: bool,
+        expected: str,
+    ) -> None:
+        """Drop the link and keep the content it showed when the target can run code."""
+        child = TextNode("*x*", 3)
+        node = TagNode("a", attr, (child,), position=0)
+        nodes = (TextNode("p ", 0), node) if is_inline else (node,)
+        prefix = "p " if is_inline else ""
+        assert transform(nodes, tags) == prefix + expected
+
+    def test_unsafe_target_on_a_distributed_tag_renders_the_content(self) -> None:
+        """Drop the link of a ``distribute`` tag whose target is unsafe."""
+        tags = {"a": TagDef(template="[{content}]({attr|url})", distribute=True)}
+        nodes = (TagNode("a", "vbscript:x", (TextNode("x\ny", 3),), position=0),)
+        assert transform(nodes, tags) == "x\ny"
+
+    def test_unsafe_target_of_a_template_that_hides_the_children_is_empty(
+        self,
+    ) -> None:
+        """Keep hiding the children when the template shows only an unsafe URL."""
+        tags = {"vid": TagDef(template="{attr|url}")}
+        nodes = (TagNode("vid", "javascript:x", (TextNode("hidden", 5),), position=0),)
+        assert transform(nodes, tags) == ""
+
+    def test_unsafe_image_renders_the_escaped_text(self) -> None:
+        """Show a template that holds only the URL as its text, escaped."""
+        tags = {"img": TagDef(template="![i]({text|image})")}
+        child = TextNode("javascript:*x*", 5)
+        nodes = (TagNode("img", None, (child,), position=0),)
+        assert transform(nodes, tags) == "javascript:\\*x\\*"
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "data:image/png;base64,A", "![i](data:image/png;base64,A)", id="png"
+            ),
+            pytest.param("data:image/webp,A", "![i](data:image/webp,A)", id="webp"),
+            pytest.param("data:image/svg+xml,A", "data:image/svg+xml,A", id="svg"),
+        ],
+    )
+    def test_only_raster_data_images_are_kept(self, source: str, expected: str) -> None:
+        """Keep a raster ``data:image/`` source, and drop an SVG one."""
+        tags = {"img": TagDef(template="![i]({text|image})")}
+        nodes = (TagNode("img", None, (TextNode(source, 5),), position=0),)
+        assert transform(nodes, tags) == expected
+
+    @pytest.mark.parametrize(
+        ("template", "attr", "expected"),
+        [
+            pytest.param(
+                "[l](mailto:{attr|url})",
+                "javascript:x",
+                "[l](mailto:javascript:x)",
+                id="fixed-scheme-prefix",
+            ),
+            pytest.param(
+                "[{content}]({attr.a|url}{attr.b|url})",
+                "a=java b=script:x",
+                "t",
+                id="adjacent-placeholders",
+            ),
+            pytest.param(
+                '<a href="{attr|url}">{content}</a>',
+                "javascript:alert(1)",
+                "t",
+                id="quoted-html-attribute",
+            ),
+            pytest.param(
+                "<a href={attr|url}>{content}</a>",
+                "javascript:alert(1)",
+                "t",
+                id="unquoted-html-attribute",
+            ),
+            pytest.param(
+                '<a href="{attr|url}">{content}</a>',
+                'x"onclick="alert(1)',
+                '<a href="x%22onclick=%22alert%281%29">t</a>',
+                id="quote-in-html-attribute",
+            ),
+        ],
+    )
+    def test_scheme_is_checked_where_the_url_starts(
+        self, template: str, attr: str, expected: str
+    ) -> None:
+        """Check the URL that the placeholders at a target's start build."""
+        tags = {"x": TagDef(template=template)}
+        nodes = (TagNode("x", attr, (TextNode("t", 3),), position=0),)
+        assert transform(nodes, tags) == expected

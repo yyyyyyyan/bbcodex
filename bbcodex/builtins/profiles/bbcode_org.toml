@@ -55,4 +55,4 @@ raw = true
 
 # YouTube (embed as link)
 [tags.youtube]
-template = "[YouTube](https://www.youtube.com/watch?v={text})"
+template = "[YouTube](https://www.youtube.com/watch?v={text|url})"

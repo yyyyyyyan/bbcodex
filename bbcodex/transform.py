@@ -4,9 +4,19 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, fields
-from typing import Literal, TYPE_CHECKING
+from typing import cast, Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
+from bbcodex.escape import (
+    encode,
+    encode_regex_url,
+    encoded_length,
+    escape_markdown,
+    GROUP_FILTERS,
+    is_unsafe_url,
+    PLACEHOLDER_FILTERS,
+    URL_FILTERS,
+)
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
 
 if TYPE_CHECKING:
@@ -16,16 +26,22 @@ UnknownTagStrategy = Literal["passthrough", "strip", "error"]
 
 CONTENT_PLACEHOLDER = "{content}"
 TEXT_PLACEHOLDER = "{text}"
-ATTR_PLACEHOLDER_START = "{attr"
 DISTRIBUTE_FIELDS = ("template", "template_no_attr", "template_with_attr")
 
 _NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
-_TEMPLATE_PLACEHOLDER_RE = re.compile(r"\{(content|text|attr(?:\.([^}]+))?)\}")
-_GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)\}")
+_TEMPLATE_PLACEHOLDER_RE = re.compile(
+    r"\{(content|text|attr(?:\.([^}|]+))?)(?:\|([^}]*))?\}"
+)
+_GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)(?:\|([^}]*))?\}")
+_GROUP_FILL_RE = re.compile(r"(?:\{[1-9][0-9]*\|url\})+|\{([1-9][0-9]*)\}")
+_CONTAINER_MARKERS_RE = re.compile(
+    r"\A(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*"
+)
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
 _BLOCK_SEPARATOR = "\n\n"
+_URL_OPENERS = frozenset("(<\"'=\n\t ")
 _TAB_WIDTH = 4
 MIN_FENCE_LENGTH = 3
 """Shortest run of backticks or tildes that makes a Markdown code fence."""
@@ -59,7 +75,14 @@ class TagDef:
     ``{content}`` is the rendered Markdown of the tag's children and may
     appear at most once in a template, because a template that repeats it
     doubles the output at every level of nesting. ``{text}`` is the
-    children's text without markup, for places such as a link target.
+    children's text without markup; put it in a link target as
+    ``{text|url}``.
+    A ``{text}`` or ``{attr}`` value is Markdown-escaped, unless a filter
+    names another place: ``{attr|url}`` percent-encodes a URL,
+    ``{text|image}`` does the same for an image source, ``{attr|html}``
+    escapes for an HTML block, and ``{attr|raw}`` inserts the value as it
+    is. A tag whose ``url`` or ``image`` value is a ``javascript:``,
+    ``vbscript:`` or ``data:`` URL renders its text without the link.
     A template line that holds only a code fence is lengthened past any run
     of the same character in the content, and in the attribute when the
     attribute sits on another line. An attribute on a fence line becomes
@@ -70,7 +93,8 @@ class TagDef:
     onto one line wherever a template uses it.
     Templates can also use ``{attr.0}`` (positional value) or ``{attr.KEY}``
     (named pair value) to access structured parts of the attribute string.
-    Regex mode uses ``{1}``, ``{2}``, etc. for capture groups.
+    Regex mode uses ``{1}``, ``{2}``, etc. for capture groups, and
+    ``{1|url}`` percent-encodes one.
 
     :param template: Default template string.
     :param template_no_attr: Template used when no attribute is present.
@@ -102,9 +126,11 @@ class TagDef:
     :param role: Semantic construct this tag renders as (e.g.
         ``strikethrough``). The active preset supplies the rendering.
     :raises ValueError: If ``role`` is set together with a rendering field,
-        if a template uses ``{content}`` more than once, if a
-        ``distribute`` definition uses ``{text}`` or a line break in a
-        template, or if ``content_prefix`` contains a line break.
+        if a template field is set together with a regex field, if a
+        template uses ``{content}`` more than once, if a ``distribute``
+        definition uses ``{text}`` or a line break in a template, if
+        ``content_prefix`` contains a line break, or if a placeholder names
+        an unknown filter or filters ``{content}``.
     """
 
     template: str | None = None
@@ -123,16 +149,19 @@ class TagDef:
     role: str | None = None
 
     def __post_init__(self) -> None:
-        """Reject a role-mode definition with rendering fields, and unbounded templates.
+        """Reject a definition that mixes modes, and unbounded templates.
 
-        Each rule stops the output from multiplying at every level of
-        nesting: a second ``{content}`` doubles it, and a line break in a
-        prefix or a per-line template doubles the lines.
+        A definition is in one mode, role, template or regex. The rules
+        that stop the output from multiplying at every level of nesting
+        are that a second ``{content}`` doubles it, and that a line break
+        in a prefix or a per-line template doubles the lines.
 
         :raises ValueError: If ``role`` is set together with a rendering field,
-            if a template uses ``{content}`` more than once, if a
-            ``distribute`` definition uses ``{text}`` or a line break in a
-            template, or if ``content_prefix`` contains a line break.
+            if a template field is set together with a regex field, if a
+            template uses ``{content}`` more than once, if a ``distribute``
+            definition uses ``{text}`` or a line break in a template, if
+            ``content_prefix`` contains a line break, or if a placeholder
+            names an unknown filter or filters ``{content}``.
         """
         if self.role is not None:
             conflicting = _role_conflicts(self)
@@ -143,31 +172,23 @@ class TagDef:
                     "or remove 'role'"
                 )
                 raise ValueError(msg)
+        templated = [n for n in TEMPLATE_FIELDS if getattr(self, n) is not None]
+        regex = [n for n in REGEX_FIELDS if getattr(self, n) is not None]
+        if templated and regex:
+            msg = (
+                "a definition mixes template and regex fields: "
+                f"{', '.join(map(repr, templated))} with "
+                f"{', '.join(map(repr, regex))}; use one mode"
+            )
+            raise ValueError(msg)
+        for name in REGEX_TEMPLATE_FIELDS:
+            template = getattr(self, name)
+            if template is not None:
+                _check_filters(name, template)
         for name in TEMPLATE_FIELDS:
             template = getattr(self, name)
-            if template is None:
-                continue
-            uses = template.count(CONTENT_PLACEHOLDER)
-            if uses > 1:
-                msg = (
-                    f"TagDef {name} {template!r} uses {CONTENT_PLACEHOLDER} "
-                    f"{uses} times; use it once, and {TEXT_PLACEHOLDER} for "
-                    "the other places"
-                )
-                raise ValueError(msg)
-            if self.distribute and TEXT_PLACEHOLDER in template:
-                msg = (
-                    f"TagDef {name} {template!r} uses {TEXT_PLACEHOLDER} "
-                    f"with distribute; use {CONTENT_PLACEHOLDER}, or remove "
-                    "distribute"
-                )
-                raise ValueError(msg)
-            if self.distribute and name in DISTRIBUTE_FIELDS and "\n" in template:
-                msg = (
-                    f"TagDef {name} {template!r} contains a line break with "
-                    "distribute; remove the line break, or remove distribute"
-                )
-                raise ValueError(msg)
+            if template is not None:
+                _check_template(name, template, distribute=self.distribute)
         if self.content_prefix is not None and "\n" in self.content_prefix:
             msg = (
                 f"TagDef content_prefix {self.content_prefix!r} contains a "
@@ -177,6 +198,89 @@ class TagDef:
 
 
 TEMPLATE_FIELDS = tuple(f.name for f in fields(TagDef) if f.name.startswith("template"))
+REGEX_FIELDS = ("pattern", "replace", "sub_pattern", "sub_replace")
+REGEX_TEMPLATE_FIELDS = ("replace", "sub_replace")
+
+
+def _check_template(field: str, template: str, *, distribute: bool) -> None:
+    """Reject a template whose output could multiply at every level of nesting.
+
+    :param field: The template field, for the error message.
+    :param template: The template to check.
+    :param distribute: Whether the definition applies its template per line.
+    :raises ValueError: If the template repeats ``{content}``, has a bad
+        filter or a filter on a fence line, or, with ``distribute``, uses
+        ``{text}`` or a line break.
+    """
+    _check_filters(field, template)
+    for line in _template_lines(template):
+        if line.fence is not None and any(
+            m.group(3) for m in _TEMPLATE_PLACEHOLDER_RE.finditer(line.text)
+        ):
+            msg = (
+                f"TagDef {field} {template!r} filters a placeholder on the "
+                f"fence line {line.text!r}, where it becomes the info string; "
+                "remove the filter"
+            )
+            raise ValueError(msg)
+    uses = _placeholder_uses(template, "content")
+    if uses > 1:
+        msg = (
+            f"TagDef {field} {template!r} uses {CONTENT_PLACEHOLDER} "
+            f"{uses} times; use it once, and {TEXT_PLACEHOLDER} for "
+            "the other places"
+        )
+        raise ValueError(msg)
+    if distribute and _placeholder_uses(template, "text"):
+        msg = (
+            f"TagDef {field} {template!r} uses {TEXT_PLACEHOLDER} "
+            f"with distribute; use {CONTENT_PLACEHOLDER}, or remove "
+            "distribute"
+        )
+        raise ValueError(msg)
+    if distribute and field in DISTRIBUTE_FIELDS and "\n" in template:
+        msg = (
+            f"TagDef {field} {template!r} contains a line break with "
+            "distribute; remove the line break, or remove distribute"
+        )
+        raise ValueError(msg)
+
+
+def _placeholder_uses(template: str, name: str) -> int:
+    """Count a template's placeholders for one value, filtered or not."""
+    return sum(m.group(1) == name for m in _TEMPLATE_PLACEHOLDER_RE.finditer(template))
+
+
+def _check_filters(field: str, template: str) -> None:
+    """Reject a placeholder filter that is unknown or applied to ``{content}``.
+
+    :param field: The template or replacement field, which sets the valid
+        filters.
+    :param template: The template or replacement to check.
+    :raises ValueError: If a filter is not one the field accepts, or a
+        template filters ``{content}``.
+    """
+    regex = field in REGEX_TEMPLATE_FIELDS
+    pattern = _GROUP_PLACEHOLDER_RE if regex else _TEMPLATE_PLACEHOLDER_RE
+    valid = GROUP_FILTERS if regex else PLACEHOLDER_FILTERS
+    for m in pattern.finditer(template):
+        how = m.group(2) if regex else m.group(3)
+        if how is None:
+            continue
+        if not regex and m.group(1) == "content":
+            msg = (
+                f"TagDef {field} {template!r} filters {CONTENT_PLACEHOLDER}, "
+                f"which is Markdown; filter {TEXT_PLACEHOLDER} instead"
+            )
+            raise ValueError(msg)
+        if how not in valid:
+            msg = (
+                f"TagDef {field} {template!r} uses unknown filter {how!r}; "
+                f"valid filters are {sorted(valid)}"
+            )
+            raise ValueError(msg)
+
+
 ROLE_COMPATIBLE_FIELDS = frozenset({"role", "raw", "self_closing"})
 
 
@@ -300,13 +404,23 @@ def _find_eq_in_token(raw: str, start: int) -> int | None:
 
 
 def _fill_groups(tmpl: str, texts: Sequence[str]) -> str:
-    """Fill numbered placeholders in one pass, so group text stays as captured."""
+    """Fill numbered placeholders in one pass, so group text stays as captured.
 
-    def fill(m: re.Match[str]) -> str:
+    Adjacent ``{N|url}`` placeholders make one URL, so their groups are
+    encoded together and a scheme split across them is still found.
+    """
+
+    def group(m: re.Match[str]) -> str:
         index = int(m.group(1))
         return texts[index - 1] if 1 <= index <= len(texts) else m.group()
 
-    return _GROUP_PLACEHOLDER_RE.sub(fill, tmpl)
+    def fill(m: re.Match[str]) -> str:
+        if m.group(1) is not None:
+            return group(m)
+        run = _GROUP_PLACEHOLDER_RE.finditer(m.group())
+        return encode_regex_url("".join(group(p) for p in run))
+
+    return _GROUP_FILL_RE.sub(fill, tmpl)
 
 
 def _build_replacer(tmpl: str) -> Callable[[re.Match[str]], str]:
@@ -570,61 +684,81 @@ def _render_tag(
         tag is unknown.
     """
     tag_def = tags.get(node.name)
-
-    if tag_def is not None:
-        if is_inline and "\n" not in content and tag_def.template_inline is not None:
-            template = _lengthen_delimiters(tag_def.template_inline, content, node.attr)
-            budget.check(_size_bound(template, len(content), len(text), node.attr))
-            return _with_text(
-                template, _substitute(template, content, text, node.attr), text
-            )
-
-        selected = _select_template(tag_def, node.attr, content)
-
-        if selected is None:
-            return None
-
-        if tag_def.distribute and "\n" in content:
-            base = (
-                tag_def.template_with_attr or tag_def.template
-                if node.attr is not None
-                else tag_def.template_no_attr or tag_def.template
-            )
-            if base is not None:
-                lines = content.count("\n") + 1
-                delimiters = base.count("`") + base.count("~")
-                budget.check(
-                    len(content)
-                    + lines * _size_bound(base, 0, 0, node.attr)
-                    + delimiters * (len(content) + lines)
-                )
-                if _LIST_ITEM_RE.search(content):
-                    rendered = _distribute_across_lines(base, content, node.attr)
-                else:
-                    rendered = _distribute_across_paragraphs(base, content, node.attr)
-                return _with_text(base, rendered, text)
-
-        if tag_def.raw and "\n{content}\n" in selected:
-            content = _FRAMING_NEWLINE_RE.sub("", content)
-
-        if tag_def.content_prefix is not None:
-            lines = content.count("\n") + 1
-            budget.check(len(content) + lines * len(tag_def.content_prefix))
-            content = _apply_prefix(content.strip("\n"), tag_def.content_prefix)
-
-        template = _lengthen_delimiters(selected, content, node.attr)
-        separator = (
-            _BLOCK_SEPARATOR
-            if tag_def.content_prefix is not None and not is_inline
-            else ""
+    if tag_def is None:
+        return None
+    chosen = _choose_template(tag_def, node.attr, content, is_inline=is_inline)
+    if chosen is None:
+        return None
+    template, mode = chosen
+    if _links_unsafely(template, text, node.attr):
+        return _without_link(template, content, text, budget, is_inline=is_inline)
+    if mode == "distribute":
+        return _render_distributed(template, content, text, node.attr, budget)
+    if mode == "inline":
+        lengthened = _lengthen_delimiters(template, content, node.attr, text)
+        budget.check(_size_bound(lengthened, len(content), text, node.attr))
+        return _with_text(
+            template, _substitute(lengthened, content, text, node.attr), text
         )
-        budget.check(
-            _size_bound(template, len(content), len(text), node.attr) + len(separator)
-        )
-        rendered = _substitute(template, content, text, node.attr) + separator
-        return _with_text(selected, rendered, text)
 
-    return None
+    if tag_def.raw and "\n{content}\n" in template:
+        content = _FRAMING_NEWLINE_RE.sub("", content)
+
+    if tag_def.content_prefix is not None:
+        lines = content.count("\n") + 1
+        budget.check(len(content) + lines * len(tag_def.content_prefix))
+        content = _apply_prefix(content.strip("\n"), tag_def.content_prefix)
+
+    lengthened = _lengthen_delimiters(template, content, node.attr, text)
+    separator = (
+        _BLOCK_SEPARATOR if tag_def.content_prefix is not None and not is_inline else ""
+    )
+    budget.check(
+        _size_bound(lengthened, len(content), text, node.attr) + len(separator)
+    )
+    rendered = _substitute(lengthened, content, text, node.attr) + separator
+    return _with_text(template, rendered, text)
+
+
+_RenderMode = Literal["inline", "distribute", "block"]
+
+
+def _choose_template(
+    tag_def: TagDef, attr: str | None, content: str, *, is_inline: bool
+) -> tuple[str, _RenderMode] | None:
+    """Pick the template that renders a tag, and how, or ``None`` if none applies."""
+    if is_inline and "\n" not in content and tag_def.template_inline is not None:
+        return tag_def.template_inline, "inline"
+    selected = _select_template(tag_def, attr, content)
+    if selected is None:
+        return None
+    if tag_def.distribute and "\n" in content:
+        base = (
+            tag_def.template_with_attr or tag_def.template
+            if attr is not None
+            else tag_def.template_no_attr or tag_def.template
+        )
+        if base is not None:
+            return base, "distribute"
+    return selected, "block"
+
+
+def _render_distributed(
+    base: str, content: str, text: str, attr: str | None, budget: _OutputBudget
+) -> tuple[str, str]:
+    """Apply a ``distribute`` template to each line, after checking the bound."""
+    lines = content.count("\n") + 1
+    delimiters = base.count("`") + base.count("~")
+    budget.check(
+        len(content)
+        + lines * _size_bound(base, 0, "", attr)
+        + delimiters * (len(content) + lines)
+    )
+    if _LIST_ITEM_RE.search(content):
+        rendered = _distribute_across_lines(base, content, attr)
+    else:
+        rendered = _distribute_across_paragraphs(base, content, attr)
+    return _with_text(base, rendered, text)
 
 
 def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
@@ -669,22 +803,28 @@ def _lengthen_code_spans(template: str, content: str) -> str:
     return _CODE_SPAN_RE.sub(lengthen, template)
 
 
-def _size_bound(
-    template: str, content_size: int, text_size: int, attr: str | None
-) -> int:
+def _size_bound(template: str, content_size: int, text: str, attr: str | None) -> int:
     """Bound a substitution's length, so the limit is checked before it is built."""
-    attr_size = len(attr) if attr is not None else 0
-    return (
-        len(template)
-        + template.count(CONTENT_PLACEHOLDER) * content_size
-        + template.count(TEXT_PLACEHOLDER) * text_size
-        + template.count(ATTR_PLACEHOLDER_START) * attr_size
+    values = _PlaceholderValues.read(template, text, attr)
+
+    def size(m: re.Match[str], line: _TemplateLine) -> int:
+        if m.group(1) == "content":
+            return content_size
+        value = values.of(m)
+        if line.fence is not None:
+            return len(value) + 1
+        return encoded_length(value, line.filter_of(m))
+
+    return len(template) + sum(
+        size(m, line)
+        for line in _template_lines(template)
+        for m in _TEMPLATE_PLACEHOLDER_RE.finditer(line.text)
     )
 
 
 def _with_text(template: str, rendered: str, text: str) -> tuple[str, str]:
     """Pass up the children's text, or the Markdown when the template hides them."""
-    if CONTENT_PLACEHOLDER in template or TEXT_PLACEHOLDER in template:
+    if _placeholder_uses(template, "content") or _placeholder_uses(template, "text"):
         return rendered, text
     return rendered, rendered
 
@@ -797,9 +937,13 @@ def _apply_prefix(content: str, prefix: str) -> str:
     return "\n".join(prefix + line for line in lines)
 
 
-def _lengthen_delimiters(template: str, content: str, attr: str | None) -> str:
-    """Lengthen fences and code spans, so a bound can be taken before filling."""
-    return _lengthen_code_spans(_lengthen_fences(template, content, attr), content)
+def _lengthen_delimiters(
+    template: str, content: str, attr: str | None, text: str = ""
+) -> str:
+    """Lengthen fences and code spans past every value, before filling and bounding."""
+    has_text = _placeholder_uses(template, "text")
+    scanned = f"{content}\n{_single_line(text)}" if has_text else content
+    return _lengthen_code_spans(_lengthen_fences(template, scanned, attr), content)
 
 
 def _substitute(template: str, content: str, text: str, attr: str | None) -> str:
@@ -809,38 +953,161 @@ def _substitute(template: str, content: str, text: str, attr: str | None) -> str
     the text or the attribute from being substituted again.
 
     :param template: The template with ``{content}``, ``{text}``,
-        ``{attr}`` and ``{attr.KEY}`` placeholders.
+        ``{attr}`` and ``{attr.KEY}`` placeholders, each but ``{content}``
+        with an optional filter.
     :param content: The transformed content string.
     :param text: The content's text without markup.
     :param attr: The raw attribute string (or ``None``).
     :returns: The template with placeholders replaced.
     """
-    parsed: dict[str, str] | None = None
+    values = _PlaceholderValues.read(template, text, attr)
 
-    def fill(m: re.Match[str], fence: str | None = None) -> str:
-        nonlocal parsed
+    def fill(m: re.Match[str], line: _TemplateLine) -> str:
         if m.group(1) == "content":
             return content
-        if m.group(1) == "text":
-            return _single_line(text)
-        if m.group(2) is None:
-            value = attr if attr is not None else ""
+        value = values.of(m)
+        if line.fence is not None:
+            return _info_string(value, line.fence)
+        line_start = _starts_line(line.text, m.start())
+        return encode(value, line.filter_of(m), line_start=line_start)
+
+    return "\n".join(
+        _TEMPLATE_PLACEHOLDER_RE.sub(lambda m, line=line: fill(m, line), line.text)
+        for line in _template_lines(template)
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class _TemplateLine:
+    """Hold one template line and where it sits relative to code fences.
+
+    :param text: The line.
+    :param fence: The fence character when the line opens or closes a
+        fenced block, else ``None``.
+    :param in_code: Whether the line is inside a fenced block.
+    """
+
+    text: str
+    fence: str | None
+    in_code: bool
+
+    def filter_of(self, m: re.Match[str]) -> str | None:
+        """Return a placeholder's filter; inside code, an unfiltered value is raw."""
+        how = cast("str | None", m.group(3))
+        return "raw" if self.in_code and how is None else how
+
+
+def _template_lines(template: str) -> list[_TemplateLine]:
+    """Split a template into lines, marking real fences as CommonMark reads them.
+
+    A backtick fence's info string can't hold a backtick, so a line of
+    three backticks, ``{content}`` and three more backticks is a code span,
+    not a fence. A closing fence uses the opening character, is at least
+    as long, and has nothing after it.
+    """
+    lines: list[_TemplateLine] = []
+    opener: tuple[str, int] | None = None
+    for text in template.split("\n"):
+        m = _TEMPLATE_FENCE_RE.match(text)
+        fence = str(m.group("fence")) if m else ""
+        rest = str(m.group("rest")) if m else ""
+        if opener is None and m and (fence[0] == "~" or "`" not in rest):
+            opener = (fence[0], len(fence))
+            lines.append(_TemplateLine(text, fence[0], in_code=False))
+        elif opener is not None and m and _closes(opener, fence, rest):
+            opener = None
+            lines.append(_TemplateLine(text, fence[0], in_code=False))
         else:
-            if parsed is None:
-                parsed = parse_attrs(attr) if attr is not None else {}
-            value = parsed.get(m.group(2), "")
-        value = _single_line(value)
-        return value if fence is None else _info_string(value, fence)
+            lines.append(_TemplateLine(text, None, in_code=opener is not None))
+    return lines
 
-    if "{attr" not in template or not _TEMPLATE_FENCE_RE.search(template):
-        return _TEMPLATE_PLACEHOLDER_RE.sub(fill, template)
 
-    lines: list[str] = []
-    for line in template.split("\n"):
-        opener = _TEMPLATE_FENCE_RE.match(line)
-        fence = opener.group("fence")[0] if opener else None
-        lines.append(_TEMPLATE_PLACEHOLDER_RE.sub(lambda m, f=fence: fill(m, f), line))
-    return "\n".join(lines)
+def _closes(opener: tuple[str, int], fence: str, rest: str) -> bool:
+    """Tell whether a fence line closes the block that ``opener`` began."""
+    char, length = opener
+    return fence[0] == char and len(fence) >= length and not rest.strip()
+
+
+@dataclass(frozen=True, slots=True)
+class _PlaceholderValues:
+    """Hold a tag's placeholder values, with its attribute parsed once.
+
+    :param text: The children's text.
+    :param attr: The raw attribute, or ``""`` when there is none.
+    :param parsed: The attribute's key-value pairs.
+    """
+
+    text: str
+    attr: str
+    parsed: dict[str, str]
+
+    @classmethod
+    def read(cls, template: str, text: str, attr: str | None) -> _PlaceholderValues:
+        """Read the values, parsing the attribute only if the template has keys."""
+        keyed = any(m.group(2) for m in _TEMPLATE_PLACEHOLDER_RE.finditer(template))
+        parsed = parse_attrs(attr) if keyed and attr is not None else {}
+        return cls(text, attr if attr is not None else "", parsed)
+
+    def of(self, m: re.Match[str]) -> str:
+        """Return the one-line value of a ``{text}`` or ``{attr…}`` placeholder."""
+        if m.group(1) == "text":
+            return _single_line(self.text)
+        if m.group(2) is None:
+            return _single_line(self.attr)
+        return _single_line(self.parsed.get(m.group(2), ""))
+
+
+def _without_link(
+    template: str, content: str, text: str, budget: _OutputBudget, *, is_inline: bool
+) -> tuple[str, str]:
+    """Render a tag whose link is unsafe as what the link showed, without the link.
+
+    A template that shows ``{content}`` gives it unchanged. One that shows
+    ``{text}``, such as an image, gives the text, Markdown-escaped. One that
+    shows neither hid the children, so it gives nothing.
+    """
+    if _placeholder_uses(template, "content"):
+        return content, text
+    if not _placeholder_uses(template, "text"):
+        return "", ""
+    value = _single_line(text)
+    budget.check(encoded_length(value, None))
+    return escape_markdown(value, line_start=not is_inline), text
+
+
+def _starts_line(line: str, position: int) -> bool:
+    """Tell whether only whitespace, placeholders or container markers precede a value.
+
+    A block quote or list marker starts a new block, so block syntax after
+    one is live, as at the start of a line.
+    """
+    prefix = _TEMPLATE_PLACEHOLDER_RE.sub("", line[:position])
+    return not _CONTAINER_MARKERS_RE.sub("", prefix).strip()
+
+
+def _links_unsafely(template: str, text: str, attr: str | None) -> bool:
+    """Tell whether a URL that starts with ``url`` or ``image`` values is unsafe.
+
+    Adjacent filtered placeholders make one URL, so their values are
+    checked together. A run after other template text, as in
+    ``mailto:{attr|url}``, has a fixed scheme and is not checked.
+    """
+    values = _PlaceholderValues.read(template, text, attr)
+    runs: list[list[re.Match[str]]] = []
+    for m in _TEMPLATE_PLACEHOLDER_RE.finditer(template):
+        if m.group(3) not in URL_FILTERS:
+            continue
+        if runs and runs[-1][-1].end() == m.start():
+            runs[-1].append(m)
+        elif m.start() == 0 or template[m.start() - 1] in _URL_OPENERS:
+            runs.append([m])
+    return any(
+        is_unsafe_url(
+            "".join(values.of(m) for m in run),
+            image=all(m.group(3) == "image" for m in run),
+        )
+        for run in runs
+    )
 
 
 def _single_line(value: str) -> str:

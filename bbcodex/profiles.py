@@ -18,15 +18,15 @@ from bbcodex.exceptions import (
     ProfileNotFoundError,
 )
 from bbcodex.transform import (
+    REGEX_FIELDS,
     ROLE_COMPATIBLE_FIELDS,
     TagDef,
     TEMPLATE_FIELDS,
     UnknownTagStrategy,
 )
 
-_REGEX_FIELDS = frozenset({"pattern", "replace", "sub_pattern", "sub_replace"})
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
-_ROLE_FORBIDDEN_FIELDS = _REGEX_FIELDS | {"raw", "role"}
+_ROLE_FORBIDDEN_FIELDS = frozenset(REGEX_FIELDS) | {"raw", "role"}
 _FORBIDDEN_NAME_CHARS = frozenset("/\\:")
 _WINDOWS_DEVICE_NAMES = frozenset(
     {"con", "prn", "aux", "nul"}
@@ -357,13 +357,9 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
         return _parse_role_tag(name, config)
 
     has_template = bool(config.keys() & TEMPLATE_FIELDS)
-    has_regex = bool(_REGEX_FIELDS & config.keys())
+    has_regex = bool(config.keys() & REGEX_FIELDS)
 
-    if has_template and has_regex:
-        msg = f"{label} '{name}' mixes template and regex fields"
-        raise ValueError(msg)
-
-    if has_regex:
+    if has_regex and not has_template:
         has_pattern = "pattern" in config
         has_replace = "replace" in config
         if has_pattern != has_replace:

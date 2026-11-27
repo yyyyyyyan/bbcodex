@@ -434,6 +434,21 @@ class TestParseTagDef:
                 {"template": "x", "pattern": "y", "replace": "z"},
             )
 
+    @pytest.mark.parametrize(
+        "config",
+        [
+            {"template": "x", "pattern": "y"},
+            {"template": "x", "sub_pattern": "y"},
+        ],
+        ids=["pattern", "sub_pattern"],
+    )
+    def test_mixed_mode_with_incomplete_pair_reports_the_mix(
+        self, config: dict[str, str]
+    ) -> None:
+        """Report the mixed modes, not the missing half of the regex pair."""
+        with pytest.raises(ValueError, match=r"^Tag 'bad': a definition mixes"):
+            _parse_tag_def("bad", config)
+
     def test_pattern_without_replace_raises(self) -> None:
         """Reject a tag with pattern but no replace."""
         with pytest.raises(ValueError, match="missing 'replace'"):

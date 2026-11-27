@@ -85,7 +85,7 @@ line
    ```
 1. two
 
-[link](http://example.com # INJECT)
+[link](http://example.com%20#%20INJECT)
 
 **Alice # INJECT:**
 

@@ -322,6 +322,7 @@ _UNCLOSED_RAW_MARKDOWN = {
     "pre": "```\n[b]x\n```",
     "codeblock": "```\n[b]x\n```",
     "plain": "[b]x",
+    "tex": "$$[b]x$$",
 }
 """Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile."""
 
