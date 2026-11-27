@@ -38,6 +38,7 @@ from bbcodex.escape import (
     URL_FILTERS,
 )
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
+from bbcodex.parser import raw_content_spans
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
@@ -455,12 +456,16 @@ def _find_eq_in_token(raw: str, start: int) -> int | None:
 
 
 def _fill_groups(
-    tmpl: str, texts: Sequence[str], wrap: Callable[[str], str] = str
+    tmpl: str,
+    texts: Sequence[str],
+    wrap: Callable[[str], str] = str,
+    encode_url: Callable[[str], str] = encode_regex_url,
 ) -> str:
     """Fill numbered placeholders in one pass, so group text stays as captured.
 
     Adjacent ``{N|url}`` placeholders make one URL, so their groups are
-    encoded together and a scheme split across them is still found.
+    encoded together, by ``encode_url``, and a scheme split across them is
+    still found.
     ``wrap`` is applied to what the template writes: its literal text and
     the encoded URLs in a link target, but not a plain group. An encoded
     URL elsewhere is text, which Markdown reads, so it is not wrapped.
@@ -478,7 +483,7 @@ def _fill_groups(
             out.append(group(m))
         else:
             run = _GROUP_PLACEHOLDER_RE.finditer(m.group())
-            url = encode_regex_url("".join(group(p) for p in run))
+            url = encode_url("".join(group(p) for p in run))
             out.append(wrap(url) if _in_link_target(tmpl[: m.start()]) else url)
         pos = m.end()
     out.append(wrap(tmpl[pos:]))
@@ -503,19 +508,20 @@ def _in_link_target(before: str) -> bool:
 
 
 def _build_replacer(
-    tmpl: str, wrap: Callable[[str], str] = str
+    tmpl: str, wrap: Callable[[str], str], encode_url: Callable[[str], str]
 ) -> Callable[[re.Match[str]], str]:
     """Build a replacement function for regex substitution.
 
     :param tmpl: Template string with ``{1}``, ``{2}``, etc. placeholders.
     :param wrap: Applied to the text the template writes, as in
         ``_fill_groups``.
+    :param encode_url: Encodes the text of each ``{N|url}`` run.
     :returns: A function suitable for ``re.sub``.
     """
 
     def replacer(m: re.Match[str]) -> str:
         groups = [m.group(i) or "" for i in range(1, m.re.groups + 1)]
-        return _fill_groups(tmpl, groups, wrap)
+        return _fill_groups(tmpl, groups, wrap, encode_url)
 
     return replacer
 
@@ -524,7 +530,8 @@ def _build_sub_replacer(
     outer_tmpl: str,
     sub_compiled: re.Pattern[str],
     sub_replacer: Callable[[re.Match[str]], str],
-    wrap: Callable[[str], str] = str,
+    wrap: Callable[[str], str],
+    encode_url: Callable[[str], str],
 ) -> Callable[[re.Match[str]], str]:
     """Build a replacement function that applies a secondary regex within each match.
 
@@ -536,6 +543,7 @@ def _build_sub_replacer(
     :param sub_replacer: Replacement function for the secondary regex.
     :param wrap: Applied to the text the outer template writes, as in
         ``_fill_groups``.
+    :param encode_url: Encodes the text of each ``{N|url}`` run.
     :returns: A function suitable for ``re.sub``.
     """
 
@@ -544,9 +552,14 @@ def _build_sub_replacer(
             "" if m.group(i) is None else sub_compiled.sub(sub_replacer, m.group(i))
             for i in range(1, m.re.groups + 1)
         ]
-        return _fill_groups(outer_tmpl, transformed, wrap)
+        return _fill_groups(outer_tmpl, transformed, wrap, encode_url)
 
     return replacer
+
+
+_SLOT = "\ue000"
+_SLOT_RE = re.compile(f"{_SLOT}(\\d+){_SLOT}")
+_ESCAPED_SLOT = f"{_SLOT}0{_SLOT}"
 
 
 def apply_regex_tags(
@@ -558,6 +571,11 @@ def apply_regex_tags(
     before AST parsing. Only tags with ``pattern`` and ``replace`` set
     are processed. Tags without regex fields are skipped.
 
+    The content of raw tags (``raw = true``) is hidden from the passes:
+    it is swapped for placeholders first and restored afterwards, so it
+    reaches the output as written. A ``{N|url}`` group that holds raw
+    content is encoded with that content in place.
+
     :param text: The raw BBCode source text.
     :param tags: Tag definitions (only regex-mode tags are applied).
     :param protect_output: Mark the Markdown that each replacement writes
@@ -565,24 +583,66 @@ def apply_regex_tags(
         escape it.
     :returns: The text after all regex substitutions.
     """
+    regex_defs = [
+        (tag_def.pattern, tag_def.replace, tag_def)
+        for tag_def in tags.values()
+        if tag_def.pattern is not None and tag_def.replace is not None
+    ]
+    if not regex_defs:
+        return text
+
+    raw_tags = {
+        name
+        for name, tag_def in tags.items()
+        if tag_def.raw and not tag_def.self_closing
+    }
+    self_closing_tags = {name for name, tag_def in tags.items() if tag_def.self_closing}
+    saved: list[str] = []
+    if raw_tags:
+        text, saved = _mask_raw_content(text, raw_tags, self_closing_tags)
+
+    def restore(masked: str) -> str:
+        return _SLOT_RE.sub(lambda m: saved[int(m.group(1))], masked)
+
+    def encode_url(run: str) -> str:
+        if not saved or _SLOT not in run:
+            return encode_regex_url(run)
+        saved.append(encode_regex_url(restore(run)))
+        return f"{_SLOT}{len(saved) - 1}{_SLOT}"
+
     wrap = protect if protect_output else str
-    for tag_def in tags.values():
-        if tag_def.pattern is None or tag_def.replace is None:
-            continue
-
-        compiled = re.compile(tag_def.pattern, _REGEX_FLAGS)
-
+    for pattern, template, tag_def in regex_defs:
+        compiled = re.compile(pattern, _REGEX_FLAGS)
         if tag_def.sub_pattern is not None and tag_def.sub_replace is not None:
             sub_compiled = re.compile(tag_def.sub_pattern, _REGEX_FLAGS)
-            sub_replacer = _build_replacer(tag_def.sub_replace, wrap)
-            text = compiled.sub(
-                _build_sub_replacer(tag_def.replace, sub_compiled, sub_replacer, wrap),
-                text,
+            sub_replacer = _build_replacer(tag_def.sub_replace, wrap, encode_url)
+            replacer = _build_sub_replacer(
+                template, sub_compiled, sub_replacer, wrap, encode_url
             )
         else:
-            text = compiled.sub(_build_replacer(tag_def.replace, wrap), text)
+            replacer = _build_replacer(template, wrap, encode_url)
+        text = compiled.sub(replacer, text)
 
-    return text
+    return restore(text) if saved else text
+
+
+def _mask_raw_content(
+    text: str, raw_tags: set[str], self_closing_tags: set[str]
+) -> tuple[str, list[str]]:
+    """Swap raw content and every U+E000 for numbered placeholders, kept in the list."""
+    spans = raw_content_spans(text, raw_tags, self_closing_tags)
+    if not spans:
+        return text, []
+    pieces: list[str] = []
+    saved = [_SLOT]
+    last = 0
+    for start, end in spans:
+        pieces.append(text[last:start].replace(_SLOT, _ESCAPED_SLOT))
+        pieces.append(f"{_SLOT}{len(saved)}{_SLOT}")
+        saved.append(text[start:end])
+        last = end
+    pieces.append(text[last:].replace(_SLOT, _ESCAPED_SLOT))
+    return "".join(pieces), saved
 
 
 def transform(
@@ -905,10 +965,35 @@ def _current_line(parts: list[str]) -> str:
     return "".join(reversed(tails))
 
 
+def _placement(line: str, rendered: str) -> tuple[str, str] | None:
+    """Tell how a block sits after the text on its line, or ``None`` if it is left.
+
+    The first item is ``"item"`` when the line holds only a list marker or
+    spaces, and ``"line"`` when the block starts a line of its own after
+    text. The second is the indent of the block's lines.
+    """
+    if not line:
+        return None
+    item = _LIST_ITEM_START_RE.match(line)
+    after_marker = line[item.end() :] if item else line
+    if not after_marker.strip():
+        return "item", " " * len(line.expandtabs(_TAB_WIDTH))
+    if not (rendered.startswith(_BLOCK_SEPARATOR) or _FENCE_START_RE.match(rendered)):
+        return None
+    lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
+    return "line", " " * len(lead.expandtabs(_TAB_WIDTH))
+
+
+def _placed_line(parts: list[str]) -> str:
+    """Return the current line as it will render, after escaping."""
+    return escape_marked_line(_current_line(parts), frozenset())
+
+
 def _placed_size_bound(parts: list[str], rendered: str) -> int:
-    """Bound ``_place_block``'s result: each line gains the current line's width."""
-    width = _TAB_WIDTH * len(_current_line(parts))
-    return len(rendered) + (rendered.count("\n") + 1) * (width + 1)
+    """Bound ``_place_block``'s result: each line gains the indent it will get."""
+    placement = _placement(_placed_line(parts), rendered)
+    indent = len(placement[1]) if placement else 0
+    return len(rendered) + 1 + (rendered.count("\n") + 1) * indent
 
 
 def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
@@ -928,22 +1013,16 @@ def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
     """
     if "\n" not in rendered:
         return rendered
-    line = escape_marked_line(_current_line(parts), frozenset())
-    if not line:
+    placement = _placement(_placed_line(parts), rendered)
+    if placement is None:
         return rendered
-    item = _LIST_ITEM_START_RE.match(line)
-    after_marker = line[item.end() :] if item else line
-    if not after_marker.strip():
-        indent = " " * len(line.expandtabs(_TAB_WIDTH))
+    kind, indent = placement
+    if kind == "item":
         first, *rest = rendered.split("\n")
         return "\n".join([first, *(indent + text if text else text for text in rest)])
     breaks_line = rendered.startswith(_BLOCK_SEPARATOR)
-    if not breaks_line and not _FENCE_START_RE.match(rendered):
-        return rendered
     if breaks_line:
         _drop_trailing_spaces(parts, budget)
-    lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
-    indent = " " * len(lead.expandtabs(_TAB_WIDTH))
     lines = [indent + text if text else text for text in rendered.split("\n")]
     if breaks_line and not lines[-1]:
         lines[-1] = indent
@@ -1163,17 +1242,32 @@ def _choose_template(
     return selected, "block"
 
 
+def _distributed_size_bound(base: str, content: str, attr: str | None) -> int:
+    """Bound ``_render_distributed``'s result, before it is built.
+
+    Each line gets the template once. A fence or a code span in the template
+    can grow by the longest run in a line, so only then is each delimiter
+    charged for the content once more.
+    """
+    lines = content.count("\n") + 1
+    bound = len(content) + lines * _size_bound(base, 0, "", attr)
+    if _lengthens_delimiters(base):
+        bound += (base.count("`") + base.count("~")) * (len(content) + lines)
+    return bound
+
+
+def _lengthens_delimiters(template: str) -> bool:
+    """Tell whether a template holds a code fence or a code span that can grow."""
+    return any(line.fence is not None for line in _template_lines(template)) or bool(
+        _CODE_SPAN_RE.search(template)
+    )
+
+
 def _render_distributed(
     base: str, content: str, text: str, attr: str | None, walk: _Walk
 ) -> tuple[str, str]:
     """Apply a ``distribute`` template to each line, after checking the bound."""
-    lines = content.count("\n") + 1
-    delimiters = base.count("`") + base.count("~")
-    walk.budget.check(
-        len(content)
-        + lines * _size_bound(base, 0, "", attr)
-        + delimiters * (len(content) + lines)
-    )
+    walk.budget.check(_distributed_size_bound(base, content, attr))
     if _LIST_ITEM_RE.search(content):
         rendered = _distribute_across_lines(base, content, attr, walk.syntax)
     else:

@@ -10,6 +10,7 @@ from bbcodex.parser import (
     _tokenize,
     MAX_NESTING_DEPTH,
     parse,
+    raw_content_spans,
     RecoveryInfo,
     Token,
     TokenKind,
@@ -893,6 +894,38 @@ def _depth(nodes: tuple[Node, ...]) -> int:
             return depth
         depth += 1
         current = tags[0].children
+
+
+class TestRawContentSpans:
+    """Find the raw content that ``parse`` keeps literal, as source offsets."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("a[code]x[/code]b", [(7, 8)], id="closed"),
+            pytest.param("[CODE=py]x[/Code]", [(9, 10)], id="case-and-attribute"),
+            pytest.param("[code][/code]", [], id="empty"),
+            pytest.param("[code][code]x[/code][/code]", [(6, 13)], id="opener-inside"),
+            pytest.param("[code]x[/code][pre]y[/pre]", [(6, 7), (19, 20)], id="two"),
+            pytest.param("[code]x", [(6, 7)], id="unclosed"),
+            pytest.param("[quote][code]x[/quote]y", [(13, 14)], id="enclosing-close"),
+            pytest.param("[url=[code]]x[/code]", [], id="opener-in-attribute"),
+            pytest.param("[code=a [b]]x[/code]", [(12, 13)], id="bracket-in-attribute"),
+            pytest.param("[code=x", [], id="attribute-never-ends"),
+            pytest.param("[b]x[/b]", [], id="no-raw-tag"),
+        ],
+    )
+    def test_spans(self, source: str, expected: list[tuple[int, int]]) -> None:
+        """Return the spans that the tokenizer emits as raw content.
+
+        The unclosed and bracketed cases take the path that tokenizes the
+        whole text; the others search for the raw tags alone.
+        """
+        assert raw_content_spans(source, {"code", "pre"}) == expected
+
+    def test_self_closing_tag_is_not_open_around_raw_tag(self) -> None:
+        """Run an unclosed raw tag past the closing tag of a self-closing tag."""
+        assert raw_content_spans("[hr][code][/hr]x", {"code"}, {"hr"}) == [(10, 16)]
 
 
 class TestNestingCap:

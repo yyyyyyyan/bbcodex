@@ -1258,3 +1258,98 @@ class TestEscaping:
             "[table][tr][td]a\n[x](javascript:y)[/td][/tr][/table]"
         )
         assert "\\[x\\](javascript:y)" in result
+
+
+class TestRegexPrePassSpeed:
+    """Keep the built-in regex pre-pass linear on hostile input."""
+
+    @pytest.mark.parametrize(
+        ("profile", "build", "small", "large"),
+        [
+            pytest.param(
+                "xenforo",
+                lambda n: "[heading=1]a" * n,
+                1_000,
+                8_000,
+                id="heading-unclosed",
+            ),
+            pytest.param(
+                "gazelle",
+                lambda n: "[headline=1]" * n,
+                1_250,
+                10_000,
+                id="headline-unclosed",
+            ),
+            pytest.param(
+                "common", lambda n: "[list]" * n, 2_500, 20_000, id="list-unclosed-20k"
+            ),
+            pytest.param(
+                "gazelle",
+                lambda n: "[headline=1]a" * n,
+                2_500,
+                20_000,
+                id="headline-unclosed-20k",
+            ),
+            pytest.param(
+                "common",
+                lambda n: "[list][*]" * n + "x",
+                1_250,
+                10_000,
+                id="list-nested",
+            ),
+            pytest.param(
+                "phpbb",
+                lambda n: "[list=I]a" * n,
+                1_250,
+                10_000,
+                id="list-roman-unclosed",
+            ),
+            pytest.param(
+                "common",
+                lambda n: "[list][*]a" + " " * n + "b[/list]",
+                12_500,
+                100_000,
+                id="list-item-space-run",
+            ),
+            pytest.param(
+                "gazelle", lambda n: "[[" * n, 1_250, 10_000, id="wiki-link-brackets"
+            ),
+            pytest.param(
+                "common",
+                lambda n: "[list][*][code]x[/code]" * n,
+                1_250,
+                10_000,
+                id="raw-tags-in-lists",
+            ),
+            pytest.param(
+                "common",
+                lambda n: "[list][list=1]" * n,
+                1_250,
+                10_000,
+                id="lists-of-mixed-kinds",
+            ),
+            pytest.param(
+                "gazelle",
+                lambda n: "[headline=1]a[headline=2]a" * n,
+                1_250,
+                10_000,
+                id="headlines-of-mixed-levels",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
+    def test_time_is_linear(
+        self,
+        profile: str,
+        build: Callable[[int], str],
+        small: int,
+        large: int,
+        operation: str,
+    ) -> None:
+        """Process hostile input in time that grows linearly with its size."""
+        method = getattr(BBCode(profile=profile), operation)
+        assert_scales_linearly(build, method, small=small, large=large)
+
+    def test_list_items_keep_their_text(self) -> None:
+        """Drop whitespace around list items."""
+        assert BBCode().convert("[list][*]a  [*]b\n[/list]") == "- a\n- b"

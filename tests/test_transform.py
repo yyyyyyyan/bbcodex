@@ -3,15 +3,22 @@
 from __future__ import annotations
 
 import sys
-from typing import Any, TYPE_CHECKING
+from typing import Any, cast, TYPE_CHECKING
 
 import pytest
 
+from bbcodex import BBCode
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
+from bbcodex.profiles import load_profile
 from bbcodex.transform import apply_regex_tags, parse_attrs, TagDef, transform
-from tests.conftest import assert_scales_linearly
+from tests.conftest import (
+    ALL_PRESETS,
+    assert_scales_linearly,
+    golden_cases,
+    read_fixture,
+)
 
 transform_module = sys.modules["bbcodex.transform"]
 
@@ -861,6 +868,71 @@ class TestRegexTags:
         assert "[u]Not a list item.[/u]" in result
         assert result.startswith("- First item.\n")
         assert "- Second item.\n" in result
+
+
+class TestBuiltinRegexTags:
+    """Match the built-in regex tags in linear time, nested or not."""
+
+    def test_media_attribute_pass_is_linear(self) -> None:
+        """Run the GGn media regexes over unterminated attributes in linear time.
+
+        Only the regex pass is timed: the parser has its own cost on this
+        input, which these patterns do not affect.
+        """
+        tags = dict(load_profile("ggn", []).tags)
+        assert_scales_linearly(
+            lambda n: "[youtube=" * n,
+            lambda source: apply_regex_tags(source, tags),
+            small=1_250,
+            large=10_000,
+        )
+
+    def test_nested_heading_matches_innermost(self) -> None:
+        """Match a heading that holds an opener of its own level at the inner one."""
+        tags = dict(load_profile("xenforo", []).tags)
+        result = apply_regex_tags("[heading=1]a[heading=1]b[/heading]", tags)
+        assert result == "[heading=1]a# b"
+
+    @pytest.mark.parametrize(
+        ("profile", "source", "expected"),
+        [
+            pytest.param(
+                "common",
+                "[list][*]a[list=1][*]b[/list][/list]",
+                "- a- b\n",
+                id="numbered-list-in-list",
+            ),
+            pytest.param(
+                "common",
+                "[list=1][*]a[list][*]b[/list][/list]",
+                "1. a- b\n\n",
+                id="list-in-numbered-list",
+            ),
+            pytest.param(
+                "xenforo",
+                "[heading=1]a[heading=2]b[/heading][/heading]",
+                "# a## b",
+                id="heading-in-heading",
+            ),
+            pytest.param(
+                "gazelle",
+                "[headline=1]a[headline=2]b[/headline]x[/headline]",
+                "# a## b\nx\n",
+                id="headline-in-headline",
+            ),
+            pytest.param("gazelle", "[[a[b]]", "a[b", id="wiki-link-with-bracket"),
+            pytest.param("gazelle", "[[a [[b]]", "[[a b", id="wiki-link-innermost"),
+        ],
+    )
+    def test_tag_inside_another_kind_matches(
+        self, profile: str, source: str, expected: str
+    ) -> None:
+        """Convert a tag nested in another kind of the same family.
+
+        Each pattern stops its body only at its own opening tag.
+        """
+        tags = dict(load_profile(profile, []).tags)
+        assert apply_regex_tags(source, tags) == expected
 
 
 class TestSubPattern:
@@ -2567,3 +2639,124 @@ class TestEscapeContexts:
         assert (
             _escaped(nodes, tags) == "<tr>\n<td>`&lt;img onerror=x&gt;`\nmore</td></tr>"
         )
+
+
+_BOUND_SHAPES = {
+    "quote-after-text": (
+        "phpbb",
+        "word " * 600 + "[quote]" + "a quoted line of text\n" * 400 + "[/quote]",
+    ),
+    "bold-after-text": ("phpbb", "word " * 400 + "[b]" + "bold line\n" * 300 + "[/b]"),
+    "sub-lines": ("phpbb", "x" * 1500 + "[sub]x\n" * 1500),
+    "attach-lines": ("xenforo", "[/url]" * 748 + "[attach]x\n" * 748),
+    "nested-lines": ("phpbb", "[s][b]" * 50 + "x\n" * 600),
+    "strike-lines": ("bbcode_org", "[s]x\n" * 100),
+    "list-quotes": (
+        "common",
+        "[list]" + "[*]item [quote]q\nr[/quote] tail\n" * 50 + "[/list]",
+    ),
+    "nested-quotes": (
+        "common",
+        "[quote]" * 10 + "a [quote]b\nc[/quote]" + "[/quote]" * 10,
+    ),
+    "code-after-text": ("common", "text " * 50 + "[code]x\ny[/code]" * 20),
+    "code-in-bold": ("common", "[b]a\n[code]x\n\ny[/code]\nb[/b]" * 20),
+    "indented-lines": ("common", "    " * 20 + "[quote]q\nr[/quote]\n\t[b]x\ny[/b]"),
+}
+
+
+@pytest.fixture
+def checked_bounds(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+    """Check each placed block and distributed line against its bound.
+
+    :param monkeypatch: Swaps in the checking versions of the two functions.
+    :returns: The checks made, so a test can tell that some were.
+    """
+    calls: list[str] = []
+    place = cast(
+        "Callable[[list[str], str, object], str]", transform_module._place_block
+    )
+    distribute = cast(
+        "Callable[..., tuple[str, str]]", transform_module._render_distributed
+    )
+
+    def checked_place(parts: list[str], rendered: str, budget: object) -> str:
+        bound = transform_module._placed_size_bound(parts, rendered)
+        placed = place(parts, rendered, budget)
+        assert len(placed) <= bound
+        calls.append("place")
+        return placed
+
+    def checked_distribute(
+        base: str, content: str, text: str, attr: str | None, budget: object
+    ) -> tuple[str, str]:
+        bound = transform_module._distributed_size_bound(base, content, attr)
+        result = distribute(base, content, text, attr, budget)
+        assert len(result[0]) <= bound
+        calls.append("distribute")
+        return result
+
+    monkeypatch.setattr(transform_module, "_place_block", checked_place)
+    monkeypatch.setattr(transform_module, "_render_distributed", checked_distribute)
+    return calls
+
+
+class TestSizeBounds:
+    """Check that the bounds that guard the output limit hold, and do not overshoot."""
+
+    @pytest.mark.usefixtures("checked_bounds")
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize(("profile", "name"), golden_cases())
+    def test_bounds_hold_on_every_fixture(
+        self, profile: str, name: str, preset: str
+    ) -> None:
+        """Bound the placed blocks and distributed lines of a fixture."""
+        source = read_fixture(profile, name, "bbcode")
+        BBCode(profile=profile, preset=preset).convert(source)
+
+    @pytest.mark.usefixtures("checked_bounds")
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize("shape", sorted(_BOUND_SHAPES))
+    def test_bounds_hold_on_crafted_shapes(self, shape: str, preset: str) -> None:
+        """Bound the placed blocks and distributed lines of crafted input."""
+        profile, source = _BOUND_SHAPES[shape]
+        BBCode(profile=profile, preset=preset).convert(source)
+
+    def test_the_bounds_are_checked(self, checked_bounds: list[str]) -> None:
+        """Reach both checks when a quote follows text and lines are distributed."""
+        BBCode(profile="phpbb", preset="commonmark").convert(
+            "a [quote]q\nr[/quote] [b]x\ny[/b]"
+        )
+        assert set(checked_bounds) == {"place", "distribute"}
+
+    @pytest.mark.parametrize(
+        "shape", ["quote-after-text", "bold-after-text", "sub-lines", "attach-lines"]
+    )
+    def test_output_that_fits_is_not_refused(self, shape: str) -> None:
+        """Convert input whose output is about as long as the input."""
+        profile, source = _BOUND_SHAPES[shape]
+        out = BBCode(profile=profile, preset="commonmark").convert(source)
+        assert len(out) < 2 * len(source)
+
+    def test_nested_formatting_over_many_lines_is_not_refused(self) -> None:
+        """Convert nested formatting whose output is long but under the floor."""
+        profile, source = _BOUND_SHAPES["nested-lines"]
+        out = BBCode(profile=profile, preset="gfm").convert(source)
+        assert len(out) <= 1_000_000
+
+    def test_tilde_strikethrough_fits_a_small_limit(self) -> None:
+        """Charge no delimiter growth to a template with tildes and no fence."""
+        tags = {"s": TagDef(template="~~{content}~~", distribute=True)}
+        content = "a" * 40 + "\n" + "b" * 40
+        nodes = (TagNode("s", None, (TextNode(content, 3),), position=0),)
+        assert len(transform(nodes, tags, max_output=120)) == 89
+
+    def test_distributed_code_spans_stay_within_the_bound(
+        self, checked_bounds: list[str]
+    ) -> None:
+        """Bound the growth of a code span that is longer than any backtick run."""
+        tags = {"c": TagDef(template="`{content}`", distribute=True)}
+        content = ("`" * 30 + "x\n") * 20
+        nodes = (TagNode("c", None, (TextNode(content, 3),), position=0),)
+        transform(nodes, tags)
+        assert "distribute" in checked_bounds

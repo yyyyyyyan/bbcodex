@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import dataclasses
+import functools
 import importlib.resources
 import tomllib
 import unicodedata
@@ -81,12 +82,16 @@ def load_profile(
     Search ``profile_dirs`` in order, with built-in profiles as the last
     fallback. The first match wins for file location; layer resolution then
     searches all dirs. A profile name or layer name that is not a plain
-    name raises ``InvalidNameError``.
+    name raises ``InvalidNameError``. With no ``profile_dirs``, only
+    built-in files are read, so each built-in profile is parsed once per
+    process.
 
     :param name: Profile name (without ``.toml`` extension).
     :param profile_dirs: Directories to search, in priority order.
     :returns: The fully resolved profile.
     """
+    if not profile_dirs:
+        return _load_builtin_profile(_builtin_profiles_path(), name)
     path = _find_profile_file(name, profile_dirs)
     with path.open("rb") as f:
         profile_data = tomllib.load(f)
@@ -120,22 +125,11 @@ def resolve_preset(name: str) -> ResolvedPreset:
     """
     if not is_valid_name(name):
         raise InvalidNameError(name, "preset")
-    preset_path = _builtin_presets_path() / f"{name}.toml"
-    if not preset_path.is_file():
+    directory = _builtin_presets_path()
+    if not (directory / f"{name}.toml").is_file():
         raise PresetNotFoundError(name)
-    with preset_path.open("rb") as f:
-        data = tomllib.load(f)
-
-    _validate_layer_keys(name, data, _ROLES_SECTION)
-    syntax = _syntax_of(name, data)
-    try:
-        roles = _resolve_layers(
-            data, [_builtin_presets_path()], None, (), _ROLES_SECTION, syntax
-        )
-    except ProfileNotFoundError as exc:
-        raise PresetNotFoundError(exc.name) from exc
-    roles.update(_parse_section(data, _ROLES_SECTION))
-    return ResolvedPreset(roles, frozenset(syntax))
+    roles, syntax = _load_builtin_preset(directory, name)
+    return ResolvedPreset(dict(roles), syntax)
 
 
 def _syntax_of(name: str, data: dict[str, Any]) -> set[str]:
@@ -209,6 +203,41 @@ def resolve_profile(
         unknown_tags=unknown_tags,
         default_preset=default_preset,
     )
+
+
+@functools.cache
+def _load_builtin_profile(directory: Path, name: str) -> ResolvedProfile:
+    """Load a built-in profile once per directory and name.
+
+    The result is immutable, so every caller can share it. A failure is not
+    cached.
+    """
+    path = _find_toml_file(name, [], directory, "profile")
+    with path.open("rb") as f:
+        profile_data = tomllib.load(f)
+    return resolve_profile(profile_data, [])
+
+
+@functools.cache
+def _load_builtin_preset(
+    directory: Path, name: str
+) -> tuple[MappingProxyType[str, TagDef], frozenset[str]]:
+    """Load a built-in preset's roles and syntax once per directory and name.
+
+    The result is immutable, so every caller can share it. A failure is not
+    cached.
+    """
+    with (directory / f"{name}.toml").open("rb") as f:
+        data = tomllib.load(f)
+
+    _validate_layer_keys(name, data, _ROLES_SECTION)
+    syntax = _syntax_of(name, data)
+    try:
+        roles = _resolve_layers(data, [directory], None, (), _ROLES_SECTION, syntax)
+    except ProfileNotFoundError as exc:
+        raise PresetNotFoundError(exc.name) from exc
+    roles.update(_parse_section(data, _ROLES_SECTION))
+    return MappingProxyType(roles), frozenset(syntax)
 
 
 def _find_profile_file(name: str, profile_dirs: list[Path]) -> Path:

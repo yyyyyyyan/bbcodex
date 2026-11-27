@@ -705,12 +705,8 @@ class TestGgnCharFixture:
 
 
 class TestRegexTagsLeakIntoRawTags:
-    """Document that regex tags still rewrite the content of raw tags."""
+    """Keep regex tags from rewriting the content of raw tags."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="the regex pre-pass runs inside raw tags, so the character is replaced",
-    )
     def test_ggn_char_stays_literal_in_codeblock(self) -> None:
         """Keep ``[char]`` markup verbatim inside a GGn ``[codeblock]``."""
         result = BBCode(profile="ggn").convert(
@@ -718,11 +714,114 @@ class TestRegexTagsLeakIntoRawTags:
         )
         assert result == "```\n[char]heart[/char]\n```"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="the regex pre-pass runs inside raw tags, so the heading is rewritten",
-    )
     def test_gazelle_heading_stays_literal_in_pre(self) -> None:
         """Keep heading markup verbatim inside a Gazelle ``[pre]``."""
         result = BBCode(profile="gazelle").convert("[pre]==x==[/pre]")
         assert result == "```\n==x==\n```"
+
+    def test_list_stays_literal_in_code(self) -> None:
+        """Keep list markup verbatim inside ``[code]``."""
+        result = BBCode().convert("[code][list][*]x[/list][/code]")
+        assert result == "`[list][*]x[/list]`"
+
+    @pytest.mark.parametrize(
+        ("profile", "source", "expected"),
+        [
+            pytest.param(
+                "common",
+                "[list][*][code][list][/code][/list]",
+                "- `[list]`",
+                id="list-in-code-in-list",
+            ),
+            pytest.param(
+                "common",
+                "[list][*]a [code][list][*]x[/code][*]b[/list]",
+                "- a `[list][*]x`\n- b",
+                id="list-items-around-code",
+            ),
+            pytest.param(
+                "xenforo",
+                "[heading=1]a [code][heading=2][/code][/heading]",
+                "# a `[heading=2]`",
+                id="xenforo-heading-in-code",
+            ),
+            pytest.param(
+                "gazelle",
+                "[headline=1]a [code][headline=2][/code][/headline]",
+                "# a `[headline=2]`",
+                id="gazelle-headline-in-code",
+            ),
+        ],
+    )
+    def test_outer_tag_matches_around_raw_tag(
+        self, profile: str, source: str, expected: str
+    ) -> None:
+        """Match the outer regex tag across a raw tag holding the same opener."""
+        assert BBCode(profile=profile).convert(source) == expected
+
+    def test_text_with_placeholder_character_converts(self) -> None:
+        """Convert text that already holds the placeholder character."""
+        result = BBCode().convert("\ue0000\ue000 [list][*]a[/list] [code]b[/code]")
+        assert result == "\ue0000\ue000 - a\n\n `b`"
+
+    @pytest.mark.parametrize(
+        ("profile", "source", "expected"),
+        [
+            pytest.param(
+                "common",
+                "[code][list][*]x[/list]",
+                "`[list][*]x[/list]`",
+                id="list-in-code",
+            ),
+            pytest.param(
+                "common",
+                "[quote][code][list][*]x[/list][/quote]after",
+                "> `[list][*]x[/list]`\n\nafter",
+                id="ended-by-enclosing-close",
+            ),
+            pytest.param(
+                "gazelle", "[pre]==x==", "```\n==x==\n```", id="gazelle-heading"
+            ),
+            pytest.param(
+                "ggn",
+                "[codeblock][char]heart[/char]",
+                "```\n[char]heart[/char]\n```",
+                id="ggn-char",
+            ),
+            pytest.param(
+                "common",
+                "[hr][code][/hr][list][*]a[/list]",
+                "---`[/hr][list][*]a[/list]`",
+                id="after-self-closing-tag",
+            ),
+            pytest.param(
+                "common",
+                "[list][*][code]x[/*][*]b[/list]",
+                "- ```\n  x[/*][*]b\n  ```",
+                id="item-closer-inside",
+            ),
+        ],
+    )
+    def test_unclosed_raw_tag_stays_literal(
+        self, profile: str, source: str, expected: str
+    ) -> None:
+        """Keep regex tags out of a raw tag that is never closed."""
+        assert BBCode(profile=profile).convert(source) == expected
+
+    def test_raw_self_closing_tag_hides_nothing(self) -> None:
+        """Run regex tags after a tag that is both raw and self-closing."""
+        bb = BBCode(
+            extra_tags={"hrx": TagDef(template="HR", self_closing=True, raw=True)}
+        )
+        assert bb.convert("[hrx][list][*]a[/list]") == "HR- a"
+
+    def test_placeholder_character_keeps_raw_tags_literal(self) -> None:
+        """Keep raw content literal in text that holds the placeholder character."""
+        result = BBCode().convert("\ue000[code][list][*]x[/list][/code]")
+        assert result == "\ue000`[list][*]x[/list]`"
+
+    def test_url_group_encodes_raw_content(self) -> None:
+        """Percent-encode the raw content that a ``{N|url}`` group holds."""
+        link = TagDef(pattern=r"\[link\](.*?)\[/link\]", replace="<{1|url}>")
+        bb = BBCode(extra_tags={"link": link})
+        assert bb.convert("[link]a[code]x y[/code][/link]") == "<a`x%20y`>"

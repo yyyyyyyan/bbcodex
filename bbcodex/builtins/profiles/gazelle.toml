@@ -17,19 +17,19 @@ replace = "#### {1}\n"
 
 # Also [headline=N] tags
 [tags.headline_1]
-pattern = '\[headline=1\](.*?)\[/headline\]\n?'
+pattern = '\[headline=1\]((?:(?!\[headline=1\]).)*?)\[/headline\]\n?'
 replace = "# {1}\n"
 
 [tags.headline_2]
-pattern = '\[headline=2\](.*?)\[/headline\]\n?'
+pattern = '\[headline=2\]((?:(?!\[headline=2\]).)*?)\[/headline\]\n?'
 replace = "## {1}\n"
 
 [tags.headline_3]
-pattern = '\[headline=3\](.*?)\[/headline\]\n?'
+pattern = '\[headline=3\]((?:(?!\[headline=3\]).)*?)\[/headline\]\n?'
 replace = "### {1}\n"
 
 [tags.headline_4]
-pattern = '\[headline=4\](.*?)\[/headline\]\n?'
+pattern = '\[headline=4\]((?:(?!\[headline=4\]).)*?)\[/headline\]\n?'
 replace = "#### {1}\n"
 
 # Hide / spoiler
@@ -81,7 +81,7 @@ template = "{content}"
 
 # Wiki links
 [tags.wiki_link]
-pattern = '\[\[([^\]]+)\]\]'
+pattern = '\[\[((?:(?!\[\[)[^\]])+)\]\]'
 replace = '{1}'
 
 # Audio (render as Markdown links)

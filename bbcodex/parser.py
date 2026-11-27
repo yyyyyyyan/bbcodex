@@ -7,6 +7,7 @@ stack-based parser with lenient error recovery.
 
 from __future__ import annotations
 
+import itertools
 import re
 from bisect import bisect_left
 from collections import Counter
@@ -65,6 +66,8 @@ _CLOSER_RE = re.compile(r"\]")
 
 _CLOSE_RE = re.compile(rf"\[/(?P<name>{_NAME_PATTERN})\]")
 
+_BRACKET_IN_ATTR_RE = re.compile(rf"\[/?{_NAME_PATTERN}[= ][^\[\]]*\[")
+
 
 @dataclass(frozen=True, slots=True)
 class _TagMatch:
@@ -100,13 +103,17 @@ class _TagScanner:
         :returns: The tag, or ``None`` if there is none.
         """
         while (start := self._text.find("[", pos)) != -1:
-            if (tag := self._match(start)) is not None:
+            if (tag := self.match(start)) is not None:
                 return tag
             pos = start + 1
         return None
 
-    def _match(self, pos: int) -> _TagMatch | None:
-        """Match the tag that starts at ``pos``, or return ``None``."""
+    def match(self, pos: int) -> _TagMatch | None:
+        """Match the tag that starts at ``pos``.
+
+        :param pos: Where the tag would start.
+        :returns: The tag, or ``None`` if no tag starts there.
+        """
         head = _TAG_HEAD_RE.match(self._text, pos)
         if head is None:
             return None
@@ -538,6 +545,72 @@ def _tokenize(
         tokens.append(Token(TokenKind.TEXT, text[last_end:], None, last_end))
 
     return tokens
+
+
+def raw_content_spans(
+    text: str, raw_tags: set[str], self_closing_tags: set[str] | None = None
+) -> list[tuple[int, int]]:
+    """Return the source spans of raw-tag contents, in order.
+
+    The spans are the regions that ``parse`` keeps as literal text: the
+    content of each raw tag, which for a raw tag that is never closed runs
+    to the closing tag of a tag open around it, or to the end of the text.
+
+    The whole text is tokenized only when it must be: when an attribute
+    holds a ``[``, or when a raw tag is never closed. Otherwise each raw
+    tag is found by its name and ended by its closing tag.
+
+    :param text: The BBCode source text.
+    :param raw_tags: Tag names whose content is not parsed as BBCode. None
+        of them may be self-closing.
+    :param self_closing_tags: Tag names that have no closing tag, as passed
+        to ``parse``. They are never open around a raw tag.
+    :returns: ``(start, end)`` offsets of each non-empty raw content.
+    """
+    names = "|".join(re.escape(name) for name in sorted(raw_tags))
+    opener_re = re.compile(rf"\[(?:{names})[\]= ]", re.IGNORECASE)
+    if opener_re.search(text) is None:
+        return []
+    if _BRACKET_IN_ATTR_RE.search(text) is None:
+        spans = _closed_raw_spans(text, opener_re)
+        if spans is not None:
+            return spans
+    tokens = _tokenize(text, raw_tags, self_closing_tags)
+    return [
+        (content.position, content.position + len(content.name))
+        for opening, content in itertools.pairwise(tokens)
+        if opening.kind is TokenKind.OPEN
+        and opening.name in raw_tags
+        and content.kind is TokenKind.TEXT
+    ]
+
+
+def _closed_raw_spans(
+    text: str, opener_re: re.Pattern[str]
+) -> list[tuple[int, int]] | None:
+    """Find raw contents from the raw tags alone, or ``None`` if one is never closed.
+
+    The result matches the tokenizer's only when no attribute holds a
+    ``[``. Then no tag covers a ``[`` past its first character, so every
+    raw opening tag that the tokenizer finds starts at a match of
+    ``opener_re`` outside the content of an earlier raw tag.
+    """
+    scanner = _TagScanner(text)
+    spans: list[tuple[int, int]] = []
+    pos = 0
+    while (candidate := opener_re.search(text, pos)) is not None:
+        tag = scanner.match(candidate.start())
+        if tag is None:
+            pos = candidate.start() + 1
+            continue
+        name = tag.name.lower()
+        close = _find_raw_close(text, name, tag.end)
+        if close == -1:
+            return None
+        if close > tag.end:
+            spans.append((tag.end, close))
+        pos = close + len(name) + len("[/]")
+    return spans
 
 
 def _close_top(stack: _OpenTags, root: list[Node]) -> None:

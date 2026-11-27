@@ -53,15 +53,15 @@ template = "  {content}"
 
 # Headings
 [tags.heading_1]
-pattern = '\[heading=1\](.*?)\[/heading\]'
+pattern = '\[heading=1\]((?:(?!\[heading=1\]).)*?)\[/heading\]'
 replace = '# {1}'
 
 [tags.heading_2]
-pattern = '\[heading=2\](.*?)\[/heading\]'
+pattern = '\[heading=2\]((?:(?!\[heading=2\]).)*?)\[/heading\]'
 replace = '## {1}'
 
 [tags.heading_3]
-pattern = '\[heading=3\](.*?)\[/heading\]'
+pattern = '\[heading=3\]((?:(?!\[heading=3\]).)*?)\[/heading\]'
 replace = '### {1}'
 
 # Plain (disable BBCode parsing — render as-is)
@@ -75,15 +75,15 @@ template = "@{content}"
 
 # Lists
 [tags.list_unordered]
-pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
+pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
 replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 
 [tags.list_ordered]
-pattern = '\[list=1\]\s*([\s\S]*?)\[/list\]'
+pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
 replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "1. {1}\n"
 
 # Tables

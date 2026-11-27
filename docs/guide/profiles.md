@@ -255,11 +255,13 @@ A template line that holds only a code fence (three or more backticks or tildes,
 
 ```toml
 [tags.list_unordered]
-pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
+pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
 replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 ```
+
+Regex passes run on the whole input, so write them to take time linear in its length. A body such as `(.*?)` that runs to a closing tag rescans the rest of the text from every opening tag left unclosed. The pattern above stops the body at the next `[list]` instead. Only its own opening tag can start another match, so stopping there is enough, and a list of another kind inside it is still converted. Likewise, a whitespace run checked with a lookahead such as `\s*$` at every position is rescanned once per character, so the item pattern consumes each run once with the possessive `\s++`.
 
 Both patterns match without regard to case, as the parser does for tag names, so `[LIST]` and `[List]` match `\[list\]`. Text that a group captures keeps its case. Literal text in the pattern, such as the `pound` in `\[char\]pound\[/char\]`, is case-insensitive too. To make part of a pattern case-sensitive, wrap it in `(?-i:...)`. To make the whole pattern case-sensitive, wrap all of it, as in `(?-i:\[list\]...\[/list\])`: Python rejects `(?-i)` at the start of a pattern.
 
@@ -268,7 +270,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | Field | Type | Description |
 |-------|------|-------------|
 | `self_closing` | bool | Tag has no closing tag (e.g., `[hr]`) |
-| `raw` | bool | Content is not parsed as BBCode (e.g., `[code]`). When the template puts `{content}` on its own lines, as a fence does, one newline after the opening tag and one before the closing tag are dropped. A raw tag that is never closed holds the text up to the closing tag of a tag that is open around it, or else the rest of the text, as an unclosed Markdown code fence does inside a block quote; so `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. Two limits: a raw tag that has a closing tag anywhere later in the text is closed by it, even past the closing tag of the tag around it; and inside a `[list]` an unclosed raw tag still runs to the end of the text, because the regex tags that rewrite `[list]` and `[*]` run first |
+| `raw` | bool | Content is not parsed as BBCode, and regex passes leave it untouched (e.g., `[code]`). When the template puts `{content}` on its own lines, as a fence does, one newline after the opening tag and one before the closing tag are dropped. A raw tag that is never closed holds the text up to the closing tag of a tag that is open around it, or else the rest of the text, as an unclosed Markdown code fence does inside a block quote; so `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. Two limits: a raw tag that has a closing tag anywhere later in the text is closed by it, even past the closing tag of the tag around it; and inside a `[list]` an unclosed raw tag still runs to the end of the text, because the regex tags that rewrite `[list]` and `[*]` run first |
 | `content_prefix` | string | Prefix for each content line (e.g., `"> "` for blockquotes) |
 | `distribute` | bool | Apply the template to each line of multi-line content separately, since every line becomes its own paragraph in the output. Whitespace at the start or end of the content (or of a line) moves outside the template as one space, because `**` does not open or close next to whitespace. This holds for every `distribute` template, with or without delimiters, and does not apply to a `raw` tag or one with `content_prefix`. A code fence and what it holds, a callout title, a block HTML tag and a rule are left as they are, and a quote or list marker stays at the start of its line, so `[b]` around a quote or a code block marks up only the text |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag |

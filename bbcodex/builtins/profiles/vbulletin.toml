@@ -18,15 +18,15 @@ template = "  {content}"
 
 # Lists
 [tags.list_unordered]
-pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
+pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
 replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 
 [tags.list_ordered]
-pattern = '\[list=1\]\s*([\s\S]*?)\[/list\]'
+pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
 replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
+sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "1. {1}\n"
 
 # Tables (no th in vBulletin)

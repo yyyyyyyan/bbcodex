@@ -1341,3 +1341,27 @@ class TestPresetSyntax:
         monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
         with pytest.raises(PresetNotFoundError):
             resolve_preset("a")
+
+
+class TestBuiltinLoadedOnce:
+    """Parse each built-in profile and preset once and share the result."""
+
+    def test_profile_is_shared(self) -> None:
+        """Return the same immutable profile for every built-in load."""
+        assert load_profile("phpbb", []) is load_profile("phpbb", [])
+
+    def test_user_directory_shadows_a_cached_profile(self, tmp_path: Path) -> None:
+        """Read a profile directory even after the built-in of that name is cached."""
+        load_profile("phpbb", [])
+        _write_toml(tmp_path / "phpbb.toml", '[tags.x]\ntemplate = "X{content}"\n')
+        assert load_profile("phpbb", [tmp_path]).tags.keys() == {"x"}
+
+    def test_preset_roles_are_a_fresh_dict(self) -> None:
+        """Give each caller its own dict, so a change never reaches the next."""
+        first = load_preset("gfm")
+        first.clear()
+        assert load_preset("gfm").keys() == _ROLE_VOCABULARY
+
+    def test_preset_roles_are_shared(self) -> None:
+        """Share each role definition between loads, so a preset is parsed once."""
+        assert load_preset("gfm")["bold"] is load_preset("gfm")["bold"]
