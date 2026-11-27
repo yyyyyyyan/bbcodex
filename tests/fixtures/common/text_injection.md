@@ -51,7 +51,11 @@ a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
 
 <tr>
 
-<td>`&lt;img src=x onerror=alert(1)&gt;`</td></tr>
+<td>
+
+`&lt;img src=x onerror=alert(1)&gt;`
+
+</td></tr>
 
 </table>
 
@@ -59,19 +63,13 @@ a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
 
 <tr>
 
-<td>`&lt;img src=x onerror=alert(2)&gt;`
+<td>
 
-more</td></tr>
+`&lt;img src=x onerror=alert(2)&gt;`
 
-</table>
+more
 
-<table>
-
-<tr>
-
-<td>*a*
-
-b</td></tr>
+</td></tr>
 
 </table>
 
@@ -79,7 +77,25 @@ b</td></tr>
 
 <tr>
 
-<td>a</td></tr>
+<td>
+
+\*a\*
+
+b
+
+</td></tr>
+
+</table>
+
+<table>
+
+<tr>
+
+<td>
+
+a
+
+</td></tr>
 
 </table> *y*
 

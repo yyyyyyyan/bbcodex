@@ -138,6 +138,25 @@ class TestLineEndings:
         )
 
 
+class TestTableCellMarkdown:
+    """Render the content of a table cell as Markdown."""
+
+    def test_markup_in_a_cell_is_parsed(self) -> None:
+        """Put blank lines around the content, so CommonMark parses it."""
+        source = "[table][tr][td][b]x[/b][/td][/tr][/table]"
+        assert BBCode(profile="common").convert(source) == (
+            "<table>\n\n<tr>\n\n<td>\n\n**x**\n\n</td></tr>\n\n</table>"
+        )
+
+    @pytest.mark.parametrize("indent", ["    ", "\t"], ids=["spaces", "tab"])
+    def test_indented_cell_text_is_not_a_code_block(self, indent: str) -> None:
+        """Keep the indentation of a cell's first line under four columns."""
+        source = f"[table][tr][td]{indent}x[/td][/tr][/table]"
+        assert BBCode(profile="common").convert(source) == (
+            "<table>\n\n<tr>\n\n<td>\n\n   x\n\n</td></tr>\n\n</table>"
+        )
+
+
 # ===================================================================
 # Preset comparison tests
 # ===================================================================
@@ -460,7 +479,7 @@ class TestUnclosedRawTag:
         bb = BBCode(profile="common")
         source = "[table][tr][td][code]x[/td][/tr][/table] tail [b]t[/b]"
         assert bb.convert(source) == (
-            "<table>\n\n<tr>\n\n<td>`x`</td></tr>\n\n</table> tail **t**"
+            "<table>\n\n<tr>\n\n<td>\n\n`x`\n\n</td></tr>\n\n</table> tail **t**"
         )
         assert bb.fix(source) == (
             "[table][tr][td][code]x[/code][/td][/tr][/table] tail [b]t[/b]"

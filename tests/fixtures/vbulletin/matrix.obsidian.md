@@ -21,11 +21,19 @@
 
 <tr>
 
-<th>Header</th></tr>
+<th>
+
+Header
+
+</th></tr>
 
 <tr>
 
-<td>Cell</td></tr>
+<td>
+
+Cell
+
+</td></tr>
 
 </table>
 
@@ -56,10 +64,18 @@ sized
 
 <tr>
 
-<td>Cell1</td></tr>
+<td>
+
+Cell1
+
+</td></tr>
 
 <tr>
 
-<td>Cell2</td></tr>
+<td>
+
+Cell2
+
+</td></tr>
 
 </table>

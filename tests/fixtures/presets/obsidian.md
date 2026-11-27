@@ -21,11 +21,19 @@
 
 <tr>
 
-<th>Header</th></tr>
+<th>
+
+Header
+
+</th></tr>
 
 <tr>
 
-<td>Cell</td></tr>
+<td>
+
+Cell
+
+</td></tr>
 
 </table>
 
@@ -112,6 +120,42 @@ more text
   > b
 
 - two
+
+<table>
+
+<tr>
+
+<th>
+
+Head
+
+</th></tr>
+
+<tr>
+
+<td>
+
+**bold** and [link](http://example.com)
+
+</td></tr>
+
+</table>
+
+<table>
+
+<tr>
+
+<td>
+
+   indented
+
+</td><td>
+
+   Tabbed **x**
+
+</td></tr>
+
+</table>
 
 **spaced** x
 

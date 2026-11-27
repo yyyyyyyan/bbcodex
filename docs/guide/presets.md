@@ -88,8 +88,10 @@ Every built-in preset defines these 24 roles. The table shows the tags of the `c
 | `caution` | (none) | `> **Caution:**\n{content}` |
 | `table` | `[table]` | `<table>\n{content}</table>` |
 | `table_row` | `[tr]` | `<tr>\n{content}</tr>\n` |
-| `table_header` | `[th]` | `<th>{content}</th>` |
-| `table_cell` | `[td]` | `<td>{content}</td>` |
+| `table_header` | `[th]` | `<th>\n\n{content}\n\n</th>` |
+| `table_cell` | `[td]` | `<td>\n\n{content}\n\n</td>` |
+
+A table cell and a table header have a blank line before and after their content, because an HTML block ends at a blank line, and Markdown inside a cell, such as `**bold**` or a link, is read only after one.
 
 The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well, so a one-line callout in the middle of a line is bold (`**{content}**`) and a one-line spoiler without a title is an inline `<details>` element (a spoiler with a title keeps its block form); the `reddit` spoiler is `>!{content}!<` in both places.
 

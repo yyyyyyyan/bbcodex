@@ -67,10 +67,10 @@ template = "<table>\n{content}</table>"
 template = "<tr>\n{content}</tr>\n"
 
 [roles.table_cell]
-template = "<td>{content}</td>"
+template = "<td>\n\n{content}\n\n</td>"
 
 [roles.table_header]
-template = "<th>{content}</th>"
+template = "<th>\n\n{content}\n\n</th>"
 
 # Callouts (generic blockquote rendering)
 [roles.note]

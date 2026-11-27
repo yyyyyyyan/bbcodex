@@ -22,10 +22,18 @@ sized
 
 <tr>
 
-<td>Cell1</td></tr>
+<td>
+
+Cell1
+
+</td></tr>
 
 <tr>
 
-<td>Cell2</td></tr>
+<td>
+
+Cell2
+
+</td></tr>
 
 </table>

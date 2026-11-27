@@ -104,6 +104,12 @@ more text
 
 - two
 
+**Head**
+
+**bold** and [link](http://example.com)
+
+   indented 	Tabbed **x**
+
 **spaced** x
 
 *spaced*  and ~~struck~~

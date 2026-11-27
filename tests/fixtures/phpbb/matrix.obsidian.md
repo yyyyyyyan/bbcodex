@@ -21,11 +21,19 @@
 
 <tr>
 
-<th>Header</th></tr>
+<th>
+
+Header
+
+</th></tr>
 
 <tr>
 
-<td>Cell</td></tr>
+<td>
+
+Cell
+
+</td></tr>
 
 </table>
 
@@ -58,10 +66,18 @@ fonted
 
 <tr>
 
-<th>Header</th></tr>
+<th>
+
+Header
+
+</th></tr>
 
 <tr>
 
-<td>Cell</td></tr>
+<td>
+
+Cell
+
+</td></tr>
 
 </table>
