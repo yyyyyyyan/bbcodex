@@ -11,6 +11,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast, get_args
 
+from bbcodex.escape import SYNTAX_EXTENSIONS
 from bbcodex.exceptions import (
     CircularLayerError,
     InvalidNameError,
@@ -34,6 +35,7 @@ _WINDOWS_DEVICE_NAMES = frozenset(
 )
 _TAGS_SECTION = "tags"
 _ROLES_SECTION = "roles"
+_SYNTAX_KEY = "syntax"
 
 
 @dataclass(frozen=True, slots=True)
@@ -54,6 +56,20 @@ class ResolvedProfile:
     raw_tags: frozenset[str]
     unknown_tags: UnknownTagStrategy
     default_preset: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class ResolvedPreset:
+    """Represent a preset with its layers resolved.
+
+    :param roles: Role definitions keyed by role name.
+    :param syntax: The flavor extensions, from
+        ``bbcodex.escape.SYNTAX_EXTENSIONS``, that the preset's Markdown
+        reads as syntax.
+    """
+
+    roles: dict[str, TagDef]
+    syntax: frozenset[str]
 
 
 def load_profile(
@@ -86,6 +102,18 @@ def load_preset(name: str) -> dict[str, TagDef]:
 
     :param name: Preset name (e.g. ``gfm``, ``reddit``).
     :returns: Role definitions keyed by role name.
+    """
+    return resolve_preset(name).roles
+
+
+def resolve_preset(name: str) -> ResolvedPreset:
+    """Load a markdown preset's role definitions and flavor syntax by name.
+
+    The syntax is the union of the preset's ``syntax`` list and those of
+    the presets it layers on, read in the same walk as the roles.
+
+    :param name: Preset name (e.g. ``gfm``, ``reddit``).
+    :returns: The preset's roles and syntax.
     :raises InvalidNameError: If ``name`` is not a plain name.
     :raises PresetNotFoundError: If the preset or one of its layers is
         not found.
@@ -99,14 +127,34 @@ def load_preset(name: str) -> dict[str, TagDef]:
         data = tomllib.load(f)
 
     _validate_layer_keys(name, data, _ROLES_SECTION)
+    syntax = _syntax_of(name, data)
     try:
         roles = _resolve_layers(
-            data, [_builtin_presets_path()], None, (), _ROLES_SECTION
+            data, [_builtin_presets_path()], None, (), _ROLES_SECTION, syntax
         )
     except ProfileNotFoundError as exc:
         raise PresetNotFoundError(exc.name) from exc
     roles.update(_parse_section(data, _ROLES_SECTION))
-    return roles
+    return ResolvedPreset(roles, frozenset(syntax))
+
+
+def _syntax_of(name: str, data: dict[str, Any]) -> set[str]:
+    """Read one preset file's ``syntax`` list.
+
+    :param name: Preset or layer name, for the error message.
+    :param data: Parsed TOML content of the file.
+    :returns: The extension names it lists.
+    :raises ValueError: If a name is not in ``SYNTAX_EXTENSIONS``.
+    """
+    syntax = set(_validate_string_list(data, _SYNTAX_KEY))
+    unknown = sorted(syntax - SYNTAX_EXTENSIONS)
+    if unknown:
+        msg = (
+            f"Preset '{name}' names unknown syntax {unknown}; "
+            f"valid values are {sorted(SYNTAX_EXTENSIONS)}"
+        )
+        raise ValueError(msg)
+    return syntax
 
 
 def resolve_profile(
@@ -240,6 +288,7 @@ def _resolve_layers(
     builtin_fallback: Path | None,
     path: tuple[str, ...],
     section: str,
+    syntax: set[str] | None = None,
 ) -> dict[str, TagDef]:
     """Recursively resolve layers, merging definitions with last-writer-wins.
 
@@ -250,6 +299,8 @@ def _resolve_layers(
         cycle detection and deterministic error messages.
     :param section: Table holding the definitions: ``tags`` for profiles,
         ``roles`` for presets.
+    :param syntax: For presets, the set that each layer's ``syntax`` list is
+        added to, in place.
     :returns: Merged definitions from all layers.
     :raises CircularLayerError: If a circular dependency is detected.
     """
@@ -265,6 +316,8 @@ def _resolve_layers(
             layer_data = tomllib.load(f)
 
         _validate_layer_keys(layer_name, layer_data, section)
+        if syntax is not None:
+            syntax |= _syntax_of(layer_name, layer_data)
 
         new_path = (*path, layer_name)
         inner = _resolve_layers(
@@ -273,6 +326,7 @@ def _resolve_layers(
             builtin_fallback,
             new_path,
             section,
+            syntax,
         )
         accumulated.update(inner)
 
@@ -292,6 +346,8 @@ def _validate_layer_keys(
     :raises ValueError: If unsupported keys are found.
     """
     allowed = {"description", "layers", section}
+    if section == _ROLES_SECTION:
+        allowed.add(_SYNTAX_KEY)
     unsupported = layer_data.keys() - allowed
     if unsupported:
         kind = "Preset" if section == _ROLES_SECTION else "Layer"

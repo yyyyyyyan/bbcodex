@@ -1,5 +1,6 @@
 description = "Reddit Markdown"
 layers = ["commonmark"]
+syntax = ["strikethrough", "tables", "superscript", "reddit_spoiler"]
 
 # Reddit native strikethrough
 [roles.strikethrough]

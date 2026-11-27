@@ -3,19 +3,38 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import cast, Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.escape import (
+    EDGE_WHITESPACE,
     encode,
     encode_regex_url,
     encode_url,
     encoded_length,
     escape_markdown,
+    escape_marked_html,
+    escape_marked_line,
+    escape_math,
+    escape_verbatim_html,
     GROUP_FILTERS,
+    HTML_BLOCK_RE,
+    html_length_bound,
+    is_line_start,
     is_unsafe_url,
+    mark_text,
+    MARKERS,
+    math_length_bound,
+    needs_escape,
     PLACEHOLDER_FILTERS,
+    protect,
+    protected_after,
+    SPAN_MARKS,
+    strip_markers,
+    TEXT_CLOSE,
+    TEXT_OPEN,
+    to_verbatim,
     URL_FILTERS,
 )
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
@@ -37,9 +56,6 @@ _TEMPLATE_PLACEHOLDER_RE = re.compile(
 )
 _GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)(?:\|([^}]*))?\}")
 _GROUP_FILL_RE = re.compile(r"(?:\{[1-9][0-9]*\|url\})+|\{([1-9][0-9]*)\}")
-_CONTAINER_MARKERS_RE = re.compile(
-    r"\A(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*"
-)
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _LINE_MARKERS_RE = re.compile(r"(?:[ ]*(?:>(?!!)[ ]?|[-+*] |\d+[.)] ))+")
 _RULE_RE = re.compile(r"[-*_]{3,}$")
@@ -50,7 +66,12 @@ _NON_MARKER_RE = re.compile(r"[^>+*\-0-9.) \t]")
 _MARKER_SCAN_LIMIT = 256
 _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
 _BLOCK_SEPARATOR = "\n\n"
-_EDGE_WHITESPACE = " \t\u00a0"
+_TRAILING_BLANK = " \t" + SPAN_MARKS
+"""What a paragraph break drops from the end of a line, marks aside."""
+_BLANK_OR_MARK = " \t\n\r\x0b\x0c\u00a0" + SPAN_MARKS
+"""What content that holds no text is made of."""
+_URL_STOPS = " \t\n\"'<>()"
+"""Characters that end a URL that a regex template writes before a group."""
 _URL_OPENERS = frozenset("(<\"'=\n\t ")
 _AUTOLINK_RE = re.compile(
     r"[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*"
@@ -65,6 +86,8 @@ MIN_FENCE_LENGTH = 3
 _LINE_BREAKS_RE = re.compile(r"[\r\n]+")
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
+_MATH_BLOCK_RE = re.compile(r"\$\$\n?\{content\}\n?\$\$")
+_BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
 _LIST_MARKER = r"(?:[-*+]|\d{1,9}[.)])(?:[ ]{1,4}|\t)"
 LIST_MARKER_PATTERN = rf"[ ]*{_LIST_MARKER}"
 """Regex for the indentation and marker that open a Markdown list item."""
@@ -431,35 +454,68 @@ def _find_eq_in_token(raw: str, start: int) -> int | None:
     return None
 
 
-def _fill_groups(tmpl: str, texts: Sequence[str]) -> str:
+def _fill_groups(
+    tmpl: str, texts: Sequence[str], wrap: Callable[[str], str] = str
+) -> str:
     """Fill numbered placeholders in one pass, so group text stays as captured.
 
     Adjacent ``{N|url}`` placeholders make one URL, so their groups are
     encoded together and a scheme split across them is still found.
+    ``wrap`` is applied to what the template writes: its literal text and
+    the encoded URLs in a link target, but not a plain group. An encoded
+    URL elsewhere is text, which Markdown reads, so it is not wrapped.
     """
 
     def group(m: re.Match[str]) -> str:
         index = int(m.group(1))
         return texts[index - 1] if 1 <= index <= len(texts) else m.group()
 
-    def fill(m: re.Match[str]) -> str:
+    out: list[str] = []
+    pos = 0
+    for m in _GROUP_FILL_RE.finditer(tmpl):
+        out.append(wrap(tmpl[pos : m.start()]))
         if m.group(1) is not None:
-            return group(m)
-        run = _GROUP_PLACEHOLDER_RE.finditer(m.group())
-        return encode_regex_url("".join(group(p) for p in run))
+            out.append(group(m))
+        else:
+            run = _GROUP_PLACEHOLDER_RE.finditer(m.group())
+            url = encode_regex_url("".join(group(p) for p in run))
+            out.append(wrap(url) if _in_link_target(tmpl[: m.start()]) else url)
+        pos = m.end()
+    out.append(wrap(tmpl[pos:]))
+    return "".join(out)
 
-    return _GROUP_FILL_RE.sub(fill, tmpl)
+
+def _in_link_target(before: str) -> bool:
+    """Tell whether a URL that follows ``before`` is a link target, not text.
+
+    It is one in a Markdown link's destination, in an autolink, and in the
+    value of an HTML attribute.
+    """
+    start = len(before)
+    while start and before[start - 1] not in _URL_STOPS:
+        start -= 1
+    opener = before[:start]
+    if opener.endswith(("](", "<")):
+        return True
+    quoted = opener.endswith(('"', "'")) and opener[:-1].rstrip(" \t").endswith("=")
+    in_tag = opener.rfind("<") > opener.rfind(">")
+    return in_tag and (quoted or "=" in before[start:])
 
 
-def _build_replacer(tmpl: str) -> Callable[[re.Match[str]], str]:
+def _build_replacer(
+    tmpl: str, wrap: Callable[[str], str] = str
+) -> Callable[[re.Match[str]], str]:
     """Build a replacement function for regex substitution.
 
     :param tmpl: Template string with ``{1}``, ``{2}``, etc. placeholders.
+    :param wrap: Applied to the text the template writes, as in
+        ``_fill_groups``.
     :returns: A function suitable for ``re.sub``.
     """
 
     def replacer(m: re.Match[str]) -> str:
-        return _fill_groups(tmpl, [m.group(i) or "" for i in range(1, m.re.groups + 1)])
+        groups = [m.group(i) or "" for i in range(1, m.re.groups + 1)]
+        return _fill_groups(tmpl, groups, wrap)
 
     return replacer
 
@@ -468,6 +524,7 @@ def _build_sub_replacer(
     outer_tmpl: str,
     sub_compiled: re.Pattern[str],
     sub_replacer: Callable[[re.Match[str]], str],
+    wrap: Callable[[str], str] = str,
 ) -> Callable[[re.Match[str]], str]:
     """Build a replacement function that applies a secondary regex within each match.
 
@@ -477,6 +534,8 @@ def _build_sub_replacer(
     :param outer_tmpl: Outer template string with ``{1}``, ``{2}``, etc.
     :param sub_compiled: Compiled secondary regex pattern.
     :param sub_replacer: Replacement function for the secondary regex.
+    :param wrap: Applied to the text the outer template writes, as in
+        ``_fill_groups``.
     :returns: A function suitable for ``re.sub``.
     """
 
@@ -485,12 +544,14 @@ def _build_sub_replacer(
             "" if m.group(i) is None else sub_compiled.sub(sub_replacer, m.group(i))
             for i in range(1, m.re.groups + 1)
         ]
-        return _fill_groups(outer_tmpl, transformed)
+        return _fill_groups(outer_tmpl, transformed, wrap)
 
     return replacer
 
 
-def apply_regex_tags(text: str, tags: dict[str, TagDef]) -> str:
+def apply_regex_tags(
+    text: str, tags: dict[str, TagDef], *, protect_output: bool = False
+) -> str:
     """Apply all regex-mode tag substitutions to raw text.
 
     Regex tags are pre-processing passes that run on the raw BBCode text
@@ -499,8 +560,12 @@ def apply_regex_tags(text: str, tags: dict[str, TagDef]) -> str:
 
     :param text: The raw BBCode source text.
     :param tags: Tag definitions (only regex-mode tags are applied).
+    :param protect_output: Mark the Markdown that each replacement writes
+        with ``bbcodex.escape.protect``, so that ``transform`` does not
+        escape it.
     :returns: The text after all regex substitutions.
     """
+    wrap = protect if protect_output else str
     for tag_def in tags.values():
         if tag_def.pattern is None or tag_def.replace is None:
             continue
@@ -509,13 +574,13 @@ def apply_regex_tags(text: str, tags: dict[str, TagDef]) -> str:
 
         if tag_def.sub_pattern is not None and tag_def.sub_replace is not None:
             sub_compiled = re.compile(tag_def.sub_pattern, _REGEX_FLAGS)
-            sub_replacer = _build_replacer(tag_def.sub_replace)
+            sub_replacer = _build_replacer(tag_def.sub_replace, wrap)
             text = compiled.sub(
-                _build_sub_replacer(tag_def.replace, sub_compiled, sub_replacer),
+                _build_sub_replacer(tag_def.replace, sub_compiled, sub_replacer, wrap),
                 text,
             )
         else:
-            text = compiled.sub(_build_replacer(tag_def.replace), text)
+            text = compiled.sub(_build_replacer(tag_def.replace, wrap), text)
 
     return text
 
@@ -526,6 +591,8 @@ def transform(
     unknown_tags: UnknownTagStrategy = "passthrough",
     *,
     max_output: int | None = None,
+    syntax: frozenset[str] = frozenset(),
+    escape: bool = False,
 ) -> str:
     """Transform an AST into Markdown text.
 
@@ -542,9 +609,15 @@ def transform(
         bound of its output before it builds it, and
         ``OutputTooLargeError`` is raised when the bound would pass the
         limit.
+    :param syntax: The flavor extensions, from
+        ``bbcodex.escape.SYNTAX_EXTENSIONS``, that escaped text and
+        attribute values must not form.
+    :param escape: Escape plain text so that Markdown shows it as written.
+        Text that ``apply_regex_tags`` protected is left as it is.
     :returns: The rendered Markdown text.
     """
-    budget = _OutputBudget(max_output)
+    walk = _Walk(tags, _OutputBudget(max_output), syntax, escape=escape)
+    budget = walk.budget
     stack = [_Frame(iter(nodes), [], [], None)]
     while True:
         frame = stack[-1]
@@ -553,13 +626,15 @@ def transform(
             stack.pop()
             content = "".join(frame.parts)
             if frame.tag is None:
-                return content
+                return walk.finish(content)
             text = "".join(frame.text_parts)
             budget.used -= len(content)
             parent = stack[-1]
-            result = _render_tag(frame.tag, content, text, tags, budget, parent=parent)
+            result = _render_tag(frame.tag, content, text, walk, parent=parent)
             if result is None:
-                rendered = _handle_unknown(frame.tag, content, unknown_tags)
+                rendered = _handle_unknown(
+                    frame.tag, content, unknown_tags, mark=walk.mark
+                )
                 text = _handle_unknown(frame.tag, text, unknown_tags)
             else:
                 rendered, text = result
@@ -567,14 +642,124 @@ def transform(
                 budget.check(_placed_size_bound(parent.parts, rendered))
                 rendered = _place_block(parent.parts, rendered, budget)
             budget.add(len(rendered))
-            if rendered:
-                parent.parts.append(rendered)
-            if text:
-                parent.text_parts.append(text)
+            parent.add(rendered, text)
         elif isinstance(node, TextNode):
-            _add_text(frame, node.text, budget)
+            _add_text(frame, node.text, walk)
         else:
-            stack.append(_child_frame(node, frame, tags))
+            stack.append(_child_frame(walk.enter(node), frame, tags))
+
+
+@dataclass(slots=True)
+class _Walk:
+    """Hold what every tag of one ``transform`` call renders with.
+
+    :param tags: Tag definitions.
+    :param budget: The output limit, checked before each string is built.
+    :param syntax: The flavor extensions that text and attribute values
+        must not form.
+    :param escape: Whether plain text is marked, then escaped where it lands.
+    :param protected: Whether the walk is inside Markdown that a regex tag
+        wrote. A BBCode tag in that Markdown splits it across text nodes,
+        which the walk reads in order.
+    """
+
+    tags: dict[str, TagDef]
+    budget: _OutputBudget
+    syntax: frozenset[str]
+    escape: bool
+    protected: bool = False
+
+    def enter(self, node: TagNode) -> TagNode:
+        """Drop the markers that a regex tag left in a tag's attribute."""
+        if not self.escape or node.attr is None:
+            return node
+        return replace(node, attr=strip_markers(node.attr))
+
+    def mark(self, text: str) -> str:
+        """Mark text that the input wrote, so that it is escaped, when escaping.
+
+        Text is marked in the order of the input, so that a protected span
+        goes on into the text after a BBCode tag that splits it.
+        """
+        if not self.escape:
+            return text
+        marked = mark_text(text, protected=self.protected)
+        self.protected = protected_after(text, protected=self.protected)
+        self.budget.allow(len(marked) - len(strip_markers(text)))
+        return marked
+
+    def plain(self, text: str) -> str:
+        """Return a text node's text without the marks that a regex tag left."""
+        return strip_markers(text) if self.escape else text
+
+    def resolve(self, template: str, content: str, *, is_inline: bool) -> str:
+        """Escape content now if it lands in code, math or HTML, where Markdown isn't.
+
+        An HTML block holds the content only on one line of a block tag. A
+        tag mid-line is inline HTML, and a line break in the content ends
+        the block once ``normalize_block_spacing`` spaces the lines out, so
+        in both cases the content is escaped as Markdown. Its verbatim text is
+        escaped for HTML first, since the block's first line reads it as HTML.
+
+        :param template: The template that holds ``{content}``.
+        :param content: The rendered content, with its plain text marked.
+        :param is_inline: Whether the tag sits inside a line.
+        :returns: The content, still marked when it lands in Markdown.
+        """
+        if not self.escape:
+            return content
+        context = _content_context(template, self.syntax)
+        if context == "markdown":
+            return content
+        if context == "html" and (is_inline or "\n" in content):
+            self.budget.check(html_length_bound(content))
+            return escape_verbatim_html(content)
+        if context == "code":
+            return to_verbatim(content)
+        if context == "math":
+            self.budget.check(math_length_bound(content))
+            return escape_math(content)
+        self.budget.check(html_length_bound(content))
+        return escape_marked_html(content)
+
+    def finish(self, content: str) -> str:
+        """Escape the marked text that is left, once the whole tree is rendered.
+
+        The marks are removed from the whole render at once, and only a line
+        that ``needs_escape`` is escaped. No mark holds a line break, so the
+        lines of both stay aligned. Each escaped line is checked against the
+        limit as soon as it is escaped, so the output never grows past it by
+        more than one line's escapes.
+        """
+        if not self.escape:
+            return content
+        lines = strip_markers(content).split("\n")
+        grown = 0
+        for index, line in enumerate(content.split("\n")):
+            if needs_escape(line):
+                escaped = escape_marked_line(line, self.syntax)
+                grown += len(escaped) - len(lines[index])
+                self.budget.check(grown)
+                lines[index] = escaped
+        return "\n".join(lines)
+
+
+_ContentContext = Literal["markdown", "code", "math", "html"]
+
+
+def _content_context(template: str, syntax: frozenset[str]) -> _ContentContext:
+    """Name where a template puts ``{content}``: code, math, html or markdown."""
+    if _CODE_SPAN_RE.search(template) or any(
+        line.in_code and CONTENT_PLACEHOLDER in line.text
+        for line in _template_lines(template)
+    ):
+        return "code"
+    if "math" in syntax and _MATH_BLOCK_RE.search(template):
+        return "math"
+    before = template.split(CONTENT_PLACEHOLDER, 1)[0]
+    if HTML_BLOCK_RE.match(_BLANK_LINE_RE.split(before)[-1]):
+        return "html"
+    return "markdown"
 
 
 class _OutputBudget:
@@ -583,14 +768,20 @@ class _OutputBudget:
     Text parts are not counted: the finished subtrees on the stack are
     disjoint, so their text is at most the input's, and a hidden child's
     text is its Markdown, which is counted. ``limit`` is ``None`` for no
-    limit.
+    limit. The marks around plain text are counted, and the limit grows by
+    each mark that ``allow`` reports, since no mark reaches the output.
     """
 
-    __slots__ = ("limit", "used")
+    __slots__ = ("limit", "marks", "used")
 
     def __init__(self, limit: int | None) -> None:
         self.limit = limit
+        self.marks = 0
         self.used = 0
+
+    def allow(self, marks: int) -> None:
+        """Let ``marks`` more marker characters sit in the Markdown, past the limit."""
+        self.marks += marks
 
     def check(self, extra: int) -> None:
         """Raise before a string of ``extra`` characters would pass the limit.
@@ -599,7 +790,7 @@ class _OutputBudget:
         :raises OutputTooLargeError: If ``used`` plus ``extra`` passes the
             limit.
         """
-        if self.limit is not None and self.used + extra > self.limit:
+        if self.limit is not None and self.used + extra > self.limit + self.marks:
             raise OutputTooLargeError(self.limit)
 
     def add(self, size: int) -> None:
@@ -631,6 +822,13 @@ class _Frame:
     tag: TagNode | None
     inline_only: bool = False
 
+    def add(self, markdown: str, text: str) -> None:
+        """Append a node's Markdown and text, keeping both lists free of empty parts."""
+        if markdown:
+            self.parts.append(markdown)
+        if text:
+            self.text_parts.append(text)
+
 
 def _holds_blocks(tag_def: TagDef) -> bool:
     """Tell whether a tag renders as a block that can hold other blocks."""
@@ -655,14 +853,11 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
     return _Frame(iter(node.children), [], [], node, inline_only)
 
 
-def _add_text(frame: _Frame, text: str, budget: _OutputBudget) -> None:
+def _add_text(frame: _Frame, text: str, walk: _Walk) -> None:
     """Add a text node to a level, trimmed in the output after a paragraph break."""
-    shown = _trim_after_break(frame.parts, text, budget)
-    if shown:
-        budget.add(len(shown))
-        frame.parts.append(shown)
-    if text:
-        frame.text_parts.append(text)
+    shown = walk.mark(_trim_after_break(frame.parts, text, walk.budget))
+    walk.budget.add(len(shown))
+    frame.add(shown, walk.plain(text))
 
 
 def _trim_after_break(parts: list[str], text: str, budget: _OutputBudget) -> str:
@@ -672,7 +867,9 @@ def _trim_after_break(parts: list[str], text: str, budget: _OutputBudget) -> str
     keeps it in, and they mean nothing at the start of a paragraph. Line
     breaks that start the text are dropped as well, because the break
     already ended the paragraph, and the indent then leaves the end of
-    ``parts``, and the budget is credited with what it held.
+    ``parts``, and the budget is credited with what it held. The marks that
+    a regex tag left among them are kept, since the text after them needs
+    them.
     """
     if not parts:
         return text
@@ -682,12 +879,19 @@ def _trim_after_break(parts: list[str], text: str, budget: _OutputBudget) -> str
         end -= 1
     if not last.endswith(_BLOCK_SEPARATOR, 0, end):
         return text
-    text = text.lstrip(" \t")
-    if text.startswith("\n"):
+    start = _skip(text, 0, " \t")
+    if text.startswith("\n", start):
         parts[-1] = last[:end]
         budget.used -= len(last) - end
-        text = text.lstrip("\n")
-    return text
+        start = _skip(text, start, "\n")
+    return _marks_of(text[:start]) + text[start:]
+
+
+def _skip(text: str, start: int, blanks: str) -> int:
+    """Find the end of the run of ``blanks`` at ``start``, read through marks."""
+    while start < len(text) and (text[start] in blanks or text[start] in MARKERS):
+        start += 1
+    return start
 
 
 def _current_line(parts: list[str]) -> str:
@@ -714,7 +918,8 @@ def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
     its later lines indented to match. A code fence that follows text on
     its line starts a new line, indented the same way. A block that starts
     with a paragraph break is indented too, and ``parts`` loses the spaces
-    that end it.
+    that end it. The line is measured as it will render, after escaping
+    shortens an indent that the input wrote.
 
     :param parts: The output before the block (mutated in place).
     :param rendered: The block's Markdown.
@@ -723,7 +928,7 @@ def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
     """
     if "\n" not in rendered:
         return rendered
-    line = _current_line(parts)
+    line = escape_marked_line(_current_line(parts), frozenset())
     if not line:
         return rendered
     item = _LIST_ITEM_START_RE.match(line)
@@ -746,22 +951,34 @@ def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
 
 
 def _last_char(parts: list[str]) -> str:
-    """Return the last character of the rendered parts, or ``""``.
+    """Return the last character of the rendered parts, or ``""``, marks aside.
 
     :param parts: Non-empty rendered output so far.
-    :returns: The last character of the last part.
+    :returns: The last character that reaches the output.
     """
-    return parts[-1][-1] if parts else ""
+    for part in reversed(parts):
+        index = len(part)
+        while index and part[index - 1] in SPAN_MARKS:
+            index -= 1
+        if index:
+            return part[index - 1]
+    return ""
 
 
 def _drop_trailing_spaces(parts: list[str], budget: _OutputBudget) -> None:
-    """Remove the spaces and tabs that end the parts, so a paragraph break has none."""
+    """Remove the spaces and tabs that end the parts, so a paragraph break has none.
+
+    The marks among them stay, so every text span keeps its closing mark.
+    """
     while parts:
         last = parts[-1]
-        stripped = last.rstrip(" \t")
-        budget.used -= len(last) - len(stripped)
-        if stripped:
-            parts[-1] = stripped
+        end = len(last)
+        while end and last[end - 1] in _TRAILING_BLANK:
+            end -= 1
+        kept = last[:end] + _marks_of(last[end:]) if end else ""
+        budget.used -= len(last) - len(kept)
+        if kept:
+            parts[-1] = kept
             return
         parts.pop()
 
@@ -772,7 +989,7 @@ def _follows_text(parts: list[str]) -> bool:
     Only the end of the line is read, up to ``_MARKER_SCAN_LIMIT`` characters,
     so a line of many markers is not read again for every tag on it. A line
     that is that long and holds nothing but marker characters counts as
-    markers only.
+    markers only. The marks around plain text are not read.
     """
     tail = ""
     complete = False
@@ -784,11 +1001,12 @@ def _follows_text(parts: list[str]) -> bool:
             break
         if len(tail) >= _MARKER_SCAN_LIMIT:
             break
+    tail = strip_markers(tail)
     if _NON_MARKER_RE.search(tail):
         return True
     if not complete and len(tail) >= _MARKER_SCAN_LIMIT:
         return False
-    return bool(_CONTAINER_MARKERS_RE.sub("", tail).strip())
+    return not is_line_start(tail)
 
 
 def _block_breaks(
@@ -816,8 +1034,7 @@ def _render_tag(
     node: TagNode,
     content: str,
     text: str,
-    tags: dict[str, TagDef],
-    budget: _OutputBudget,
+    walk: _Walk,
     *,
     parent: _Frame,
 ) -> tuple[str, str] | None:
@@ -826,32 +1043,31 @@ def _render_tag(
     :param node: The tag node to render.
     :param content: The rendered Markdown of the node's children.
     :param text: The text of the node's children, without markup.
-    :param tags: Tag definitions.
-    :param budget: Checked against an upper bound of each string before it
-        is built.
+    :param walk: The tag definitions, the output limit and the escaping
+        settings.
     :param parent: The level that holds the tag. The tag is inline unless
         the output before it ends with a line break or is empty, and a space
         moved out of the content is dropped after whitespace.
     :returns: The rendered Markdown and the text that the tag adds to its
         parent's ``{text}``, or ``None`` when the tag is unknown.
     """
-    tag_def = tags.get(node.name)
+    tag_def = walk.tags.get(node.name)
     if (
         tag_def is None
         or not tag_def.distribute
         or tag_def.raw
         or tag_def.content_prefix is not None
-        or not content.strip()
+        or not content.strip(_BLANK_OR_MARK)
     ):
-        return _render_template(node, content, text, tags, budget, parent=parent)
+        return _render_template(node, content, text, walk, parent=parent)
     lead, stripped, trail = _split_edges(content)
     if not _last_char(parent.parts).strip():
         lead = ""
-    rendered = _render_template(node, stripped, text, tags, budget, parent=parent)
+    rendered = _render_template(node, stripped, text, walk, parent=parent)
     if rendered is None:
         return None
     markdown, parent_text = rendered
-    budget.check(len(markdown) + len(lead) + len(trail))
+    walk.budget.check(len(markdown) + len(lead) + len(trail))
     return lead + markdown + trail, parent_text
 
 
@@ -859,8 +1075,7 @@ def _render_template(
     node: TagNode,
     content: str,
     text: str,
-    tags: dict[str, TagDef],
-    budget: _OutputBudget,
+    walk: _Walk,
     *,
     parent: _Frame,
 ) -> tuple[str, str] | None:
@@ -869,16 +1084,15 @@ def _render_template(
     :param node: The tag node to render.
     :param content: The rendered Markdown of the node's children.
     :param text: The text of the node's children, without markup.
-    :param tags: Tag definitions.
-    :param budget: Checked against an upper bound of each string before it
-        is built.
+    :param walk: The tag definitions, the output limit and the escaping
+        settings.
     :param parent: The level that holds the tag. The tag is inline unless
         the output before it ends with a line break or is empty.
     :returns: The rendered Markdown and the text that the tag adds to its
         parent's ``{text}``, or ``None`` when no template applies and the
         tag is unknown.
     """
-    tag_def = tags.get(node.name)
+    tag_def = walk.tags.get(node.name)
     if tag_def is None:
         return None
     is_inline = _last_char(parent.parts) not in ("", "\n")
@@ -887,15 +1101,17 @@ def _render_template(
     if chosen is None:
         return None
     template, mode = chosen
+    budget, syntax = walk.budget, walk.syntax
+    content = walk.resolve(template, content, is_inline=is_inline)
     if _drops_link(template, text, node.attr):
-        return _without_link(template, content, text, budget, is_inline=is_inline)
+        return _without_link(template, content, text, walk, is_inline=is_inline)
     if mode == "distribute":
-        return _render_distributed(template, content, text, node.attr, budget)
+        return _render_distributed(template, content, text, node.attr, walk)
     if mode == "inline":
         lengthened = _lengthen_delimiters(template, content, node.attr, text)
         budget.check(_size_bound(lengthened, len(content), text, node.attr))
         return _with_text(
-            template, _substitute(lengthened, content, text, node.attr), text
+            template, _substitute(lengthened, content, text, node.attr, syntax), text
         )
 
     if tag_def.raw and "\n{content}\n" in template:
@@ -913,7 +1129,9 @@ def _render_template(
         + len(lead)
         + len(separator)
     )
-    rendered = lead + _substitute(lengthened, content, text, node.attr) + separator
+    rendered = (
+        lead + _substitute(lengthened, content, text, node.attr, syntax) + separator
+    )
     return _with_text(template, rendered, text)
 
 
@@ -946,20 +1164,20 @@ def _choose_template(
 
 
 def _render_distributed(
-    base: str, content: str, text: str, attr: str | None, budget: _OutputBudget
+    base: str, content: str, text: str, attr: str | None, walk: _Walk
 ) -> tuple[str, str]:
     """Apply a ``distribute`` template to each line, after checking the bound."""
     lines = content.count("\n") + 1
     delimiters = base.count("`") + base.count("~")
-    budget.check(
+    walk.budget.check(
         len(content)
         + lines * _size_bound(base, 0, "", attr)
         + delimiters * (len(content) + lines)
     )
     if _LIST_ITEM_RE.search(content):
-        rendered = _distribute_across_lines(base, content, attr)
+        rendered = _distribute_across_lines(base, content, attr, walk.syntax)
     else:
-        rendered = _distribute_across_paragraphs(base, content, attr)
+        rendered = _distribute_across_paragraphs(base, content, attr, walk.syntax)
     return _with_text(base, rendered, text)
 
 
@@ -995,11 +1213,14 @@ def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
     return _TEMPLATE_FENCE_RE.sub(lengthen, template)
 
 
-def _lengthen_code_spans(template: str, content: str) -> str:
-    """Lengthen the template's code spans past any backtick run in the content."""
-    runs = _BACKTICK_RUN_RE.findall(content)
-    spaced = content.startswith(" ") and content.endswith(" ") and content.strip(" ")
-    padded = content.startswith("`") or content.endswith("`") or bool(spaced)
+def _lengthen_code_spans(template: str, plain: str) -> str:
+    """Lengthen the template's code spans past any backtick run in the content.
+
+    ``plain`` is the content without its marks, which would split a run.
+    """
+    runs = _BACKTICK_RUN_RE.findall(plain)
+    spaced = plain.startswith(" ") and plain.endswith(" ") and plain.strip(" ")
+    padded = plain.startswith("`") or plain.endswith("`") or bool(spaced)
     if not runs and not padded:
         return template
     longest = max((len(run) for run in runs), default=0)
@@ -1045,31 +1266,59 @@ def _split_edges(content: str) -> tuple[str, str, str]:
     whitespace, so ``** x **`` is not bold. Each edge comes back as one
     space, since a run of four could make an indented code block. Spaces
     after an odd run of backslashes stay in the text, because a backslash
-    would otherwise escape the closing delimiter. An edge that borders a
-    line break is left as it is.
+    would otherwise escape the closing delimiter, unless the backslash is
+    marked text, whose escaping doubles it. An edge that borders a line
+    break is left as it is. The edges are found through the marks around
+    the text, and the marks stay in the text.
     """
-    body = content.lstrip(_EDGE_WHITESPACE)
-    lead = " " if body != content else ""
-    if body.startswith("\n"):
-        body, lead = content, ""
-    text = body.rstrip(_EDGE_WHITESPACE)
-    trail = " " if text != body else ""
-    if text.endswith("\n"):
-        text, trail = body, ""
-    if (len(text) - len(text.rstrip("\\"))) % 2:
-        return lead, body, ""
-    return lead, text, trail
+    edge = EDGE_WHITESPACE + SPAN_MARKS
+    start = len(content) - len(content.lstrip(edge))
+    end = max(start, len(content.rstrip(edge)))
+    head, middle, tail = content[:start], content[start:end], content[end:]
+    lead = " " if strip_markers(head) else ""
+    trail = " " if strip_markers(tail) else ""
+    if middle.startswith("\n") or not lead:
+        lead = ""
+    else:
+        head = _marks_of(head)
+    if middle.endswith("\n") or not trail:
+        trail = ""
+    else:
+        tail = _marks_of(tail)
+    if _escapes_next(content, end):
+        return lead, head + middle + content[end:], ""
+    return lead, head + middle + tail, trail
 
 
-def _hug_line(template: str, line: str, attr: str | None) -> str:
+def _escapes_next(text: str, end: int) -> bool:
+    """Tell whether ``text[:end]`` ends in a backslash that escapes what follows.
+
+    A backslash in marked text escapes nothing, since escaping doubles it.
+    """
+    start = end
+    while start and text[start - 1] == "\\":
+        start -= 1
+    if (end - start) % 2 == 0:
+        return False
+    return text.rfind(TEXT_OPEN, 0, end) <= text.rfind(TEXT_CLOSE, 0, end)
+
+
+def _marks_of(text: str) -> str:
+    """Keep only the marks of a piece of rendered text, in order."""
+    return "".join(char for char in text if char in MARKERS)
+
+
+def _hug_line(
+    template: str, line: str, attr: str | None, syntax: frozenset[str]
+) -> str:
     """Apply a template to one line without the line's edge spaces.
 
     The spaces would sit at the start or end of a line, where they change
     nothing, so only the text is marked up. A line with no text is kept.
     """
-    text = _split_edges(line)[1] if line.strip() else line
+    text = _split_edges(line)[1] if line.strip(_BLANK_OR_MARK) else line
     lengthened = _lengthen_delimiters(template, text, attr)
-    return _substitute(lengthened, text, "", attr)
+    return _substitute(lengthened, text, "", attr, syntax)
 
 
 def _split_code(content: str) -> list[tuple[bool, str]]:
@@ -1084,7 +1333,9 @@ def _split_code(content: str) -> list[tuple[bool, str]]:
     return [(in_code, "\n".join(lines)) for in_code, lines in runs]
 
 
-def _hug_block_line(template: str, line: str, attr: str | None) -> str:
+def _hug_block_line(
+    template: str, line: str, attr: str | None, syntax: frozenset[str]
+) -> str:
     """Apply a template to the text of one line, after its list and quote markers.
 
     A line that holds a marker and no text, a block HTML tag, or a rule has
@@ -1093,15 +1344,16 @@ def _hug_block_line(template: str, line: str, attr: str | None) -> str:
     marker = _LINE_MARKERS_RE.match(line)
     prefix = marker.group() if marker else ""
     rest = line[len(prefix) :]
-    if (prefix and not rest.strip()) or _BLOCK_ONLY_RE.match(rest):
+    if (prefix and not rest.strip(_BLANK_OR_MARK)) or _BLOCK_ONLY_RE.match(rest):
         return line
-    return prefix + _hug_line(template, rest, attr)
+    return prefix + _hug_line(template, rest, attr, syntax)
 
 
 def _distribute_across_lines(
     template: str,
     content: str,
     attr: str | None,
+    syntax: frozenset[str],
 ) -> str:
     """Distribute a template across individual lines, respecting list markers.
 
@@ -1113,6 +1365,7 @@ def _distribute_across_lines(
     :param template: The template string with ``{content}`` placeholder.
     :param content: The raw content potentially containing list items.
     :param attr: The tag attribute value (may be ``None``).
+    :param syntax: The flavor extensions that the attribute must not form.
     :returns: Content with the template distributed across each line.
     """
     result: list[str] = []
@@ -1121,7 +1374,7 @@ def _distribute_across_lines(
             result.append(run)
             continue
         result.extend(
-            _hug_block_line(template, line, attr) if line else ""
+            _hug_block_line(template, line, attr, syntax) if line else ""
             for line in run.split("\n")
         )
     return "\n".join(result)
@@ -1131,6 +1384,7 @@ def _distribute_across_paragraphs(
     template: str,
     content: str,
     attr: str | None,
+    syntax: frozenset[str],
 ) -> str:
     """Apply a template to every line of content, keeping block boundaries.
 
@@ -1144,6 +1398,7 @@ def _distribute_across_paragraphs(
     :param template: The template string with ``{content}`` placeholder.
     :param content: The rendered content of the tag.
     :param attr: The tag attribute value (may be ``None``).
+    :param syntax: The flavor extensions that the attribute must not form.
     :returns: Content with the template applied to each line.
     """
     blocks: list[tuple[bool, str]] = []
@@ -1153,7 +1408,7 @@ def _distribute_across_paragraphs(
             continue
         for block in re.split(r"\n\n+", run):
             blocks.extend(
-                (False, text) for text in _hug_paragraph(template, block, attr)
+                (False, text) for text in _hug_paragraph(template, block, attr, syntax)
             )
     joined = blocks[0][1] if blocks else ""
     for (was_code, _), (is_code, text) in zip(blocks, blocks[1:], strict=False):
@@ -1161,7 +1416,9 @@ def _distribute_across_paragraphs(
     return joined
 
 
-def _hug_paragraph(template: str, block: str, attr: str | None) -> list[str]:
+def _hug_paragraph(
+    template: str, block: str, attr: str | None, syntax: frozenset[str]
+) -> list[str]:
     """Apply a template to the lines of one block, each rule line on its own.
 
     A rule next to a text line would make that line a heading, so a rule is
@@ -1173,7 +1430,7 @@ def _hug_paragraph(template: str, block: str, attr: str | None) -> list[str]:
             continue
         if _RULE_RE.match(line) or not paragraphs or _RULE_RE.match(paragraphs[-1][0]):
             paragraphs.append([])
-        paragraphs[-1].append(_hug_block_line(template, line, attr))
+        paragraphs[-1].append(_hug_block_line(template, line, attr, syntax))
     return ["\n".join(lines) for lines in paragraphs]
 
 
@@ -1229,15 +1486,20 @@ def _lengthen_delimiters(
 
     A template with no backtick or tilde has none, and its content is not
     scanned: each level of nesting would otherwise scan all of it again.
+    The runs are counted without the marks, which split a run between two
+    text nodes.
     """
     if "`" not in template and "~" not in template:
         return template
+    plain = strip_markers(content)
     has_text = _placeholder_uses(template, "text")
-    scanned = f"{content}\n{_single_line(text)}" if has_text else content
-    return _lengthen_code_spans(_lengthen_fences(template, scanned, attr), content)
+    scanned = f"{plain}\n{_single_line(text)}" if has_text else plain
+    return _lengthen_code_spans(_lengthen_fences(template, scanned, attr), plain)
 
 
-def _substitute(template: str, content: str, text: str, attr: str | None) -> str:
+def _substitute(
+    template: str, content: str, text: str, attr: str | None, syntax: frozenset[str]
+) -> str:
     """Substitute placeholders in a template string in one pass.
 
     A single pass keeps a placeholder that appears inside the content,
@@ -1249,6 +1511,8 @@ def _substitute(template: str, content: str, text: str, attr: str | None) -> str
     :param content: The transformed content string.
     :param text: The content's text without markup.
     :param attr: The raw attribute string (or ``None``).
+    :param syntax: The flavor extensions that unfiltered values must not
+        form.
     :returns: The template with placeholders replaced.
     """
     values = _PlaceholderValues.read(template, text, attr)
@@ -1260,7 +1524,7 @@ def _substitute(template: str, content: str, text: str, attr: str | None) -> str
         if line.fence is not None:
             return _info_string(value, line.fence)
         line_start = _starts_line(line.text, m.start())
-        return encode(value, line.filter_of(m), line_start=line_start)
+        return encode(value, line.filter_of(m), line_start=line_start, syntax=syntax)
 
     return "\n".join(
         _TEMPLATE_PLACEHOLDER_RE.sub(lambda m, line=line: fill(m, line), line.text)
@@ -1349,7 +1613,7 @@ class _PlaceholderValues:
 
 
 def _without_link(
-    template: str, content: str, text: str, budget: _OutputBudget, *, is_inline: bool
+    template: str, content: str, text: str, walk: _Walk, *, is_inline: bool
 ) -> tuple[str, str]:
     """Render a tag whose link is unsafe as what the link showed, without the link.
 
@@ -1362,8 +1626,8 @@ def _without_link(
     if not _placeholder_uses(template, "text"):
         return "", ""
     value = _single_line(text)
-    budget.check(encoded_length(value, None))
-    return escape_markdown(value, line_start=not is_inline), text
+    walk.budget.check(encoded_length(value, None))
+    return escape_markdown(value, line_start=not is_inline, syntax=walk.syntax), text
 
 
 def _starts_line(line: str, position: int) -> bool:
@@ -1372,8 +1636,7 @@ def _starts_line(line: str, position: int) -> bool:
     A block quote or list marker starts a new block, so block syntax after
     one is live, as at the start of a line.
     """
-    prefix = _TEMPLATE_PLACEHOLDER_RE.sub("", line[:position])
-    return not _CONTAINER_MARKERS_RE.sub("", prefix).strip()
+    return is_line_start(_TEMPLATE_PLACEHOLDER_RE.sub("", line[:position]))
 
 
 def _drops_link(template: str, text: str, attr: str | None) -> bool:
@@ -1470,13 +1733,19 @@ def _info_string(value: str, fence: str) -> str:
 
 
 def _handle_unknown(
-    node: TagNode, content: str, unknown_tags: UnknownTagStrategy
+    node: TagNode,
+    content: str,
+    unknown_tags: UnknownTagStrategy,
+    *,
+    mark: Callable[[str], str] = str,
 ) -> str:
     """Handle a tag that has no matching definition.
 
     :param node: The unknown tag node.
     :param content: The transformed content of the tag's children.
     :param unknown_tags: Strategy: ``passthrough``, ``strip``, or ``error``.
+    :param mark: Applied to the tags that pass through, which are text the
+        input wrote, so that they are escaped like it.
     :returns: The rendered string for the unknown tag.
     :raises UnknownTagError: If ``unknown_tags`` is ``error``.
     """
@@ -1486,12 +1755,9 @@ def _handle_unknown(
     if unknown_tags == "error":
         raise UnknownTagError(node.name, node.position)
 
+    opening = mark(
+        f"[{node.name}]" if node.attr is None else f"[{node.name}={node.attr}]"
+    )
     if node.self_closing:
-        if node.attr is not None:
-            return f"[{node.name}={node.attr}]"
-        return f"[{node.name}]"
-
-    if node.attr is not None:
-        return f"[{node.name}={node.attr}]{content}[/{node.name}]"
-
-    return f"[{node.name}]{content}[/{node.name}]"
+        return opening
+    return f"{opening}{content}{mark(f'[/{node.name}]')}"

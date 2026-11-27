@@ -1,5 +1,6 @@
 description = "GitHub Flavored Markdown"
 layers = ["commonmark"]
+syntax = ["strikethrough", "tables"]
 
 # GFM has native strikethrough
 [roles.strikethrough]

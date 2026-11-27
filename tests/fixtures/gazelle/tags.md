@@ -26,7 +26,7 @@ colored
 
 plain text
 
-not [b]parsed[/b]
+not \[b\]parsed\[/b\]
 
 Radiohead
 

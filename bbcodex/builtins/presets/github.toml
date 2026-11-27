@@ -4,6 +4,7 @@
 
 description = "GitHub Markdown with Alerts"
 layers = ["gfm"]
+syntax = ["math"]
 
 # github.com strips <u>; GitHub documents <ins> for underline.
 [roles.underline]

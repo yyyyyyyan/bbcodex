@@ -317,8 +317,8 @@ _UNCLOSED_RAW_MARKDOWN = {
     "html": "`[b]x`",
     "pre": "```\n[b]x\n```",
     "codeblock": "```\n[b]x\n```",
-    "plain": "[b]x",
-    "tex": "$$[b]x$$",
+    "plain": r"\[b\]x",
+    "tex": r"$$\[b\]x$$",
 }
 """Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile."""
 
@@ -415,7 +415,7 @@ class TestUnclosedRawTag:
         """End the raw content at an enclosing close that an attribute spans."""
         bb = BBCode(profile=profile)
         source = "[quote][code]a[b [/quote] x] after"
-        assert bb.convert(source) == "> `a[b `\n\nx] after"
+        assert bb.convert(source) == "> `a[b `\n\nx\\] after"
         fixed = bb.fix(source)
         assert fixed == "[quote][code]a[b [/code][/quote] x] after"
         assert bb.validate(fixed) == []
@@ -640,7 +640,7 @@ class TestUserConfig:
             input="[hide]secret[/hide]",
         )
         assert result.exit_code == 0
-        assert "[hide]secret[/hide]" in result.output
+        assert r"\[hide\]secret\[/hide\]" in result.output
 
 
 # ===================================================================
@@ -655,7 +655,7 @@ class TestUnknownTags:
         """Passthrough mode preserves unknown tags as-is."""
         bb = BBCode(profile="common", unknown_tags="passthrough")
         result = bb.convert("[custom]text[/custom]")
-        assert result == "[custom]text[/custom]"
+        assert result == r"\[custom\]text\[/custom\]"
 
     def test_strip_removes_tags_keeps_content(self) -> None:
         """Strip mode removes unknown tag markup but keeps inner text."""

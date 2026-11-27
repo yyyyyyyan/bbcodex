@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import sys
-from typing import TYPE_CHECKING
+from typing import Any, TYPE_CHECKING
 
 import pytest
 
 from bbcodex.ast import TagNode, TextNode
+from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
 from bbcodex.transform import apply_regex_tags, parse_attrs, TagDef, transform
 from tests.conftest import assert_scales_linearly
@@ -2299,3 +2300,270 @@ class TestTemplateFenceBacktracking:
             return transform(nodes, {"t": TagDef(template=template)})
 
         assert_scales_linearly(lambda n: n, run, small=12, large=20)
+
+
+def _escaped(nodes: tuple[Node, ...], tags: dict[str, TagDef], **kwargs: Any) -> str:
+    """Transform with escaping on, as ``BBCode.convert`` does."""
+    return transform(nodes, tags, escape=True, **kwargs)
+
+
+class TestRegexProtection:
+    """Test that the regex pre-pass marks the Markdown it writes."""
+
+    def test_template_text_is_protected_and_groups_are_not(self) -> None:
+        """Protect a replacement's literal text, and leave a plain group as text."""
+        tags = {"h": TagDef(pattern=r"==(.+?)==", replace="## {1}")}
+        result = apply_regex_tags("==a==", tags, protect_output=True)
+        assert result == f"{PROTECT_OPEN}## {PROTECT_CLOSE}a"
+
+    @pytest.mark.parametrize(
+        "replace",
+        [
+            pytest.param("[x]({1|url})", id="link"),
+            pytest.param("![x](https://a.example/{1|url})", id="image"),
+            pytest.param("<{1|url}>", id="autolink"),
+            pytest.param('<a href="{1|url}">', id="quoted-attribute"),
+            pytest.param("<a href=https://a.example/{1|url}>", id="bare-attribute"),
+        ],
+    )
+    def test_url_group_in_a_link_target_is_protected(self, replace: str) -> None:
+        """Protect a ``{N|url}`` group that the template writes as a link target."""
+        tags = {"w": TagDef(pattern=r"\[\[(.+?)\]\]", replace=replace)}
+        result = apply_regex_tags("[[a_b]]", tags, protect_output=True)
+        assert f"{PROTECT_OPEN}a_b{PROTECT_CLOSE}" in result
+
+    @pytest.mark.parametrize(
+        "replace",
+        [
+            pytest.param("{1|url}", id="alone"),
+            pytest.param("https://a.example/?v={1|url}", id="after-a-query"),
+            pytest.param("({1|url})", id="in-parentheses"),
+            pytest.param("<b>x</b> v={1|url}", id="after-a-tag"),
+        ],
+    )
+    def test_url_group_as_text_is_escaped(self, replace: str) -> None:
+        """Escape a ``{N|url}`` group that the template writes as text."""
+        tags = {"w": TagDef(pattern=r"\[\[(.+?)\]\]", replace=replace)}
+        text = apply_regex_tags("[[*a*]]", tags, protect_output=True)
+        assert "\\*a\\*" in _escaped((TextNode(text, 0),), {})
+
+    def test_bbcode_tag_in_template_text_keeps_it_protected(self) -> None:
+        """Keep a regex template's Markdown on both sides of a BBCode tag it writes."""
+        tags = {
+            "w": TagDef(pattern=r"<(.+?)>", replace="**W** [b]{1}[/b] _end_"),
+            "b": TagDef(template="**{content}**"),
+        }
+        text = apply_regex_tags("<*hi*>", tags, protect_output=True)
+        head, rest = text.split("[b]")
+        group, tail = rest.split("[/b]")
+        nodes = (
+            TextNode(head, 0),
+            TagNode("b", None, (TextNode(group, 0),), position=0),
+            TextNode(tail, 0),
+        )
+        assert _escaped(nodes, tags) == "**W** **\\*hi\\*** _end_"
+
+    def test_protected_markdown_is_not_escaped(self) -> None:
+        """Keep a heading that a regex tag wrote, and escape the group's text."""
+        text = f"{PROTECT_OPEN}## {PROTECT_CLOSE}*a*"
+        assert _escaped((TextNode(text, 0),), {}) == "## \\*a\\*"
+
+
+class TestEscapeContexts:
+    """Test where text is escaped, by where its tag's template puts it."""
+
+    def test_code_span_outlasts_a_run_split_across_text_nodes(self) -> None:
+        """Lengthen a code span past a backtick run that two text nodes write."""
+        nodes = (
+            TagNode("c", None, (TextNode("a`", 3), TextNode("`b", 5)), position=0),
+        )
+        assert _escaped(nodes, {"c": TagDef(template="`{content}`")}) == "```a``b```"
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param("x\\ ", "**x\\\\** y", id="marked-backslash"),
+            pytest.param("x\\", "**x\\\\**y", id="no-space"),
+        ],
+    )
+    def test_space_after_a_backslash_moves_out(
+        self, content: str, expected: str
+    ) -> None:
+        """Move an edge space out past a marked backslash, which escaping doubles."""
+        nodes = (
+            TagNode("b", None, (TextNode(content, 3),), position=0),
+            TextNode("y", 9),
+        )
+        assert (
+            _escaped(nodes, {"b": TagDef(template="**{content}**", distribute=True)})
+            == expected
+        )
+
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param("**{content}**", "**\\*x\\* &lt;y>**", id="markdown"),
+            pytest.param("`{content}`", "`*x* <y>`", id="code-span"),
+            pytest.param("```\n{content}\n```", "```\n*x* <y>\n```", id="fence"),
+            pytest.param(
+                "<td>{content}</td>", "<td>*x* &lt;y&gt;</td>", id="html-block"
+            ),
+            pytest.param(
+                "<details>\n\n{content}\n\n</details>",
+                "<details>\n\n\\*x\\* &lt;y>\n\n</details>",
+                id="after-a-blank-line",
+            ),
+            pytest.param("<u>{content}</u>", "<u>\\*x\\* &lt;y></u>", id="inline-html"),
+        ],
+    )
+    def test_content_is_escaped_for_where_it_lands(
+        self, template: str, expected: str
+    ) -> None:
+        """Escape text for Markdown, HTML or code, by its place in the template."""
+        nodes = (TagNode("t", None, (TextNode("*x* <y>", 3),), position=0),)
+        assert _escaped(nodes, {"t": TagDef(template=template)}) == expected
+
+    @pytest.mark.parametrize(
+        ("syntax", "expected"),
+        [
+            pytest.param(frozenset({"math"}), "$$a $ $ < b$$", id="math-flavor"),
+            pytest.param(frozenset(), "$$a $$ &lt;b$$", id="no-math"),
+        ],
+    )
+    def test_math_content_stays_in_its_block(
+        self, syntax: frozenset[str], expected: str
+    ) -> None:
+        """Keep TeX inside ``$$`` on a math flavor, and escape it as text elsewhere."""
+        nodes = (TagNode("tex", None, (TextNode("a $$ <b", 5),), position=0),)
+        tags = {"tex": TagDef(template="$${content}$$", raw=True)}
+        assert _escaped(nodes, tags, syntax=syntax) == expected
+
+    def test_passed_through_tag_is_escaped(self) -> None:
+        """Escape the brackets of an unknown tag that passes through as text."""
+        nodes = (TagNode("x", "y*", (TextNode("z", 5),), position=0),)
+        assert _escaped(nodes, {}) == "\\[x=y\\*\\]z\\[/x\\]"
+
+    def test_attribute_loses_regex_markers(self) -> None:
+        """Drop the protection markers that a regex tag left in an attribute."""
+        attr = f"{PROTECT_CLOSE}http://a{PROTECT_OPEN}"
+        nodes = (TagNode("a", attr, (TextNode("t", 5),), position=0),)
+        tags = {"a": TagDef(template="[{content}]({attr|url})")}
+        assert _escaped(nodes, tags) == "[t](http://a)"
+
+    def test_attribute_is_escaped_for_the_flavor(self) -> None:
+        """Escape flavor syntax in an unfiltered attribute value."""
+        nodes = (TagNode("q", "~~x~~", (), position=0),)
+        tags = {"q": TagDef(template="**{attr}:**")}
+        result = _escaped(nodes, tags, syntax=frozenset({"strikethrough"}))
+        assert result == "**\\~\\~x\\~\\~:**"
+
+    def test_markers_are_not_counted_against_the_limit(self) -> None:
+        """Count only the Markdown that reaches the output, not the text markers."""
+        nodes = (TextNode("a\n" * 4, 0),)
+        assert _escaped(nodes, {}, max_output=8) == "a\n" * 4
+
+    @pytest.mark.parametrize(
+        ("template", "children", "expected"),
+        [
+            pytest.param(
+                "{content}", (TextNode("    x", 3),), "   x", id="block-content-start"
+            ),
+            pytest.param(
+                "<td>\n\n{content}\n\n</td>",
+                (
+                    TextNode("\n    ", 4),
+                    TagNode("b", None, (TextNode("x", 12),), position=9),
+                ),
+                "<td>\n\n\n   **x**\n\n</td>",
+                id="indent-before-a-tag-in-a-cell",
+            ),
+            pytest.param(
+                "```\n{content}\n```",
+                (TextNode("    x", 3),),
+                "```\n    x\n```",
+                id="code",
+            ),
+        ],
+    )
+    def test_indent_never_makes_code_from_text(
+        self, template: str, children: tuple[Node, ...], expected: str
+    ) -> None:
+        """Shorten a code-making indent at a line start of text, and keep code's."""
+        tags = {"t": TagDef(template=template), "b": TagDef(template="**{content}**")}
+        nodes = (TagNode("t", None, children, position=0),)
+        assert _escaped(nodes, tags) == expected
+
+    @pytest.mark.parametrize(
+        ("nodes", "expected"),
+        [
+            pytest.param(
+                (TagNode("t", None, (TextNode("a\n[x](y)", 3),), position=0),),
+                "<td>a\n\\[x\\](y)</td>",
+                id="line-break",
+            ),
+            pytest.param(
+                (
+                    TextNode("p ", 0),
+                    TagNode("t", None, (TextNode("[x](y)", 5),), position=2),
+                ),
+                "p <td>\\[x\\](y)</td>",
+                id="inline",
+            ),
+        ],
+    )
+    def test_text_that_leaves_an_html_block_is_escaped_as_markdown(
+        self, nodes: tuple[Node, ...], expected: str
+    ) -> None:
+        """Escape for Markdown where an HTML block can't hold the content."""
+        assert _escaped(nodes, {"t": TagDef(template="<td>{content}</td>")}) == expected
+
+    def test_final_escape_past_the_limit_raises(self) -> None:
+        """Count the backslash that a line-start marker gains against the limit."""
+        with pytest.raises(OutputTooLargeError):
+            _escaped((TextNode("- x", 0),), {}, max_output=3)
+
+    def test_final_escape_at_the_limit_fits(self) -> None:
+        """Convert text whose escaped output is exactly the limit."""
+        assert _escaped((TextNode("- x", 0),), {}, max_output=4) == "\\- x"
+
+    def test_code_text_in_an_html_block_is_escaped(self) -> None:
+        """Escape code inside an HTML block for HTML, where backticks make no code."""
+        tags = {
+            "td": TagDef(template="<td>{content}</td>"),
+            "code": TagDef(template="`{content}`", raw=True),
+        }
+        code = TagNode("code", None, (TextNode("<img onerror=x>", 9),), position=4)
+        nodes = (TagNode("td", None, (code,), position=0),)
+        assert _escaped(nodes, tags) == "<td>`&lt;img onerror=x&gt;`</td>"
+
+    def test_escaping_a_long_line_is_linear(self) -> None:
+        """Escape a delimiter row split into many spans in linear time."""
+        tags = {"c": TagDef(template="{content}")}
+
+        def build(size: int) -> tuple[Node, ...]:
+            nodes: list[Node] = []
+            for index in range(size):
+                nodes.append(TextNode("-|", 3 * index))
+                nodes.append(TagNode("c", None, (), position=3 * index + 2))
+            return (*nodes, TextNode("-", 3 * size))
+
+        assert_scales_linearly(
+            build,
+            lambda nodes: _escaped(nodes, tags, syntax=frozenset({"tables"})),
+            small=2_000,
+            large=16_000,
+        )
+
+    def test_code_text_in_a_multi_line_html_block_is_escaped_once(self) -> None:
+        """Escape code for HTML on an HTML block's first line, as Markdown goes on."""
+        tags = {
+            "td": TagDef(template="<td>{content}</td>"),
+            "tr": TagDef(template="<tr>\n{content}</tr>"),
+            "code": TagDef(template="`{content}`", raw=True),
+        }
+        code = TagNode("code", None, (TextNode("<img onerror=x>", 9),), position=4)
+        cell = TagNode("td", None, (code, TextNode("\nmore", 30)), position=0)
+        nodes = (TagNode("tr", None, (cell,), position=0),)
+        assert (
+            _escaped(nodes, tags) == "<tr>\n<td>`&lt;img onerror=x&gt;`\nmore</td></tr>"
+        )

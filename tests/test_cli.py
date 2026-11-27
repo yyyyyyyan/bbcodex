@@ -84,6 +84,47 @@ class TestConvert:
         assert result.exit_code == 0
         assert "**hello**" in result.output
 
+    def test_no_escape_copies_text(self) -> None:
+        """Leave plain text unescaped with ``--no-escape``."""
+        result = runner.invoke(app, ["convert", "--no-escape"], input="*a*")
+        assert (result.exit_code, result.output) == (0, "*a*")
+
+    @pytest.mark.parametrize(
+        ("config", "flags", "expected"),
+        [
+            pytest.param("escape = false\n", [], "*a*", id="config-off"),
+            pytest.param("escape = false\n", ["--escape"], "\\*a\\*", id="flag-wins"),
+            pytest.param("", [], "\\*a\\*", id="default-on"),
+        ],
+    )
+    def test_escape_follows_flag_then_config(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        config: str,
+        flags: list[str],
+        expected: str,
+    ) -> None:
+        """Take ``escape`` from the flag, then ``config.toml``, then on."""
+        config_dir = tmp_path / "bbcodex"
+        config_dir.mkdir()
+        (config_dir / "config.toml").write_text(config, encoding="utf-8")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        result = runner.invoke(app, ["convert", *flags], input="*a*")
+        assert (result.exit_code, result.output) == (0, expected)
+
+    def test_escape_config_must_be_a_boolean(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reject an ``escape`` setting that is not a boolean, naming the key."""
+        config_dir = tmp_path / "bbcodex"
+        config_dir.mkdir()
+        (config_dir / "config.toml").write_text('escape = "no"\n', encoding="utf-8")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
+        result = runner.invoke(app, ["convert"], input="*a*")
+        assert result.exit_code == 1
+        assert "'escape' must be a boolean, got str 'no'" in result.output
+
     def test_file_to_stdout(self, tmp_path: Path) -> None:
         """Convert BBCode from a file to stdout."""
         src = tmp_path / "input.txt"
@@ -632,7 +673,7 @@ class TestConfig:
             assert result.exit_code == 0, result.output
             return result.output
 
-        assert convert("--profile", "plain") == "[zzz]q[/zzz]"
+        assert convert("--profile", "plain") == r"\[zzz\]q\[/zzz\]"
         (config_dir / "config.toml").write_text(
             'unknown_tags = "strip"\n', encoding="utf-8"
         )
@@ -643,7 +684,7 @@ class TestConfig:
         assert convert("--profile", "stripper") == "q"
         assert (
             convert("--profile", "stripper", "--unknown-tags", "passthrough")
-            == "[zzz]q[/zzz]"
+            == r"\[zzz\]q\[/zzz\]"
         )
 
     def test_profile_unknown_tags_honoured_by_validate(self, tmp_path: Path) -> None:

@@ -553,14 +553,14 @@ class TestUnknownTags:
             BBCode(unknown_tags="error").convert("[foo]bar[/foo]")
 
     def test_passthrough(self) -> None:
-        """Pass through unknown tags unchanged."""
+        """Pass through unknown tags as text, their brackets escaped."""
         result = BBCode(unknown_tags="passthrough").convert("[foo]bar[/foo]")
-        assert result == "[foo]bar[/foo]"
+        assert result == r"\[foo\]bar\[/foo\]"
 
     def test_default_is_passthrough(self) -> None:
         """Verify default unknown_tags is passthrough (from common profile)."""
         result = BBCode().convert("[foo]bar[/foo]")
-        assert result == "[foo]bar[/foo]"
+        assert result == r"\[foo\]bar\[/foo\]"
 
 
 class TestGazelleHeadings:
@@ -703,7 +703,7 @@ class TestRoles:
     def test_preset_adds_no_tags(self, profile_dir: Path, preset: str) -> None:
         """Pass ``[spoiler]`` through when the profile does not define it."""
         bb = BBCode(profile="bare", preset=preset, profile_dirs=[profile_dir])
-        assert bb.convert("[spoiler]x[/spoiler]") == "[spoiler]x[/spoiler]"
+        assert bb.convert("[spoiler]x[/spoiler]") == r"\[spoiler\]x\[/spoiler\]"
         assert set(bb.tags) == {"b"}
 
     def test_role_and_template_in_profile_raises(self, tmp_path: Path) -> None:
@@ -808,20 +808,22 @@ class TestDeepNesting:
         cap, extra = self._CAP, 9_000
         n = cap + extra
         result = bb.convert("[b]" * n + "x" + "[/b]" * n)
-        assert result == "**" * cap + "[b]" * extra + "x" + "[/b]" * extra + "**" * cap
+        excess = r"\[b\]" * extra + "x" + r"\[/b\]" * extra
+        assert result == "**" * cap + excess + "**" * cap
 
     def test_convert_unclosed_past_cap(self, bb: BBCode) -> None:
         """Convert 10,000 unclosed tags without error."""
         cap, extra = self._CAP, 9_000
         result = bb.convert("[b]" * (cap + extra) + "x")
-        assert result == "**" * cap + "[b]" * extra + "x" + "**" * cap
+        assert result == "**" * cap + r"\[b\]" * extra + "x" + "**" * cap
 
     def test_convert_nested_quotes_past_cap(self, bb: BBCode) -> None:
         """Convert quotes nested 10,000 levels deep."""
         cap, extra = self._CAP, 9_000
         n = cap + extra
         result = bb.convert("[quote]" * n + "x" + "[/quote]" * n)
-        assert result == "> " * cap + "[quote]" * extra + "x" + "[/quote]" * extra
+        excess = r"\[quote\]" * extra + "x" + r"\[/quote\]" * extra
+        assert result == "> " * cap + excess
 
     def test_fix_unclosed_past_cap(self, bb: BBCode) -> None:
         """Close every unclosed tag, including those past the cap."""
@@ -1207,3 +1209,52 @@ class TestOutputLimit:
         options: dict[str, Any] = {"max_output_ratio": ratio}
         with pytest.raises(TypeError, match="max_output_ratio must be a number"):
             BBCode(**options)
+
+
+class TestEscaping:
+    """Test that ``convert`` escapes plain text for the preset's Markdown."""
+
+    def test_noncharacters_are_removed_from_the_input(self) -> None:
+        """Drop the noncharacters that mark text, so no input can forge a mark."""
+        assert BBCode().convert("\ufdd0*x*\ufdd1 a\ufdd2b\ufdd3") == "\\*x\\* ab"
+
+    def test_escaping_can_be_turned_off(self) -> None:
+        """Copy plain text unchanged with ``escape=False``, also after ``with_tags``."""
+        bb = BBCode(escape=False).with_tags(x=TagDef(template="{content}"))
+        assert bb.convert("*a* [x]# b[/x]") == "*a* # b"
+
+    def test_blank_text_before_a_block_is_dropped(self) -> None:
+        """Drop text of only spaces before a block that starts a paragraph."""
+        bb = BBCode(preset="commonmark")
+        assert bb.convert("x[b]y[/b] [quote]q[/quote]") == "x**y**\n\n> q"
+
+    @pytest.mark.parametrize(
+        ("preset", "expected"),
+        [("gfm", "$5 \\~x\\~"), ("github", "\\$5 \\~x\\~")],
+    )
+    def test_flavor_syntax_follows_the_preset(self, preset: str, expected: str) -> None:
+        """Escape ``$`` only for a preset whose flavor reads it as math."""
+        assert BBCode(preset=preset).convert("$5 ~x~") == expected
+
+    def test_trailing_backslash_does_not_escape_the_delimiter(self) -> None:
+        """Double a backslash that ends bold text, so ``**`` still closes it."""
+        assert BBCode().convert("[b]x\\[/b]") == "**x\\\\**"
+
+    def test_wiki_link_is_not_read_as_tags(self) -> None:
+        """Keep a regex tag's Markdown link whole, with no fabricated closing tags."""
+        result = BBCode(profile="red").convert("[[a b]]")
+        assert result == "[a b](https://example.org/wiki.php?action=article&name=a%20b)"
+
+    def test_tex_cannot_close_its_math_block(self) -> None:
+        """Break ``$$`` in ``[tex]`` on a math flavor, with HTML and links inert."""
+        result = BBCode(profile="gazelle", preset="github").convert(
+            "[tex]a$$<b>\n\n[y](javascript:x)[/tex]"
+        )
+        assert result == "$$a$ $< b> [y] (javascript:x)$$"
+
+    def test_multi_line_table_cell_forms_no_link(self) -> None:
+        """Escape a cell's later lines as Markdown, which they become."""
+        result = BBCode().convert(
+            "[table][tr][td]a\n[x](javascript:y)[/td][/tr][/table]"
+        )
+        assert "\\[x\\](javascript:y)" in result

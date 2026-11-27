@@ -35,7 +35,7 @@ Never pass `--active` to uv. It makes uv use whatever virtual environment the sh
 
 The targets run `uv run --locked`, so they fail when `uv.lock` is out of date. Change dependencies with `uv add` or `uv remove`, and commit `uv.lock`.
 
-The `package` job has no make target. It builds the sdist and wheel, checks them with `scripts/check_dist.py` and installs the wheel in a fresh environment. When you add a top-level file or directory, or change what the packages ship, run `uv build` and `python3 -I scripts/check_dist.py dist --tracked <file>`, where `<file>` holds the output of `git ls-files -z`.
+The package checks in the `checks` job have no make target. They build the sdist and wheel, check them with `scripts/check_dist.py` and install the wheel in a fresh environment. When you add a top-level file or directory, or change what the packages ship, run `uv build` and `python3 -I scripts/check_dist.py dist --tracked <file>`, where `<file>` holds the output of `git ls-files -z`.
 
 ## Architecture
 
@@ -49,7 +49,7 @@ Text goes through one module per stage: `bbcodex/parser.py` builds the tree, `bb
 | `bbcodex/transform.py` | `TagDef`, `UnknownTagStrategy`, attribute parsing (`parse_attrs`), the regex pre-pass (`apply_regex_tags`) and `transform` |
 | `bbcodex/postprocess.py` | `normalize_block_spacing`, the Markdown blank-line cleanup |
 | `bbcodex/emit.py` | `emit_bbcode`, which writes a tree back as BBCode for `fix` |
-| `bbcodex/escape.py` | `encode` and the encoders it picks for a placeholder value: Markdown escaping, percent-encoding and HTML escaping, plus `is_unsafe_url` |
+| `bbcodex/escape.py` | Escaping plain text: `mark_text`, `escape_marked_line` and the flavor rules behind `SYNTAX_EXTENSIONS`. Also `encode` and the encoders it picks for a placeholder value, and `is_unsafe_url` |
 | `bbcodex/validator.py` | `validate`, `fix` and `ValidationIssue` |
 | `bbcodex/profiles.py` | `load_profile`, `load_preset` and `resolve_profile`: TOML loading and layer resolution, with cycle detection |
 | `bbcodex/exceptions.py` | `BBCodexError` and its subclasses |

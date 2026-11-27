@@ -1,26 +1,129 @@
-"""Encode the values that templates put into URLs, HTML and Markdown."""
+"""Escape plain text, and encode the values that templates put into URLs and HTML."""
 
 from __future__ import annotations
 
+import bisect
 import html
 import re
 import unicodedata
-from typing import get_args, Literal
+from typing import get_args, Literal, TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 PlaceholderFilter = Literal["url", "image", "html", "raw"]
 PLACEHOLDER_FILTERS = frozenset(get_args(PlaceholderFilter))
 GROUP_FILTERS = frozenset({"url"})
 URL_FILTERS = frozenset({"url", "image"})
 
+Syntax = Literal[
+    "strikethrough",
+    "tables",
+    "math",
+    "superscript",
+    "reddit_spoiler",
+    "highlight",
+    "obsidian_comments",
+    "obsidian_tags",
+    "obsidian_block_ids",
+]
+SYNTAX_EXTENSIONS = frozenset(get_args(Syntax))
+"""Flavor extensions a preset can name in ``syntax``, each with an escaping rule."""
+
 UNSAFE_SCHEMES = ("javascript:", "vbscript:", "data:")
 SAFE_IMAGE_TYPES = ("png", "jpeg", "gif", "webp")
 
+PROTECT_OPEN = "\ufdd0"
+PROTECT_CLOSE = "\ufdd1"
+TEXT_OPEN = "\ufdd2"
+TEXT_CLOSE = "\ufdd3"
+VERBATIM_OPEN = "\ufdd4"
+VERBATIM_CLOSE = "\ufdd5"
+SPAN_MARKS = TEXT_OPEN + TEXT_CLOSE + VERBATIM_OPEN + VERBATIM_CLOSE
+"""Markers around the text of the input: still to escape, or kept as written."""
+MARKERS = PROTECT_OPEN + PROTECT_CLOSE + SPAN_MARKS
+"""Unicode noncharacters that mark generated Markdown and plain text in a render.
+
+Noncharacters are never valid in interchanged text, so ``convert`` removes
+them from its input, and no input can forge a mark.
+"""
+EDGE_WHITESPACE = " \t\u00a0"
+"""Whitespace that keeps an inline delimiter such as ``**`` from opening or closing."""
+
 _ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+_PROTECT_SPLIT_RE = re.compile(f"([{PROTECT_OPEN}{PROTECT_CLOSE}])")
+_TEXT_SPAN_RE = re.compile(f"{TEXT_OPEN}([^{SPAN_MARKS}\n]*){TEXT_CLOSE}")
+_VERBATIM_SPAN_RE = re.compile(f"{VERBATIM_OPEN}([^{SPAN_MARKS}\n]*){VERBATIM_CLOSE}")
+_ANY_SPAN_RE = re.compile(
+    f"[{TEXT_OPEN}{VERBATIM_OPEN}]([^{SPAN_MARKS}\n]*)[{TEXT_CLOSE}{VERBATIM_CLOSE}]"
+)
+_CONTAINER_PREFIX_RE = re.compile(
+    r"(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*[ \t]*"
+)
+_DELIMITER_ROW_RE = re.compile(
+    r"\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*"
+)
+_BLOCK_ID_RE = re.compile(r"\^[A-Za-z0-9-]+[ \t]*$")
+_TAG_START_RE = re.compile(r"#(?=[\w/-]*(?:[^\W\d]|[/-]))")
+_MATH_BREAKS_RE = re.compile(r"\$(?=\$)|<(?! )|\](?=\()")
+_LINE_BREAK_RE = re.compile(r"[ \t]*\n\s*")
+_HTML_GROWTH = {"&": 4, "<": 3, ">": 3}
+"""Characters that HTML escaping adds for ``&``, ``<`` and ``>``."""
+_FLAVOR_RULES: dict[
+    str, tuple[tuple[str, Callable[[str, int, str, str], bool]], ...]
+] = {
+    "~": (("strikethrough", lambda _l, _i, b, a: not (b.isspace() and a.isspace())),),
+    "$": (("math", lambda _l, _i, _b, _a: True),),
+    "^": (
+        ("superscript", lambda _l, _i, _b, _a: True),
+        (
+            "obsidian_block_ids",
+            lambda line, i, b, _a: (
+                (not b or b.isspace()) and bool(_BLOCK_ID_RE.match(line, i))
+            ),
+        ),
+    ),
+    ">": (("reddit_spoiler", lambda _l, _i, _b, a: a == "!"),),
+    "=": (("highlight", lambda _l, _i, _b, a: a == "="),),
+    "%": (("obsidian_comments", lambda _l, _i, _b, a: a == "%"),),
+    "#": (
+        (
+            "obsidian_tags",
+            lambda line, i, b, _a: (
+                (not b or b.isspace()) and bool(_TAG_START_RE.match(line, i))
+            ),
+        ),
+    ),
+}
+"""Each flavor extension's rule: the characters it escapes, and where."""
+HTML_BLOCK_RE = re.compile(
+    r"[ ]{0,3}<(?:/?(?:address|article|aside|base|basefont|blockquote|body"
+    r"|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset"
+    r"|figcaption|figure|footer|form|frame|frameset|h[1-6]|head|header|hr|html"
+    r"|iframe|legend|li|link|main|menu|menuitem|nav|noframes|ol|optgroup"
+    r"|option|p|param|search|section|summary|table|tbody|td|tfoot|th|thead"
+    r"|title|tr|track|ul)(?:[\s/>]|$)|(?:pre|script|style|textarea)(?:[\s>]|$))",
+    re.IGNORECASE,
+)
+"""The start of a line that opens an HTML block, where Markdown is not read."""
+_ESCAPABLE = "\\`[]*_<&" + "".join(_FLAVOR_RULES)
+"""Every character that escaping can change, by a CommonMark or a flavor rule."""
+_SPECIAL_RE = re.compile(f"[{re.escape(_ESCAPABLE)}]")
+_SPAN_SPECIAL_RE = re.compile(
+    f"{TEXT_OPEN}[^{SPAN_MARKS}\\n]*[{re.escape(_ESCAPABLE)}|]"
+)
 _URL_UNSAFE_RE = re.compile(r"[\x00-\x20\x7f<>()\\\"']")
 _SAFE_IMAGE_DATA_RE = re.compile(rf"data:image/(?:{'|'.join(SAFE_IMAGE_TYPES)})[;,]")
 _INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp"})
 _ENTITY_RE = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]*);")
 _MAX_BLOCK_INDENT = 3
+_ALWAYS_ESCAPED = frozenset("`[]*")
+"""Characters that open or close inline syntax wherever they are."""
+_LINE_START_BLANKS = " \t" + MARKERS
+_OTHER_BLOCK_STARTS = frozenset("-+0123456789")
+"""The first characters of block markers that ``_SPECIAL_RE`` does not find."""
+_CONTAINER_STARTS = _OTHER_BLOCK_STARTS | {">", "*"}
+"""The first characters of a quote or list marker."""
 _BLOCK_STARTS = tuple(
     re.compile(pattern)
     for pattern in (
@@ -34,17 +137,24 @@ _BLOCK_STARTS = tuple(
 )
 
 
-def encode(value: str, how: str | None, *, line_start: bool) -> str:
+def encode(
+    value: str,
+    how: str | None,
+    *,
+    line_start: bool,
+    syntax: frozenset[str] = frozenset(),
+) -> str:
     """Encode a one-line value for the place that ``how`` names.
 
     :param value: The value, on one line.
     :param how: A filter from ``PLACEHOLDER_FILTERS``, or ``None`` for
         Markdown text.
     :param line_start: Whether the value starts a line of the output.
+    :param syntax: The flavor extensions that Markdown text must not form.
     :returns: The encoded value.
     """
     if how is None:
-        return escape_markdown(value, line_start=line_start)
+        return escape_markdown(value, line_start=line_start, syntax=syntax)
     if how == "raw":
         return value
     if how == "html":
@@ -66,7 +176,7 @@ def encoded_length(value: str, how: str | None) -> int:
     if how == "html":
         grown = {"&": 4, "<": 3, ">": 3, '"': 5, "'": 5}
     elif how is None:
-        grown = {"&": 4, "<": 3, "\\": 1, "`": 1, "[": 1, "]": 1, "*": 1, "_": 1}
+        grown = dict.fromkeys(_ESCAPABLE, 1) | {"&": 4, "<": 3}
     else:
         return len(value) + 2 * sum(1 for _ in _URL_UNSAFE_RE.finditer(value))
     extra = sum(growth * value.count(char) for char, growth in grown.items())
@@ -124,33 +234,343 @@ def encode_regex_url(value: str) -> str:
     return encoded
 
 
-def escape_markdown(value: str, *, line_start: bool) -> str:
+def escape_markdown(
+    value: str, *, line_start: bool, syntax: frozenset[str] = frozenset()
+) -> str:
     r"""Escape a one-line value so that Markdown shows it as written.
 
     A character gets a backslash, or ``<`` and ``&`` an entity, only
-    where CommonMark could read it as syntax. Constructs that only open
-    a block, such as ``#`` or ``1.``, are escaped only at line start.
-    The template text after the value is unknown, so a ``\``, ``*``,
-    ``_`` or ``<`` at its end is escaped.
+    where CommonMark or a flavor extension in ``syntax`` could read it as
+    syntax. Constructs that only open a block, such as ``#`` or ``1.``,
+    are escaped only at line start. The template text after the value is
+    unknown, so a ``\``, ``*``, ``_`` or ``<`` at its end is escaped.
 
     :param value: The value, on one line.
     :param line_start: Whether the value starts a line of the output.
+    :param syntax: The flavor extensions that the value must not form.
     :returns: The escaped value.
     """
     marker: int | None = None
     if line_start:
         value, marker = _block_marker(value)
     return "".join(
-        "\\" + char if index == marker else _escape_char(value, index)
+        "\\" + char if index == marker else _escape_char(value, index, syntax)
         for index, char in enumerate(value)
     )
+
+
+def protect(literal: str) -> str:
+    """Mark Markdown that a regex tag wrote, so that it is not escaped."""
+    return f"{PROTECT_OPEN}{literal}{PROTECT_CLOSE}" if literal else ""
+
+
+def strip_markers(text: str) -> str:
+    """Remove every protection and text marker, keeping what they enclose.
+
+    Every mark is outside ASCII, so ASCII text holds none.
+    """
+    if text.isascii():
+        return text
+    for mark in MARKERS:
+        text = text.replace(mark, "")
+    return text
+
+
+def mark_text(text: str, *, protected: bool = False) -> str:
+    """Mark a text node's plain text, one line at a time, for ``escape_marked_line``.
+
+    A protected span loses its markers and stays as written. Every other
+    line, its whitespace included, is wrapped in text markers, so the final
+    pass knows each character that the input wrote.
+
+    :param text: The text, which may hold spans that ``protect`` made.
+    :param protected: Whether the text starts inside a protected span, as
+        when a BBCode tag in a regex tag's output split the span.
+    :returns: The text with each line of plain text marked.
+    """
+    if PROTECT_OPEN not in text and PROTECT_CLOSE not in text:
+        return text if protected else _mark_lines(text)
+    out: list[str] = []
+    for piece in map(str, _PROTECT_SPLIT_RE.split(text)):
+        if piece in (PROTECT_OPEN, PROTECT_CLOSE):
+            protected = piece == PROTECT_OPEN
+        elif protected:
+            out.append(piece)
+        else:
+            out.append(_mark_lines(piece))
+    return "".join(out)
+
+
+def _mark_lines(text: str) -> str:
+    """Wrap each non-empty line of unprotected text in text markers."""
+    if "\n" not in text:
+        return f"{TEXT_OPEN}{text}{TEXT_CLOSE}" if text else ""
+    return "\n".join(
+        f"{TEXT_OPEN}{line}{TEXT_CLOSE}" if line else "" for line in text.split("\n")
+    )
+
+
+def protected_after(text: str, *, protected: bool) -> bool:
+    """Tell whether a protected span is still open at the end of the text."""
+    opened, closed = text.rfind(PROTECT_OPEN), text.rfind(PROTECT_CLOSE)
+    return protected if opened == closed else opened > closed
+
+
+def to_verbatim(text: str) -> str:
+    """Mark the text as kept as written, as in code, where Markdown is not read.
+
+    An enclosing HTML block still escapes it, since HTML reads it there.
+    """
+    return text.replace(TEXT_OPEN, VERBATIM_OPEN).replace(TEXT_CLOSE, VERBATIM_CLOSE)
+
+
+def marked_size(text: str) -> int:
+    """Count the characters of marked text that reach the output, markers aside."""
+    return len(text) - 2 * (text.count(TEXT_OPEN) + text.count(VERBATIM_OPEN))
+
+
+def html_length_bound(text: str) -> int:
+    """Bound the length of ``escape_marked_html(text)`` without building it."""
+    size = marked_size(text)
+    for m in _ANY_SPAN_RE.finditer(text):
+        span = str(m.group(1))
+        size += sum(growth * span.count(char) for char, growth in _HTML_GROWTH.items())
+    return size
+
+
+def math_length_bound(text: str) -> int:
+    """Bound the length of ``escape_math(text)``: a space per break, two at the ends."""
+    return marked_size(text) + sum(text.count(char) for char in "$<]") + len("  ")
+
+
+def escape_marked_line(line: str, syntax: frozenset[str]) -> str:
+    r"""Escape the marked text of one rendered line, so Markdown shows it as written.
+
+    Each character is escaped with the whole line in view, so a ``\``
+    before a closing ``**`` is doubled, and a block marker is escaped only
+    where the line really starts, after any quote or list markers. Verbatim
+    text is copied as written. A line that opens an HTML block is raw HTML
+    to its end, where a backslash shows as written, so its text, verbatim
+    text included, is escaped for HTML instead.
+
+    :param line: One line of rendered Markdown, with its text marked.
+    :param syntax: The flavor extensions that the text must not form.
+    :returns: The line, with its text escaped and every marker removed.
+    """
+    if not needs_escape(line):
+        return strip_markers(line)
+    if HTML_BLOCK_RE.match(line, _prefix_end(line)):
+        return strip_markers(escape_marked_html(line))
+    line = line.replace(VERBATIM_OPEN, "").replace(VERBATIM_CLOSE, "")
+    spans: list[tuple[int, int]] = []
+    pieces: list[str] = []
+    pos = 0
+    size = 0
+    for m in _TEXT_SPAN_RE.finditer(line):
+        pieces.append(line[pos : m.start()])
+        size += m.start() - pos
+        spans.append((size, size + len(m.group(1))))
+        pieces.append(m.group(1))
+        size += len(m.group(1))
+        pos = m.end()
+    pieces.append(line[pos:])
+    plain = strip_markers("".join(pieces))
+    if not spans:
+        return plain
+    escapes = _line_escapes(plain, spans, syntax)
+    out: list[str] = []
+    cursor = 0
+    for index in _escape_positions(plain, spans, escapes):
+        out.append(plain[cursor:index])
+        out.append(
+            escapes[index]
+            if index in escapes
+            else _escape_char(plain, index, syntax, end="\n")
+        )
+        cursor = index + 1
+    out.append(plain[cursor:])
+    return "".join(out)
+
+
+def _escape_positions(
+    plain: str, spans: list[tuple[int, int]], escapes: dict[int, str]
+) -> list[int]:
+    """List in order the special characters in the spans and the line-level escapes.
+
+    One search runs over the whole line, and a pointer follows the spans,
+    so a line of many spans is read once.
+    """
+    found: list[int] = []
+    span = 0
+    for m in _SPECIAL_RE.finditer(plain, spans[0][0], spans[-1][1]):
+        index = m.start()
+        while spans[span][1] <= index:
+            span += 1
+        if index >= spans[span][0]:
+            found.append(index)
+    return sorted(set(found).union(escapes)) if escapes else found
+
+
+def escape_marked_html(text: str) -> str:
+    """Escape the marked text for an HTML block, where backslashes show as written."""
+    return _ANY_SPAN_RE.sub(lambda m: html.escape(m.group(1), quote=False), text)
+
+
+def escape_verbatim_html(text: str) -> str:
+    """Escape only the verbatim text for HTML, and keep the other text marked.
+
+    Content that starts in an HTML block and goes on as Markdown is escaped
+    for Markdown at the end, but verbatim text would pass as written, and
+    on the block's line HTML reads it. The escaped text loses its marks, so
+    an enclosing block does not escape it twice.
+    """
+    return _VERBATIM_SPAN_RE.sub(lambda m: html.escape(m.group(1), quote=False), text)
+
+
+def escape_math(text: str) -> str:
+    r"""Keep TeX inside one ``$$`` block, so it can't close the block or start HTML.
+
+    TeX ignores spaces in math, so spaces can break up what Markdown would
+    read without changing the math. The TeX goes on one line, since a line
+    break in the Markdown would end the paragraph. A space splits each run
+    of ``$`` and follows each ``<`` and each ``]`` before ``(``, so no
+    delimiter, HTML tag or link forms. A ``$`` at either end is moved off
+    the delimiter, and so is a ``\`` at the end, which would escape it.
+
+    :param text: The content of a ``$$`` math block.
+    :returns: The content, with every marker removed.
+    """
+    tex = _LINE_BREAK_RE.sub(" ", strip_markers(text))
+    tex = _MATH_BREAKS_RE.sub(r"\g<0> ", tex)
+    lead = " " if tex.startswith("$") else ""
+    trail = " " if tex.endswith(("$", "\\")) else ""
+    return f"{lead}{tex}{trail}"
+
+
+def is_line_start(prefix: str) -> bool:
+    """Tell whether only spaces and quote or list markers come before a value."""
+    return _CONTAINER_PREFIX_RE.fullmatch(prefix) is not None
+
+
+def _line_escapes(
+    line: str, spans: list[tuple[int, int]], syntax: frozenset[str]
+) -> dict[int, str]:
+    """Map positions in a line's spans to their line-level escapes.
+
+    These are an indent that would make code, which becomes three spaces,
+    the marker that would open a block, and the pipes of a table delimiter
+    row. The indent and the marker may run across adjacent spans.
+    """
+    escapes: dict[int, str] = {}
+    if is_line_start(line[: spans[0][0]]):
+        indent = _leading_indent(line, spans)
+        if _is_code_indent("".join(line[i] for i in indent)):
+            escapes.update(dict.fromkeys(indent, ""))
+            escapes[indent[0]] = " " * _MAX_BLOCK_INDENT
+        after = indent[-1] + 1 if indent else spans[0][0]
+        starts = [start for start, _ in spans]
+        for pattern in _BLOCK_STARTS:
+            match = pattern.match(line, after)
+            if match:
+                marker = match.start("marker")
+                if _in_spans(spans, starts, marker):
+                    escapes[marker] = "\\" + line[marker]
+                break
+    if (
+        "tables" in syntax
+        and "|" in line
+        and _DELIMITER_ROW_RE.fullmatch(line, _prefix_end(line))
+    ):
+        escapes.update(
+            (i, "\\|") for s, e in spans for i in range(s, e) if line[i] == "|"
+        )
+    return escapes
+
+
+def needs_escape(line: str) -> bool:
+    """Tell whether an escape may apply on a marked line, in one search.
+
+    Every escape falls in a text span, so a line without one needs none,
+    unless it holds verbatim text, which a line that opens an HTML block
+    escapes. ``_SPAN_SPECIAL_RE`` finds a text span that holds a character
+    that an inline rule escapes, one of the block markers ``#``, ``>``,
+    ``*``, ``_``, ``=`` and ``~``, the ``<`` of an HTML tag, or a ``|`` of a
+    table delimiter row. The rest are read where a block starts, after the
+    quote and list markers, when the input wrote what is there: ``-``, ``+``
+    and a digit, which start a list or a thematic break, and an indent that
+    makes code. Each check reads the line in C, and the cheaper ones come
+    first.
+    """
+    if VERBATIM_OPEN in line:
+        return True
+    if TEXT_OPEN not in line:
+        return False
+    if ("|" in line or _SPECIAL_RE.search(line)) and _SPAN_SPECIAL_RE.search(line):
+        return True
+    head = line.lstrip(_LINE_START_BLANKS)
+    lead = line[: len(line) - len(head)]
+    if (
+        head[:1] not in _CONTAINER_STARTS
+        and "\t" not in lead
+        and lead.count(" ") <= _MAX_BLOCK_INDENT
+    ):
+        return False
+    rest = line[_prefix_end(line) :]
+    head = rest.lstrip(_LINE_START_BLANKS)
+    lead = rest[: len(rest) - len(head)]
+    return TEXT_OPEN in lead and (
+        head[:1] in _OTHER_BLOCK_STARTS
+        or "\t" in lead
+        or lead.count(" ") > _MAX_BLOCK_INDENT
+    )
+
+
+def _prefix_end(line: str) -> int:
+    """Find where a line's blocks start, after its quote and list markers.
+
+    The prefix pattern matches the empty string, so its first match is at
+    the start of every line.
+    """
+    return next(_CONTAINER_PREFIX_RE.finditer(line)).end()
+
+
+def _leading_indent(line: str, spans: list[tuple[int, int]]) -> list[int]:
+    """List the positions of the spaces and tabs that the input wrote at a line start.
+
+    The run starts with the first span and goes on into the next span only
+    when that span follows with nothing between them.
+    """
+    indent: list[int] = []
+    previous_end: int | None = None
+    for start, end in spans:
+        if previous_end is not None and start != previous_end:
+            break
+        index = start
+        while index < end and line[index] in " \t":
+            indent.append(index)
+            index += 1
+        if index < end:
+            break
+        previous_end = end
+    return indent
+
+
+def _in_spans(spans: list[tuple[int, int]], starts: list[int], index: int) -> bool:
+    """Tell whether a position of a line holds text that the input wrote."""
+    at = bisect.bisect_right(starts, index) - 1
+    return at >= 0 and spans[at][0] <= index < spans[at][1]
+
+
+def _is_code_indent(indent: str) -> bool:
+    """Tell whether an indent at a line start makes an indented code block."""
+    return "\t" in indent or len(indent) > _MAX_BLOCK_INDENT
 
 
 def _block_marker(line: str) -> tuple[str, int | None]:
     """Drop an indent that makes code, and find the character that opens a block."""
     stripped = line.lstrip(" \t")
     indent = line[: len(line) - len(stripped)]
-    if "\t" in indent or len(indent) > _MAX_BLOCK_INDENT:
+    if _is_code_indent(indent):
         line, indent = stripped, ""
     for pattern in _BLOCK_STARTS:
         match = pattern.match(line, len(indent))
@@ -159,19 +579,26 @@ def _block_marker(line: str) -> tuple[str, int | None]:
     return line, None
 
 
-def _escape_char(line: str, index: int) -> str:
-    """Escape one character of a line, given its neighbours."""
+def _escape_char(
+    line: str, index: int, syntax: frozenset[str], *, end: str = ""
+) -> str:
+    """Escape one character by its neighbours, taking an unknown ``end`` at worst."""
     char = line[index]
-    before = line[index - 1] if index else ""
-    after = line[index + 1] if index + 1 < len(line) else ""
-    if char == "\\":
-        return "\\\\" if not after or after in _ASCII_PUNCTUATION else char
-    if char in "`[]*":
+    if char in _ALWAYS_ESCAPED:
         return "\\" + char
-    if char == "_":
-        return char if before.isalnum() and after.isalnum() else "\\_"
-    if char == "<" and not after.isspace():
-        return "&lt;"
-    if char == "&" and _ENTITY_RE.match(line, index):
-        return "&amp;"
-    return char
+    before = line[index - 1] if index else ""
+    after = line[index + 1] if index + 1 < len(line) else end
+    if char == "<":
+        return "&lt;" if not after.isspace() else char
+    if char == "&":
+        return "&amp;" if _ENTITY_RE.match(line, index) else char
+    if char == "\\":
+        needed = after in ("", "\n") or after in _ASCII_PUNCTUATION
+    elif char == "_":
+        needed = not (before.isalnum() and after.isalnum())
+    else:
+        needed = any(
+            name in syntax and applies(line, index, before, after)
+            for name, applies in _FLAVOR_RULES.get(char, ())
+        )
+    return "\\" + char if needed else char

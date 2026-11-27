@@ -136,12 +136,13 @@ BBCode(profile="gazelle", preset="reddit").convert("[hide]twist[/hide]")
 
 ## Preset files
 
-A preset is a TOML file with a `description`, optional `layers`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark` and changes one role:
+A preset is a TOML file with a `description`, optional `layers` and `syntax`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds one extension to `syntax`, and changes one role:
 
 ```toml
 # gfm.toml
 description = "GitHub Flavored Markdown"
 layers = ["commonmark"]
+syntax = ["tables"]
 
 [roles.strikethrough]
 template = "~~{content}~~"
@@ -149,6 +150,46 @@ distribute = true
 ```
 
 A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute` and `single_line`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field it still needs. The `github` `note` role sets no `template_inline`, so it doesn't keep the inline form of the `commonmark` `note`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile. Presets are built-in only.
+
+## Flavor syntax
+
+`convert` escapes plain text, so that the Markdown shows it as the forum did. It adds a backslash, or an entity for `<` and `&`, only where the Markdown would read a character as syntax. The CommonMark rules apply to every preset. An indent at the start of a line of text that would make a code block becomes three spaces, except in code. A preset's `syntax` list names the flavor's extra syntax, which is escaped too. The lists add up through `layers`, so `github` has the `strikethrough` and `tables` of `gfm` and its own `math`.
+
+| Extension | What it escapes | Built-in presets |
+|---|---|---|
+| `strikethrough` | `~`, unless spaces surround it | `gfm`, `github`, `reddit`, `obsidian` |
+| `tables` | Each pipe in a line shaped like a table's delimiter row | `gfm`, `github`, `reddit`, `obsidian` |
+| `math` | `$` | `github`, `obsidian` |
+| `superscript` | `^` | `reddit` |
+| `reddit_spoiler` | `>` before `!` | `reddit` |
+| `highlight` | `=` before `=` | `obsidian` |
+| `obsidian_comments` | `%` before `%` | `obsidian` |
+| `obsidian_tags` | `#` that starts a word before a letter, `_`, `-` or `/` | `obsidian` |
+| `obsidian_block_ids` | `^` that starts a block ID at the end of a line | `obsidian` |
+
+```python
+from bbcodex import BBCode
+
+BBCode(preset="gfm").convert("~5 x^2 $5 ==hi==")
+# '\\~5 x^2 $5 ==hi=='
+BBCode(preset="reddit").convert("~5 x^2 $5 ==hi==")
+# '\\~5 x\\^2 $5 ==hi=='
+BBCode(preset="obsidian").convert("~5 x^2 $5 ==hi==")
+# '\\~5 x^2 \\$5 \\==hi\\=='
+```
+
+An unknown name in `syntax` raises `ValueError`. Text that is Markdown already, as on boards that allow Markdown in posts, converts with `escape=False`, or `--no-escape` on the command line:
+
+```python
+from bbcodex import BBCode
+
+BBCode().convert("1. *step* [b]x[/b]")
+# '1\\. \\*step\\* **x**'
+BBCode(escape=False).convert("1. *step* [b]x[/b]")
+# '1. *step* **x**'
+```
+
+Some flavor syntax can't be escaped. GitHub turns `@name` into a mention and `#123` into a reference whatever comes before them. On GFM flavors, a URL that starts with `www.`, `http://` or `https://` still becomes a link, and so does an email address. Its scheme is one of those, so it can't run code.
 
 ## Presets and profiles
 

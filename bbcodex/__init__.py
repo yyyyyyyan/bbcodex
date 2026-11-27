@@ -17,6 +17,7 @@ from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
+from bbcodex.escape import strip_markers
 from bbcodex.exceptions import (
     BBCodexError,
     CircularLayerError,
@@ -28,7 +29,7 @@ from bbcodex.exceptions import (
 )
 from bbcodex.parser import parse
 from bbcodex.postprocess import normalize_block_spacing
-from bbcodex.profiles import load_preset, load_profile
+from bbcodex.profiles import load_profile, resolve_preset
 from bbcodex.transform import apply_regex_tags, TagDef, transform, UnknownTagStrategy
 from bbcodex.validator import fix as _validator_fix
 from bbcodex.validator import validate as _validator_validate
@@ -106,6 +107,8 @@ class _ResolvedConfig:
     :param roles: Role definitions of the active preset, used to bind
         tags added later through ``with_tags()``.
     :param max_output_ratio: Output characters allowed per input character.
+    :param syntax: The flavor extensions of the active preset.
+    :param escape: Whether ``convert`` escapes plain text.
     """
 
     tags: MappingProxyType[str, TagDef]
@@ -118,6 +121,8 @@ class _ResolvedConfig:
     preset: str
     roles: MappingProxyType[str, TagDef]
     max_output_ratio: float
+    syntax: frozenset[str]
+    escape: bool
 
 
 def _check_output_ratio(ratio: object) -> None:
@@ -239,6 +244,11 @@ class BBCode:
         The limit can be raised but not removed: a value that is not a
         positive, finite number raises ``ValueError``, and a value that is
         not a number raises ``TypeError``.
+    :param escape: Escape plain text, so that ``convert`` gives Markdown
+        that shows it as the forum did (default ``True``). A character gets
+        a backslash, or an entity, only where the preset's Markdown would
+        read it as syntax. Pass ``False`` when the text is Markdown already.
+        Attribute values and URLs are encoded either way.
     """
 
     _config: _ResolvedConfig
@@ -251,6 +261,8 @@ class BBCode:
         unknown_tags: UnknownTagStrategy | None = None,
         extra_tags: dict[str, TagDef] | None = None,
         max_output_ratio: float = DEFAULT_MAX_OUTPUT_RATIO,
+        *,
+        escape: bool = True,
     ) -> None:
         _check_output_ratio(max_output_ratio)
         resolved_dirs = (
@@ -266,7 +278,8 @@ class BBCode:
             preset_name = resolved_profile.default_preset
         if preset_name is None:
             preset_name = "gfm"
-        roles = MappingProxyType(load_preset(preset_name))
+        flavor = resolve_preset(preset_name)
+        roles = MappingProxyType(flavor.roles)
 
         merged = _bind_roles(
             _merge_tags(dict(resolved_profile.tags), extra_tags or {}),
@@ -291,6 +304,8 @@ class BBCode:
             preset=preset_name,
             roles=roles,
             max_output_ratio=max_output_ratio,
+            syntax=flavor.syntax,
+            escape=escape,
         )
         object.__setattr__(self, "_config", config)
 
@@ -336,6 +351,8 @@ class BBCode:
             preset=self._config.preset,
             roles=self._config.roles,
             max_output_ratio=self._config.max_output_ratio,
+            syntax=self._config.syntax,
+            escape=self._config.escape,
         )
         new_instance = object.__new__(BBCode)
         object.__setattr__(new_instance, "_config", config)
@@ -347,6 +364,11 @@ class BBCode:
         Apply regex pre-processing passes, parse the text into an AST,
         and transform the AST into Markdown using the configured tag
         definitions.
+
+        With ``escape``, plain text is escaped where the preset's Markdown
+        would read it as syntax, and the Unicode noncharacters U+FDD0 to
+        U+FDD5, which mark text during the conversion, are removed from
+        the input.
 
         Nesting is capped at 100 levels (``MAX_NESTING_DEPTH`` in
         ``bbcodex.parser``). An opening tag nested deeper, and the closing
@@ -363,10 +385,13 @@ class BBCode:
         :returns: The converted Markdown text.
         :raises OutputTooLargeError: If the output would pass the limit.
         """
+        escape = self._config.escape
         text = _LINE_ENDING_RE.sub("\n", text)
+        if escape:
+            text = strip_markers(text)
         limit = _output_limit(self._config.max_output_ratio, len(text))
         had_trailing_newline = text.endswith("\n")
-        text = apply_regex_tags(text, self._config.tags_dict)
+        text = apply_regex_tags(text, self._config.tags_dict, protect_output=escape)
         if len(text) > limit:
             raise OutputTooLargeError(limit)
         nodes = parse(
@@ -377,6 +402,8 @@ class BBCode:
             self._config.tags_dict,
             self._config.unknown_tags,
             max_output=limit,
+            syntax=self._config.syntax,
+            escape=escape,
         )
         markdown = normalize_block_spacing(
             result, trailing_newline=had_trailing_newline

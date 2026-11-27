@@ -57,7 +57,7 @@ fonted
 
 `inline_code`
 
-not [b]parsed[/b]
+not \[b\]parsed\[/b\]
 
 <table>
 

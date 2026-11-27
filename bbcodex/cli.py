@@ -9,6 +9,7 @@ from __future__ import annotations
 import os
 import sys
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, cast, NoReturn, TYPE_CHECKING
 
@@ -61,6 +62,7 @@ _PROFILES_SUBDIR = "profiles"
 _KEY_DEFAULT_PROFILE = "default_profile"
 _KEY_DEFAULT_PRESET = "default_preset"
 _KEY_UNKNOWN_TAGS = "unknown_tags"
+_KEY_ESCAPE = "escape"
 _CONFIG_STRING_KEYS = (_KEY_DEFAULT_PROFILE, _KEY_DEFAULT_PRESET, _KEY_UNKNOWN_TAGS)
 _TOML_TYPE_NAMES = {
     bool: "boolean",
@@ -148,14 +150,11 @@ def _complete_preset(
         return []
 
 
-def _load_user_config() -> dict[str, str]:
-    """Load user configuration from ``~/.config/bbcodex/config.toml``.
+def _read_user_config() -> tuple[Path, dict[str, object]] | None:
+    """Read ``~/.config/bbcodex/config.toml``, respecting ``XDG_CONFIG_HOME``.
 
-    Respect ``XDG_CONFIG_HOME`` if set. Return an empty dict when the
-    file does not exist.
-
-    :returns: The recognised settings that the file sets, or an empty dict.
-    :raises TypeError: If a setting is not a string.
+    :returns: The file's path and its parsed content, or ``None`` when the
+        file does not exist.
     :raises ValueError: If the file is not valid TOML.
     """
     config_home = os.environ.get("XDG_CONFIG_HOME", "")
@@ -166,27 +165,63 @@ def _load_user_config() -> dict[str, str]:
 
     config_path = config_dir / _CONFIG_FILENAME
     if not config_path.is_file():
-        return {}
+        return None
 
     with config_path.open("rb") as f:
         try:
-            config = dict(tomllib.load(f))
+            return config_path, dict(tomllib.load(f))
         except tomllib.TOMLDecodeError as exc:
             msg = f"{config_path}: {exc}"
             raise ValueError(msg) from exc
 
+
+@dataclass(frozen=True, slots=True)
+class _UserConfig:
+    """The recognised settings of the user configuration.
+
+    :param strings: The string settings that the file sets.
+    :param escape: The ``escape`` setting, or ``None`` when the file does
+        not set it.
+    """
+
+    strings: dict[str, str]
+    escape: bool | None = None
+
+
+def _load_user_config() -> _UserConfig:
+    """Load and check the settings of the user configuration, reading it once.
+
+    :returns: The settings that the file sets, none when it does not exist.
+    :raises TypeError: If a setting has the wrong type.
+    """
+    read = _read_user_config()
+    if read is None:
+        return _UserConfig({})
+    config_path, config = read
     settings: dict[str, str] = {}
     for key in _CONFIG_STRING_KEYS:
         if key not in config:
             continue
         value = config[key]
         if not isinstance(value, str):
-            kind = _TOML_TYPE_NAMES.get(type(value), type(value).__name__)
-            shown = str(value).lower() if isinstance(value, bool) else repr(value)
-            msg = f"{config_path}: {key!r} must be a string, got {kind} {shown}"
+            msg = f"{config_path}: {key!r} must be a string, got {_shown_type(value)}"
             raise TypeError(msg)
         settings[key] = value
-    return settings
+    escape = config.get(_KEY_ESCAPE)
+    if escape is not None and not isinstance(escape, bool):
+        msg = (
+            f"{config_path}: {_KEY_ESCAPE!r} must be a boolean, "
+            f"got {_shown_type(escape)}"
+        )
+        raise TypeError(msg)
+    return _UserConfig(settings, escape)
+
+
+def _shown_type(value: object) -> str:
+    """Name a TOML value's type and show the value, for a type error."""
+    kind = _TOML_TYPE_NAMES.get(type(value), type(value).__name__)
+    shown = str(value).lower() if isinstance(value, bool) else repr(value)
+    return f"{kind} {shown}"
 
 
 def _build_profile_dirs(extra_dir: Path | None) -> list[Path]:
@@ -263,6 +298,7 @@ def _resolve_settings(
     profile: str | None,
     unknown_tags: str | None,
     profile_dir: Path | None,
+    config: dict[str, str],
 ) -> tuple[str, UnknownTagStrategy | None, list[Path]]:
     """Resolve effective settings from CLI flags, config file, and defaults.
 
@@ -275,11 +311,10 @@ def _resolve_settings(
     :param profile: Profile name from CLI flag.
     :param unknown_tags: Unknown tag strategy from CLI flag.
     :param profile_dir: Extra profile directory from CLI flag.
+    :param config: The string settings of the user configuration.
     :returns: Tuple of (profile, unknown_tags, profile_dirs).
     :raises SystemExit: If the unknown_tags value is invalid.
     """
-    config = _load_user_config()
-
     effective_profile = (
         profile
         if profile is not None
@@ -319,6 +354,8 @@ def _build_converter(
     preset: str | None,
     unknown_tags: str | None,
     profile_dir: Path | None,
+    *,
+    escape: bool | None = None,
 ) -> BBCode:
     """Build the converter from CLI flags, config file, and defaults.
 
@@ -329,23 +366,30 @@ def _build_converter(
     :param preset: Preset name from CLI flag.
     :param unknown_tags: Unknown tag strategy from CLI flag.
     :param profile_dir: Extra profile directory from CLI flag.
+    :param escape: Whether the converter escapes plain text, from the CLI
+        flag; ``None`` takes the configuration file's ``escape``, else
+        ``True``.
     :returns: The configured converter.
     """
     try:
+        config = _load_user_config()
         effective_profile, effective_unknown, dirs = _resolve_settings(
-            profile, unknown_tags, profile_dir
+            profile, unknown_tags, profile_dir, config.strings
         )
         return BBCode(
             profile=effective_profile,
-            preset=_choose_preset(preset, effective_profile, dirs),
+            preset=_choose_preset(preset, effective_profile, dirs, config.strings),
             profile_dirs=dirs,
             unknown_tags=effective_unknown,
+            escape=escape if escape is not None else config.escape is not False,
         )
     except _SETUP_ERRORS as exc:
         _handle_error(exc)
 
 
-def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -> str:
+def _choose_preset(
+    preset: str | None, profile: str, profile_dirs: list[Path], config: dict[str, str]
+) -> str:
     """Choose the preset that renders role-mode tags.
 
     Priority: ``--preset`` flag > the profile's ``markdown_preset`` >
@@ -354,6 +398,7 @@ def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -
     :param preset: Preset name from CLI flag.
     :param profile: Effective profile name.
     :param profile_dirs: Directories to search for the profile.
+    :param config: The string settings of the user configuration.
     :returns: The preset name.
     """
     if preset is not None:
@@ -361,7 +406,7 @@ def _choose_preset(preset: str | None, profile: str, profile_dirs: list[Path]) -
     profile_default = load_profile(profile, profile_dirs).default_preset
     if profile_default is not None:
         return profile_default
-    return _load_user_config().get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
+    return config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
 
 def _handle_error(err: Exception) -> NoReturn:
@@ -442,9 +487,19 @@ def convert(
             dir_okay=True,
         ),
     ] = None,
+    escape: Annotated[
+        bool | None,
+        typer.Option(
+            "--escape/--no-escape",
+            help="Escape plain text that Markdown would read as syntax "
+            "(default: config.toml's escape, else on).",
+        ),
+    ] = None,
 ) -> None:
     """Convert BBCode to Markdown."""
-    converter = _build_converter(profile, preset, unknown_tags, profile_dir)
+    converter = _build_converter(
+        profile, preset, unknown_tags, profile_dir, escape=escape
+    )
     text, _ = _read_input(file)
     try:
         result = converter.convert(text)
@@ -692,7 +747,7 @@ def profiles_list(
     """List available profiles and presets."""
     dirs = _build_profile_dirs(profile_dir)
     try:
-        config = _load_user_config()
+        config = _load_user_config().strings
     except _SETUP_ERRORS as exc:
         _handle_error(exc)
     default_profile = config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
@@ -825,7 +880,7 @@ def profiles_show(
     preset_name = ""
     unknown_tags = ""
     try:
-        _load_user_config()
+        config = _load_user_config().strings
         with path.open("rb") as f:
             raw = tomllib.load(f)
         if is_preset:
@@ -833,10 +888,10 @@ def profiles_show(
         else:
             resolved = load_profile(name, dirs)
             roles = {n: d.role for n, d in resolved.tags.items() if d.role is not None}
-            preset_name = _choose_preset(None, name, dirs)
+            preset_name = _choose_preset(None, name, dirs, config)
             converter = BBCode(profile=name, preset=preset_name, profile_dirs=dirs)
             tags = dict(converter.tags)
-            _, chosen_unknown, _ = _resolve_settings(name, None, profile_dir)
+            _, chosen_unknown, _ = _resolve_settings(name, None, profile_dir, config)
             unknown_tags = chosen_unknown or resolved.unknown_tags
     except _SETUP_ERRORS as exc:
         _handle_error(exc)

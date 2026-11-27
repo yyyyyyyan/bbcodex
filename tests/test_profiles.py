@@ -9,6 +9,7 @@ import pytest
 
 import bbcodex.profiles as profiles_mod
 from bbcodex import BBCode
+from bbcodex.escape import SYNTAX_EXTENSIONS
 from bbcodex.exceptions import (
     CircularLayerError,
     PresetNotFoundError,
@@ -19,6 +20,7 @@ from bbcodex.profiles import (
     _parse_tag_def,
     load_preset,
     load_profile,
+    resolve_preset,
     resolve_profile,
     ResolvedProfile,
 )
@@ -1284,3 +1286,58 @@ class TestBuiltinRoleInvariants:
             tag for tag in _STANDARD_TAGS & tags.keys() if tags[tag].role is None
         )
         assert templated == []
+
+
+class TestPresetSyntax:
+    """Test the flavor extensions that presets declare in ``syntax``."""
+
+    @pytest.mark.parametrize(
+        ("preset", "expected"),
+        [
+            ("commonmark", set()),
+            ("gfm", {"strikethrough", "tables"}),
+            ("github", {"strikethrough", "tables", "math"}),
+        ],
+    )
+    def test_syntax_is_unioned_through_layers(
+        self, preset: str, expected: set[str]
+    ) -> None:
+        """Add each layer's extensions to the preset's own."""
+        assert resolve_preset(preset).syntax == expected
+
+    @pytest.mark.parametrize("name", ALL_PRESETS)
+    def test_builtin_syntax_is_known(self, name: str) -> None:
+        """Name only extensions that the escaper has a rule for."""
+        assert resolve_preset(name).syntax <= SYNTAX_EXTENSIONS
+
+    def test_unknown_syntax_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reject a ``syntax`` name that no escaping rule handles."""
+        _write_toml(
+            tmp_path / "odd.toml",
+            'syntax = ["emoji"]\n\n[roles.bold]\ntemplate = "**{content}**"\n',
+        )
+        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        with pytest.raises(ValueError, match=r"unknown syntax \['emoji'\]"):
+            resolve_preset("odd")
+
+    def test_layer_cycle_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reject presets whose layers lead back to themselves."""
+        _write_toml(tmp_path / "a.toml", 'layers = ["b"]\n')
+        _write_toml(tmp_path / "b.toml", 'layers = ["a"]\n')
+        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        with pytest.raises(CircularLayerError) as info:
+            resolve_preset("a")
+        assert (info.value.layer, info.value.chain) == ("b", ("b", "a"))
+
+    def test_missing_preset_raises(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Raise ``PresetNotFoundError`` for a layer that does not exist."""
+        _write_toml(tmp_path / "a.toml", 'layers = ["gone"]\n')
+        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        with pytest.raises(PresetNotFoundError):
+            resolve_preset("a")

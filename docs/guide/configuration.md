@@ -30,12 +30,15 @@ default_preset = "gfm"
 
 # How to handle unknown tags: "passthrough", "strip", or "error"
 unknown_tags = "passthrough"
+
+# Escape plain text in `convert` (false when the posts are Markdown already)
+escape = true
 ```
 
-All settings are optional, and each must be a string. A setting of another
-type, such as `default_profile = 5`, stops every command that reads the
-configuration with an error that names the key and the expected type. Keys
-other than these three are ignored without a warning. For `unknown_tags` and the Markdown preset the
+All settings are optional. `escape` is a boolean, and the others are
+strings. A setting of another type, such as `default_profile = 5`, stops
+every command that reads the configuration with an error that names the key
+and the expected type. Other keys are ignored without a warning. For `unknown_tags` and the Markdown preset the
 effective value is, from highest to lowest priority:
 
 1. the CLI flag (`--unknown-tags`, `--preset`)

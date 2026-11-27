@@ -43,13 +43,13 @@ colored
 
 plain text
 
-not [b]parsed[/b]
+not \[b\]parsed\[/b\]
 
 Radiohead
 
 @admin
 
-$$E = mc^2$$
+$$E = mc\^2$$
 
 `inline_code`
 
@@ -60,3 +60,7 @@ $$E = mc^2$$
 1. first
 
 1. second
+
+$$a $$ &lt;b>x&lt;/b>
+
+\[y\](javascript:alert(1))$$$

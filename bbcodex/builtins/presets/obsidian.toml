@@ -4,6 +4,15 @@
 
 description = "Obsidian Markdown"
 layers = ["commonmark"]
+syntax = [
+    "strikethrough",
+    "tables",
+    "math",
+    "highlight",
+    "obsidian_comments",
+    "obsidian_tags",
+    "obsidian_block_ids",
+]
 
 # Obsidian native strikethrough
 [roles.strikethrough]

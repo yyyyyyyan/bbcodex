@@ -63,7 +63,7 @@ colored
 
 plain text
 
-not [b]parsed[/b]
+not \[b\]parsed\[/b\]
 
 Radiohead
 
@@ -80,3 +80,5 @@ $$E = mc^2$$
 1. first
 
 1. second
+
+$$a $ $ < b>x< /b> [y] (javascript:alert(1))$ $$
