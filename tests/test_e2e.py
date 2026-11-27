@@ -230,10 +230,6 @@ class TestPresetsRenderEveryProfile:
         result = bb.convert("text [ispoiler]secret[/ispoiler] more")
         assert result == "text >!secret!< more"
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="block roles have no inline form yet; the spoiler breaks the line",
-    )
     @pytest.mark.parametrize("preset", ["commonmark", "gfm", "github", "obsidian"])
     def test_inline_spoiler_stays_in_paragraph(self, preset: str) -> None:
         """Keep XenForo's inline spoiler within one paragraph."""
@@ -399,7 +395,7 @@ class TestUnclosedRawTag:
         """End the raw content at the closing tag of a tag open around it."""
         bb = BBCode(profile=profile)
         source = "[quote][code]x[/quote] after [b]bold[/b]"
-        assert bb.convert(source) == "> `x`\n\n after **bold**"
+        assert bb.convert(source) == "> `x`\n\nafter **bold**"
         fixed = bb.fix(source)
         assert fixed == "[quote][code]x[/code][/quote] after [b]bold[/b]"
         assert bb.validate(fixed) == []
@@ -419,7 +415,7 @@ class TestUnclosedRawTag:
         """End the raw content at an enclosing close that an attribute spans."""
         bb = BBCode(profile=profile)
         source = "[quote][code]a[b [/quote] x] after"
-        assert bb.convert(source) == "> `a[b `\n\n x] after"
+        assert bb.convert(source) == "> `a[b `\n\nx] after"
         fixed = bb.fix(source)
         assert fixed == "[quote][code]a[b [/code][/quote] x] after"
         assert bb.validate(fixed) == []

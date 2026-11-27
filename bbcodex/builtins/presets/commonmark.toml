@@ -41,6 +41,7 @@ template_block = "```{attr}\n{content}\n```"
 [roles.spoiler]
 template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
 template_with_attr = "<details><summary>{attr|html}</summary>\n\n{content}\n\n</details>"
+template_inline = "<details><summary>Spoiler</summary>{content}</details>"
 
 # Horizontal rule
 [roles.hr]

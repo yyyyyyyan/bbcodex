@@ -589,14 +589,116 @@ class TestContentPrefix:
         )
         assert transform(nodes, tags) == "> a\n\n> b\n\n"
 
-    def test_quote_in_the_middle_of_a_line_has_no_block_boundary(self) -> None:
-        """Leave a quote that follows text on the same line without a trailing break."""
+    def test_quote_after_text_starts_a_paragraph(self) -> None:
+        """Put a quote that follows text on its own paragraph, with breaks around it."""
         tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
         nodes = (
             TextNode("text ", 0),
             TagNode("quote", None, (TextNode("q", 12),), position=5),
+            TextNode("more", 20),
         )
-        assert transform(nodes, tags) == "text > q"
+        assert transform(nodes, tags) == "text\n\n> q\n\nmore"
+
+    @pytest.mark.parametrize("marker", ["- ", "> ", "1. ", "> - "])
+    def test_quote_after_a_block_marker_stays_on_its_line(self, marker: str) -> None:
+        """Keep a quote that follows only a list or quote marker inside that item."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TextNode(marker, 0),
+            TagNode("quote", None, (TextNode("q", 12),), position=5),
+        )
+        assert transform(nodes, tags) == f"{marker}> q"
+
+    def test_quote_after_text_in_a_list_item_keeps_the_item_indent(self) -> None:
+        """Indent a quote that follows text in a list item to the item's text."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TextNode("- text ", 0),
+            TagNode("quote", None, (TextNode("q", 12),), position=5),
+        )
+        assert transform(nodes, tags) == "- text\n\n  > q\n\n  "
+
+    def test_text_after_a_quote_in_a_list_item_stays_in_the_item(self) -> None:
+        """Indent the text that follows a quote to the item, without its own space."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TextNode("- item ", 0),
+            TagNode("quote", None, (TextNode("q", 12),), position=7),
+            TextNode(" tail", 20),
+        )
+        assert transform(nodes, tags) == "- item\n\n  > q\n\n  tail"
+
+    def test_text_after_a_quote_loses_its_leading_spaces(self) -> None:
+        """Drop the spaces after the break that a quote ends with."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TagNode("quote", None, (TextNode("q", 7),), position=0),
+            TextNode("   tail", 20),
+        )
+        assert transform(nodes, tags) == "> q\n\ntail"
+
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param("**{content}**", "**x > q y**", id="bold"),
+            pytest.param("[{content}](u)", "[x > q y](u)", id="link"),
+            pytest.param("# {content}", "# x > q y", id="heading"),
+        ],
+    )
+    def test_quote_inside_inline_markup_is_not_broken_out(
+        self, template: str, expected: str
+    ) -> None:
+        """Keep a quote in the line when a tag around it renders inline markup."""
+        tags = {
+            "quote": TagDef(template="{content}", content_prefix="> "),
+            "outer": TagDef(template=template),
+        }
+        inner = TagNode("quote", None, (TextNode("q", 12),), position=9)
+        nodes = (
+            TagNode(
+                "outer",
+                None,
+                (TextNode("x ", 3), inner, TextNode(" y", 30)),
+                position=0,
+            ),
+        )
+        assert transform(nodes, tags) == expected
+
+    def test_quote_inside_a_block_tag_is_broken_out(self) -> None:
+        """Break a quote out of the line when every tag around it holds blocks."""
+        tags = {
+            "quote": TagDef(template="{content}", content_prefix="> "),
+            "box": TagDef(template="<div>\n\n{content}\n\n</div>"),
+        }
+        inner = TagNode("quote", None, (TextNode("q", 12),), position=9)
+        nodes = (TagNode("box", None, (TextNode("x ", 3), inner), position=0),)
+        assert transform(nodes, tags) == "<div>\n\nx\n\n> q\n\n\n\n</div>"
+
+    def test_trimmed_spaces_do_not_count_toward_the_output_limit(self) -> None:
+        """Credit the budget with the spaces that a paragraph break removes."""
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+        nodes = (
+            TextNode("a ", 0),
+            TagNode("quote", None, (TextNode("q", 12),), position=2),
+            TextNode(" " + "x" * 92, 20),
+        )
+        assert len(transform(nodes, tags)) == 100
+        assert transform(nodes, tags, max_output=100) == transform(nodes, tags)
+
+    def test_markers_before_many_quotes_are_not_read_again_for_each(self) -> None:
+        """Keep the time linear for many quotes on a line of block markers."""
+
+        def build(n: int) -> tuple[Node, ...]:
+            quote = TagNode("quote", None, (TextNode(">", 1),), position=0)
+            return (TextNode("- ", 0), *(quote for _ in range(n)))
+
+        tags = {"quote": TagDef(template="{content}", content_prefix="> ")}
+
+        def render(nodes: tuple[Node, ...]) -> str:
+            return transform(nodes, tags)
+
+        assert render(build(3)) == "- > >> >> >"
+        assert_scales_linearly(build, render, small=1_000, large=8_000)
 
     def test_no_prefix_by_default(self) -> None:
         """Skip prefixing when ``content_prefix`` is ``None``."""
@@ -1160,7 +1262,23 @@ class TestTemplateInline:
             TextNode("text ", 0),
             TagNode("note", None, (TextNode("a\nb", 15),), position=5),
         )
-        assert transform(nodes, tags) == "text > **Note:**\n> a\n> b"
+        assert transform(nodes, tags) == "text\n\n> **Note:**\n> a\n> b\n\n"
+
+    def test_attribute_with_its_own_template_skips_the_inline_one(self) -> None:
+        """Render a tag with an attribute by ``template_with_attr``, not inline."""
+        tags = {
+            "s": TagDef(
+                template="<{content}>",
+                template_with_attr="<{attr}: {content}>",
+                template_inline="({content})",
+            ),
+        }
+        nodes = (
+            TextNode("text ", 0),
+            TagNode("s", "T", (TextNode("x", 15),), position=5),
+            TagNode("s", None, (TextNode("y", 25),), position=20),
+        )
+        assert transform(nodes, tags) == "text <T: x>(y)"
 
     def test_no_inline_template_falls_back_to_default(self) -> None:
         """Use default template when ``template_inline`` is not set."""
@@ -1225,6 +1343,57 @@ class TestSingleLine:
 
 class TestDistribute:
     """Test ``distribute`` marker distribution across block boundaries."""
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param(
+                "> q\n> r\n\nafter", "> **q**\n> **r**\n\n**after**", id="quote"
+            ),
+            pytest.param("> > a\n> > b", "> > **a**\n> > **b**", id="nested-quote"),
+            pytest.param("> \n> q", "> \n> **q**", id="empty-quote-line"),
+            pytest.param(
+                "> [!info]- T\n> s", "> [!info]- T\n> **s**", id="callout-header"
+            ),
+            pytest.param("- a\n- b\n\nc", "- **a**\n- **b**\n\n**c**", id="list"),
+            pytest.param("- > a\n  > b", "- > **a**\n  > **b**", id="list-quote"),
+            pytest.param(
+                "a\n```\nx\n\ny\n```\nb",
+                "**a**\n```\nx\n\ny\n```\n**b**",
+                id="code",
+            ),
+            pytest.param(
+                "> a\n> ```\n> x\n> ```\n> b",
+                "> **a**\n> ```\n> x\n> ```\n> **b**",
+                id="code-in-quote",
+            ),
+            pytest.param(
+                "a\n~~~\nx\n~~~\nb", "**a**\n~~~\nx\n~~~\n**b**", id="tilde-fence"
+            ),
+            pytest.param(">!x!<\n>!y!<", "**>!x!<**\n**>!y!<**", id="spoiler"),
+            pytest.param(
+                "* a\n+ b\n1) c", "* **a**\n+ **b**\n1) **c**", id="other-markers"
+            ),
+            pytest.param(
+                "```py\nx\n```\n\n- a",
+                "```py\nx\n```\n\n- **a**",
+                id="code-then-list",
+            ),
+            pytest.param("a\n```\nx", "**a**\n```\nx", id="unclosed-code"),
+            pytest.param(
+                "<details><summary>T</summary>\n\ns\n\n</details>",
+                "<details><summary>T</summary>\n\n**s**\n\n</details>",
+                id="details",
+            ),
+            pytest.param("a\n***\nb", "**a**\n\n***\n\n**b**", id="star-rule"),
+            pytest.param("a\n---\nb", "**a**\n\n---\n\n**b**", id="rule"),
+        ],
+    )
+    def test_blocks_are_not_wrapped(self, content: str, expected: str) -> None:
+        """Wrap only the text of a quote, list item or paragraph, not its structure."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
+        assert transform(nodes, tags) == expected
 
     def test_two_paragraphs(self) -> None:
         """Distribute bold markers across two paragraphs."""
@@ -2078,6 +2247,42 @@ class TestUnsafeLinks:
         """Check the URL that the placeholders at a target's start build."""
         tags = {"x": TagDef(template=template)}
         nodes = (TagNode("x", attr, (TextNode("t", 3),), position=0),)
+        assert transform(nodes, tags) == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("script", "script", id="html-tag"),
+            pytest.param("www.example.com", "www.example.com", id="no-scheme"),
+            pytest.param("", "", id="empty"),
+            pytest.param("https://ok.example", "<https://ok.example>", id="scheme"),
+            pytest.param("a@b.example", "<a@b.example>", id="email"),
+        ],
+    )
+    def test_autolink_needs_a_scheme(self, text: str, expected: str) -> None:
+        """Render an autolink value with no scheme as text, not as an HTML tag."""
+        tags = {"url": TagDef(template="<{text|url}>")}
+        children = (TextNode(text, 5),) if text else ()
+        nodes = (TagNode("url", None, children, position=0),)
+        assert transform(nodes, tags) == expected
+
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param("```\n<{text|url}>\n```", "```\n<script>\n```", id="fence"),
+            pytest.param("`<{text|url}>`", "`<script>`", id="code-span"),
+            pytest.param("\\<{text|url}>", "\\<script>", id="escaped"),
+            pytest.param("`a` <{text|url}>", "script", id="after-code-span"),
+            pytest.param("`<{text|url}>", "script", id="unclosed-backtick"),
+            pytest.param("\\\\<{text|url}>", "script", id="escaped-backslash"),
+        ],
+    )
+    def test_autolink_check_only_where_markdown_reads_one(
+        self, template: str, expected: str
+    ) -> None:
+        """Drop ``<…>`` only where Markdown would read it as an HTML tag."""
+        tags = {"url": TagDef(template=template)}
+        nodes = (TagNode("url", None, (TextNode("script", 5),), position=0),)
         assert transform(nodes, tags) == expected
 
 

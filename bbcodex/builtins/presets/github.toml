@@ -13,20 +13,25 @@ distribute = true
 # GitHub Alerts (exactly five types)
 [roles.note]
 template = "> [!NOTE]\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 [roles.tip]
 template = "> [!TIP]\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 [roles.warning]
 template = "> [!WARNING]\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 [roles.important]
 template = "> [!IMPORTANT]\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "
 
 [roles.caution]
 template = "> [!CAUTION]\n{content}"
+template_inline = "**{content}**"
 content_prefix = "> "

@@ -91,7 +91,7 @@ Every built-in preset defines these 24 roles. The table shows the tags of the `c
 | `table_header` | `[th]` | `<th>{content}</th>` |
 | `table_cell` | `[td]` | `<td>{content}</td>` |
 
-The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote.
+The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well, so a one-line callout in the middle of a line is bold (`**{content}**`) and a one-line spoiler without a title is an inline `<details>` element (a spoiler with a title keeps its block form); the `reddit` spoiler is `>!{content}!<` in both places.
 
 The other presets change these roles. A role that a preset doesn't list keeps the definition from the preset's layer.
 

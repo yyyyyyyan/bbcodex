@@ -694,7 +694,7 @@ class TestRoles:
         """Let the ``preset`` argument override the profile's default."""
         bb = BBCode(profile="custom", preset="commonmark", profile_dirs=[profile_dir])
         assert bb.convert(self._SAMPLE) == (
-            "<del>a</del> <details><summary>Spoiler</summary>\n\nb\n\n</details> -c-"
+            "<del>a</del> <details><summary>Spoiler</summary>b</details> -c-"
         )
 
     @pytest.mark.parametrize(
