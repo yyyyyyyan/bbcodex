@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import dataclasses
 import importlib
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
@@ -32,6 +33,8 @@ from bbcodex.validator import ValidationIssue
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
+
+_LINE_ENDING_RE = re.compile(r"\r\n?")
 
 
 def __getattr__(name: str) -> str:
@@ -295,6 +298,7 @@ class BBCode:
         :param text: The BBCode source text.
         :returns: The converted Markdown text.
         """
+        text = _LINE_ENDING_RE.sub("\n", text)
         had_trailing_newline = text.endswith("\n")
         text = apply_regex_tags(text, self._config.tags_dict)
         nodes = parse(

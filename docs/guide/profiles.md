@@ -205,7 +205,7 @@ Available template fields:
 | `template_block` | Content contains one or more newlines |
 | `template_inline` | Content contains no newlines (single-line) |
 
-A template line that holds only a code fence (three or more backticks or tildes, with an optional info string, indentation, `>` or a list marker before it) is lengthened when the content or the attribute holds a run of the same character that is as long. The fence gets one more character than the longest run, so the content cannot close the block early. A line that also holds `{content}`, such as an inline span, is left as written.
+A template line that holds only a code fence (three or more backticks or tildes, with an optional info string, indentation, `>` or a list marker before it) is lengthened when the content holds a run of the same character that is as long, and when the attribute does and sits on another line. The fence gets one more character than the longest run, so the content cannot close the block early. An attribute on a fence line becomes the info string of that fence, with backticks removed for a backtick fence. A code span around `{content}` gets a delimiter one backtick longer than any backtick run in the content, and is padded with a space on each side when the content starts or ends with a backtick or has a space at both ends. An attribute is joined onto one line wherever a template uses it. A line that holds a fence and `{content}` is left as written.
 
 **Regex mode** uses `pattern` and `replace` for structural transforms (e.g., lists):
 

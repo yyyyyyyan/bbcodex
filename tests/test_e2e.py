@@ -93,12 +93,12 @@ class TestPreformattedAndMediaOutput:
         )
         assert result == "```\npreformatted\ntext\n```"
 
-    def test_pre_keeps_inner_windows_line_breaks(self) -> None:
-        """Keep line breaks inside ``[pre]`` as written, so the output can mix them."""
-        result = BBCode(profile="phpbb", preset="gfm").convert(
-            "[pre]\r\nA\r\nB\r\n[/pre]"
-        )
-        assert result == "```\nA\r\nB\n```"
+    @pytest.mark.parametrize("newline", ["\r\n", "\r"], ids=["crlf", "cr"])
+    def test_pre_reads_every_line_ending_as_one_newline(self, newline: str) -> None:
+        """Read CRLF and a bare CR as one line break, as Markdown does."""
+        source = f"[pre]{newline}A{newline}B{newline}[/pre]"
+        result = BBCode(profile="phpbb", preset="gfm").convert(source)
+        assert result == "```\nA\nB\n```"
 
 
 class TestXenforoMediaOutput:
@@ -114,6 +114,27 @@ class TestXenforoMediaOutput:
             "[media=youtube]dQw4w9WgXcQ[/media]"
         )
         assert "https://www.youtube.com/watch?v=dQw4w9WgXcQ" in result
+
+
+class TestLineEndings:
+    """Keep a bare CR from ending a Markdown line where a block or span goes on."""
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "[list][*][code]\nx\r# INJECT\n[/code][/list]\n# AFTER",
+            "[code]\nx\r```\r# INJECT\n[/code]\n# AFTER",
+            "x [code]a`\r# INJECT`[/code] y\n# AFTER",
+        ],
+        ids=["list-item", "fence", "span"],
+    )
+    def test_cr_gives_the_same_output_as_lf(self, preset: str, source: str) -> None:
+        """Convert a bare CR exactly as the same text with an LF."""
+        converter = BBCode(profile="common", preset=preset)
+        assert converter.convert(source) == converter.convert(
+            source.replace("\r", "\n")
+        )
 
 
 # ===================================================================

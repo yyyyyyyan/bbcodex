@@ -30,3 +30,38 @@ callout
 [/note]
 [quote]a quote after an alert[/quote]
 [warning]an alert after a quote[/warning]
+[code]a` **b** `c[/code]
+[code]`edge`[/code]
+[code=a`b]
+line
+**b**
+[/code]
+[code=```]
+line
+[/code]
+[code=a
+```]
+line
+[/code]
+[list][*][code]
+**a**
+[/code][*]two[/list]
+[list=1][*][code]
+x
+
+y
+[/code][*]two[/list]
+[url=http://example.com
+# INJECT]link[/url]
+[quote=Alice
+# INJECT]quoted[/quote]
+[code]a``b[/code]
+after the span
+more text
+[code] a`b [/code]
+[list][*]text [code]
+x
+# INJECT
+[/code][*]two[/list]
+[list][*][quote]a
+b[/quote][*]two[/list]

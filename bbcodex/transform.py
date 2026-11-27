@@ -23,9 +23,18 @@ _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
 MIN_FENCE_LENGTH = 3
 """Shortest run of backticks or tildes that makes a Markdown code fence."""
 
+_LINE_BREAKS_RE = re.compile(r"[\r\n]+")
+_BACKTICK_RUN_RE = re.compile(r"`+")
+_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
+_LIST_MARKER = r"(?:[-*+]|\d{1,9}[.)])(?:[ ]{1,4}|\t)"
+LIST_MARKER_PATTERN = rf"[ ]*{_LIST_MARKER}"
+"""Regex for the indentation and marker that open a Markdown list item."""
+
+_LIST_ITEM_START_RE = re.compile(rf"({LIST_MARKER_PATTERN})")
 _FENCE_RUN_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
+_FENCE_START_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
 _TEMPLATE_FENCE_RE = re.compile(
-    r"^(?P<indent>(?:[ ]{0,3}(?:>[ ]?|[-*+][ ]|\d+[.)][ ]))*[ ]{0,3})"
+    rf"^(?P<indent>(?:[ ]*(?:>[ ]?|{_LIST_MARKER}))*[ ]*)"
     rf"(?P<fence>`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})(?P<rest>[^\n]*)$",
     re.MULTILINE,
 )
@@ -41,7 +50,13 @@ class TagDef:
     alongside it.
     Template mode uses ``{content}`` and ``{attr}`` placeholders.
     A template line that holds only a code fence is lengthened past any run
-    of the same character in the content or the attribute.
+    of the same character in the content, and in the attribute when the
+    attribute sits on another line. An attribute on a fence line becomes
+    that fence's info string, with backticks removed for a backtick fence.
+    An inline code span around ``{content}`` is lengthened past the
+    backtick runs in the content and padded when the content starts or ends
+    with a backtick, or with a space at both ends. An attribute is joined
+    onto one line wherever a template uses it.
     Templates can also use ``{attr.0}`` (positional value) or ``{attr.KEY}``
     (named pair value) to access structured parts of the attribute string.
     Regex mode uses ``{1}``, ``{2}``, etc. for capture groups.
@@ -341,6 +356,8 @@ def transform(
                 frame.tag, content, tags, unknown_tags, is_inline=frame.is_inline
             )
             if rendered:
+                if "\n" in rendered:
+                    rendered = _place_block(stack[-1].parts, rendered)
                 stack[-1].parts.append(rendered)
         elif isinstance(node, TextNode):
             if node.text:
@@ -368,6 +385,43 @@ class _Frame:
     parts: list[str]
     tag: TagNode | None
     is_inline: bool
+
+
+def _current_line(parts: list[str]) -> str:
+    """Return the text rendered since the last line break, in linear time."""
+    tails: list[str] = []
+    for part in reversed(parts):
+        _, newline, tail = part.rpartition("\n")
+        tails.append(tail)
+        if newline:
+            break
+    return "".join(reversed(tails))
+
+
+def _place_block(parts: list[str], rendered: str) -> str:
+    """Keep a block's lines inside the list item that holds it.
+
+    A block that opens a list item, or an indented continuation line, has
+    its later lines indented to match. A code fence that follows text on
+    its line starts a new line, indented the same way.
+    """
+    if "\n" not in rendered:
+        return rendered
+    line = _current_line(parts)
+    if not line:
+        return rendered
+    item = _LIST_ITEM_START_RE.match(line)
+    after_marker = line[item.end() :] if item else line
+    if not after_marker.strip():
+        indent = " " * len(line.expandtabs(4))
+        first, *rest = rendered.split("\n")
+        return "\n".join([first, *(indent + text if text else text for text in rest)])
+    if not _FENCE_START_RE.match(rendered):
+        return rendered
+    lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
+    indent = " " * len(lead.expandtabs(4))
+    lines = (indent + text if text else text for text in rendered.split("\n"))
+    return "\n" + "\n".join(lines)
 
 
 def _last_char(parts: list[str]) -> str:
@@ -424,8 +478,7 @@ def _render_tag(
         if tag_def.content_prefix is not None:
             content = _apply_prefix(content.strip("\n"), tag_def.content_prefix)
 
-        fenced = _lengthen_fences(selected, content, node.attr)
-        rendered = _substitute(fenced, content, node.attr)
+        rendered = _substitute(selected, content, node.attr)
         if tag_def.content_prefix is not None and not is_inline:
             rendered += "\n\n"
         return rendered
@@ -435,7 +488,12 @@ def _render_tag(
 
 def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
     """Lengthen the template's code fences past any run of their character."""
-    scanned = content if attr is None else f"{content}\n{attr}"
+    scanned = content
+    if attr is not None and any(
+        "{attr" in line and not _TEMPLATE_FENCE_RE.match(line)
+        for line in template.split("\n")
+    ):
+        scanned = f"{content}\n{attr}"
     longest = {"`": 0, "~": 0}
     for run in _FENCE_RUN_RE.findall(scanned):
         longest[run[0]] = max(longest[run[0]], len(run))
@@ -451,6 +509,23 @@ def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
         return f"{m.group('indent')}{fence[0] * length}{rest}"
 
     return _TEMPLATE_FENCE_RE.sub(lengthen, template)
+
+
+def _lengthen_code_spans(template: str, content: str) -> str:
+    """Lengthen the template's code spans past any backtick run in the content."""
+    runs = _BACKTICK_RUN_RE.findall(content)
+    spaced = content.startswith(" ") and content.endswith(" ") and content.strip(" ")
+    padded = content.startswith("`") or content.endswith("`") or bool(spaced)
+    if not runs and not padded:
+        return template
+    longest = max((len(run) for run in runs), default=0)
+    pad = " " if padded else ""
+
+    def lengthen(m: re.Match[str]) -> str:
+        delimiter = "`" * max(len(m.group(1)), longest + 1 if runs else 0)
+        return f"{delimiter}{pad}{{content}}{pad}{delimiter}"
+
+    return _CODE_SPAN_RE.sub(lengthen, template)
 
 
 def _distribute_across_lines(
@@ -569,19 +644,45 @@ def _substitute(template: str, content: str, attr: str | None) -> str:
     :param attr: The raw attribute string (or ``None``).
     :returns: The template with placeholders replaced.
     """
+    template = _lengthen_code_spans(_lengthen_fences(template, content, attr), content)
     parsed: dict[str, str] | None = None
 
-    def fill(m: re.Match[str]) -> str:
+    def fill(m: re.Match[str], fence: str | None = None) -> str:
         nonlocal parsed
         if m.group(1) == "content":
             return content
         if m.group(2) is None:
-            return attr if attr is not None else ""
-        if parsed is None:
-            parsed = parse_attrs(attr) if attr is not None else {}
-        return parsed.get(m.group(2), "")
+            value = attr if attr is not None else ""
+        else:
+            if parsed is None:
+                parsed = parse_attrs(attr) if attr is not None else {}
+            value = parsed.get(m.group(2), "")
+        value = _single_line(value)
+        return value if fence is None else _info_string(value, fence)
 
-    return _TEMPLATE_PLACEHOLDER_RE.sub(fill, template)
+    if "{attr" not in template or not _TEMPLATE_FENCE_RE.search(template):
+        return _TEMPLATE_PLACEHOLDER_RE.sub(fill, template)
+
+    lines: list[str] = []
+    for line in template.split("\n"):
+        opener = _TEMPLATE_FENCE_RE.match(line)
+        fence = opener.group("fence")[0] if opener else None
+        lines.append(_TEMPLATE_PLACEHOLDER_RE.sub(lambda m, f=fence: fill(m, f), line))
+    return "\n".join(lines)
+
+
+def _single_line(value: str) -> str:
+    """Join the lines of a value with single spaces, in time linear in its length."""
+    if "\n" not in value and "\r" not in value:
+        return value
+    parts = (part.strip() for part in _LINE_BREAKS_RE.split(value))
+    return " ".join(part for part in parts if part)
+
+
+def _info_string(value: str, fence: str) -> str:
+    """Return a one-line value as the info string of a fence made of ``fence``."""
+    info = (value.replace("`", "") if fence == "`" else value).strip()
+    return f" {info}" if info.startswith(fence) else info
 
 
 def _handle_unknown(

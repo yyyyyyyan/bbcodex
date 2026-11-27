@@ -160,3 +160,55 @@ class TestNormalizeBlockSpacing:
         text = "```\n    ```\n    code\n```"
         result = normalize_block_spacing(text)
         assert "    ```\n    code" in result
+
+
+class TestFenceInListItem:
+    """Keep a fenced block that opens on a list item line as one block."""
+
+    def test_content_lines_get_no_paragraph_breaks(self) -> None:
+        """Leave the lines of a fence that opens after a list marker as they are."""
+        text = "- one\n- ```\n  a\n  b\n  ```\n- two"
+        result = normalize_block_spacing(text)
+        assert result == "- one\n- ```\n  a\n  b\n  ```\n- two"
+
+    def test_ordered_item_fence_is_closed_by_the_indented_fence(self) -> None:
+        """Close the block at the fence indented under the item."""
+        text = "1. ```\n   a\n   ```\nafter"
+        result = normalize_block_spacing(text)
+        assert result == "1. ```\n   a\n   ```\n\nafter"
+
+    def test_text_before_the_item_gets_a_blank_line(self) -> None:
+        """Separate a list that opens with a fence from the paragraph before it."""
+        text = "intro\n- ```\n  a\n  ```"
+        result = normalize_block_spacing(text)
+        assert result == "intro\n\n- ```\n  a\n  ```"
+
+    def test_backtick_span_at_line_start_is_not_a_fence(self) -> None:
+        """Keep paragraph breaks after a code span that starts with three backticks."""
+        text = "```a``b```\nx\ny"
+        assert normalize_block_spacing(text) == "```a``b```\n\nx\n\ny"
+
+    def test_backtick_span_after_a_list_marker_is_not_a_fence(self) -> None:
+        """Keep paragraph breaks after a list item that opens with a long span."""
+        text = "- ```a``b```\nx\ny"
+        assert normalize_block_spacing(text) == "- ```a``b```\n\nx\n\ny"
+
+    def test_fence_line_with_text_does_not_close_a_fence(self) -> None:
+        """Close a fence only on a line that holds nothing but the fence."""
+        text = "```\na\n```b\nc\n```\nafter"
+        assert normalize_block_spacing(text) == "```\na\n```b\nc\n```\n\nafter"
+
+    def test_blockquote_in_a_list_item_stays_one_quote(self) -> None:
+        """Keep the lines of a quote that opens a list item together."""
+        text = "- > a\n  > b"
+        assert normalize_block_spacing(text) == "- > a\n  > b"
+
+    def test_fence_in_an_item_leaves_the_next_item_tight(self) -> None:
+        """Add no blank line between a fenced item and the item after it."""
+        text = "- ```\n  a\n  ```\n- two"
+        assert normalize_block_spacing(text) == "- ```\n  a\n  ```\n- two"
+
+    def test_fence_in_an_item_still_separates_other_text(self) -> None:
+        """Add a blank line after a fenced item when a paragraph follows."""
+        text = "- ```\n  a\n  ```\nafter"
+        assert normalize_block_spacing(text) == "- ```\n  a\n  ```\n\nafter"

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import TYPE_CHECKING
 
 import pytest
@@ -295,8 +296,8 @@ class TestFenceLength:
                 "```{content}```",
                 None,
                 "a ```` b",
-                "```a ```` b```",
-                id="inline-span-is-not-a-fence",
+                "`````a ```` b`````",
+                id="inline-span-is-lengthened-as-a-span",
             ),
             pytest.param(
                 "```\n{attr}\n{content}\n```",
@@ -315,10 +316,185 @@ class TestFenceLength:
         nodes = (TagNode("c", attr, (TextNode(content, 6),), position=0),)
         assert transform(nodes, tags) == expected
 
-    def test_inline_code_is_not_a_fence(self) -> None:
-        """Leave a single-line code span alone: it has no fence to lengthen."""
+    def test_single_line_code_span_is_not_a_fence(self) -> None:
+        """Treat a single-line code span as a span, not as a fence."""
         nodes = (TagNode("code", None, (TextNode("a```b", 6),), position=0),)
-        assert transform(nodes, {"code": self._FENCED}) == "`a```b`"
+        assert transform(nodes, {"code": self._FENCED}) == "````a```b````"
+
+
+class TestInlineCodeSpan:
+    """Test that an inline code span outlasts every backtick run in its content."""
+
+    _SPAN = TagDef(template="`{content}`", raw=True)
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param("x", "`x`", id="no-backticks"),
+            pytest.param("a`b", "``a`b``", id="single-backtick"),
+            pytest.param("a`` b", "```a`` b```", id="double-backtick"),
+            pytest.param("a` **b** `c", "``a` **b** `c``", id="breakout"),
+            pytest.param("`a", "`` `a ``", id="leading-backtick"),
+            pytest.param("a`", "`` a` ``", id="trailing-backtick"),
+            pytest.param("`a`", "`` `a` ``", id="both-ends"),
+            pytest.param(" a ", "`  a  `", id="spaces-at-both-ends"),
+            pytest.param(" a", "` a`", id="space-at-one-end"),
+            pytest.param("   ", "`   `", id="only-spaces"),
+            pytest.param(" a` ", "``  a`  ``", id="spaces-and-backtick"),
+        ],
+    )
+    def test_delimiter_is_longer_than_any_backtick_run(
+        self, content: str, expected: str
+    ) -> None:
+        """Keep the content inside the span, whatever backticks it holds."""
+        nodes = (TagNode("code", None, (TextNode(content, 6),), position=0),)
+        assert transform(nodes, {"code": self._SPAN}) == expected
+
+
+class TestInlineCodeSpanTemplates:
+    """Test that every template path that holds a code span is hardened."""
+
+    def test_inline_template_is_lengthened(self) -> None:
+        """Harden ``template_inline``, which skips the default template."""
+        tags = {"code": TagDef(template="`{content}`", template_inline="`{content}`")}
+        nodes = (
+            TextNode("x ", 0),
+            TagNode("code", None, (TextNode("a`b", 4),), position=2),
+        )
+        assert transform(nodes, tags) == "x ``a`b``"
+
+    def test_distributed_template_is_lengthened(self) -> None:
+        """Harden a template applied line by line."""
+        tags = {"code": TagDef(template="`{content}`", distribute=True)}
+        nodes = (TagNode("code", None, (TextNode("a`b\nc", 4),), position=0),)
+        assert transform(nodes, tags) == "``a`b``\n`c`"
+
+
+class TestFenceInfoString:
+    """Test that an attribute in a fence's info string cannot break the fence."""
+
+    @pytest.mark.parametrize(
+        ("fence", "attr", "expected"),
+        [
+            pytest.param("```", "py", "```py\nx\n```", id="plain"),
+            pytest.param("```", "py extra", "```py extra\nx\n```", id="metadata"),
+            pytest.param("```", "a`b", "```ab\nx\n```", id="backtick"),
+            pytest.param("```", "```", "```\nx\n```", id="only-backticks"),
+            pytest.param("```", "a\n```", "```a\nx\n```", id="newline"),
+            pytest.param("~~~", "a`b", "~~~a`b\nx\n~~~", id="tilde-keeps-backtick"),
+            pytest.param("~~~", "a\n~~~", "~~~a ~~~\nx\n~~~", id="tilde-newline"),
+            pytest.param("~~~", " ~py", "~~~ ~py\nx\n~~~", id="tilde-leading-tilde"),
+        ],
+    )
+    def test_info_string_is_one_line_without_backticks(
+        self, fence: str, attr: str, expected: str
+    ) -> None:
+        """Keep the opening fence a fence, so the block closes where it should."""
+        template = f"{fence}{{attr}}\n{{content}}\n{fence}"
+        tags = {"c": TagDef(template=template, raw=True)}
+        nodes = (TagNode("c", attr, (TextNode("x", 6),), position=0),)
+        assert transform(nodes, tags) == expected
+
+    def test_attribute_elsewhere_in_the_template_is_not_cut(self) -> None:
+        """Substitute the whole attribute on a line that is not a fence."""
+        tags = {"c": TagDef(template="```\n{attr}\n{content}\n```", raw=True)}
+        nodes = (TagNode("c", "a b", (TextNode("x", 6),), position=0),)
+        assert transform(nodes, tags) == "```\na b\nx\n```"
+
+
+class TestListItemBlock:
+    """Test that a block at the start of a list item stays inside the item."""
+
+    _CODE = TagDef(
+        template="`{content}`", template_block="```\n{content}\n```", raw=True
+    )
+
+    @pytest.mark.parametrize(
+        ("marker", "expected"),
+        [
+            pytest.param("- ", "- ```\n  a\n\n  b\n  ```", id="unordered"),
+            pytest.param("1. ", "1. ```\n   a\n\n   b\n   ```", id="ordered"),
+            pytest.param("x\n- ", "x\n- ```\n  a\n\n  b\n  ```", id="after-a-line"),
+        ],
+    )
+    def test_continuation_lines_are_indented_under_the_marker(
+        self, marker: str, expected: str
+    ) -> None:
+        """Indent the lines after the first by the width of the list marker."""
+        nodes = (
+            TextNode(marker, 0),
+            TagNode("code", None, (TextNode("a\n\nb", 3),), position=2),
+        )
+        assert transform(nodes, {"code": self._CODE}) == expected
+
+    @pytest.mark.parametrize(
+        ("before", "expected"),
+        [
+            pytest.param("see ", "see \n```\na\nb\n```", id="plain-text"),
+            pytest.param(
+                "- text ", "- text \n  ```\n  a\n  b\n  ```", id="after-item-text"
+            ),
+            pytest.param(
+                "1. text ", "1. text \n   ```\n   a\n   b\n   ```", id="ordered"
+            ),
+            pytest.param(
+                "- a\n    - ",
+                "- a\n    - ```\n      a\n      b\n      ```",
+                id="nested-four-spaces",
+            ),
+            pytest.param("-\t", "-\t```\n    a\n    b\n    ```", id="tab-after-marker"),
+            pytest.param(
+                "- a\n  b ",
+                "- a\n  b \n  ```\n  a\n  b\n  ```",
+                id="second-line-of-item",
+            ),
+        ],
+    )
+    def test_block_starts_on_its_own_line(self, before: str, expected: str) -> None:
+        """Start a block on a new line, under the item when it follows item text."""
+        nodes = (
+            TextNode(before, 0),
+            TagNode("code", None, (TextNode("a\nb", 3),), position=4),
+        )
+        assert transform(nodes, {"code": self._CODE}) == expected
+
+    def test_many_siblings_before_a_block_stay_linear(self) -> None:
+        """Walk back over a long line once, so a hostile flat input stays fast."""
+        siblings = tuple(TextNode("x", i) for i in range(200_000))
+        nodes = (
+            *siblings,
+            TagNode("code", None, (TextNode("a\nb", 3),), position=200_000),
+        )
+        started = time.perf_counter()
+        result = transform(nodes, {"code": self._CODE})
+        assert result.endswith("\n```\na\nb\n```")
+        assert time.perf_counter() - started < 8
+
+
+class TestAttributeLineBreaks:
+    """Test that a line break in an attribute cannot start a new Markdown line."""
+
+    @pytest.mark.parametrize(
+        ("template", "attr", "expected"),
+        [
+            pytest.param("[{content}]({attr})", "u\n# H", "[x](u # H)", id="attr"),
+            pytest.param("[{content}]({attr})", "u\r\n# H", "[x](u # H)", id="crlf"),
+            pytest.param("{attr.0}|{content}", '"a\n# H"', "a # H|x", id="positional"),
+            pytest.param("{attr.k}|{content}", 'k="a\n# H"', "a # H|x", id="named"),
+            pytest.param("{attr}|{content}", "a  b", "a  b|x", id="spaces-kept"),
+            pytest.param("{attr}|{content}", "u  \n  # H", "u # H|x", id="padded"),
+            pytest.param(
+                "{attr}|{content}", " " * 100_000 + "\nb", "b|x", id="long-padding"
+            ),
+        ],
+    )
+    def test_line_break_in_attribute_becomes_a_space(
+        self, template: str, attr: str, expected: str
+    ) -> None:
+        """Keep an attribute on the line of the template that holds it."""
+        tags = {"t": TagDef(template_with_attr=template)}
+        nodes = (TagNode("t", attr, (TextNode("x", 6),), position=0),)
+        assert transform(nodes, tags) == expected
 
 
 class TestRawBlockFraming:
