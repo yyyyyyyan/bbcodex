@@ -21,6 +21,7 @@ if TYPE_CHECKING:
 
 PACKAGE = "bbcodex"
 GENERATED_SDIST_FILES = frozenset({"PKG-INFO"})
+REQUIRED_WHEEL_FILES = frozenset({f"{PACKAGE}/py.typed"})
 SDIST_TOP_LEVEL = frozenset(
     {
         ".gitignore",
@@ -73,9 +74,10 @@ def expected_wheel_files(tracked: set[str]) -> set[str]:
 
     :param tracked: Tracked paths relative to the repository root.
     :returns: Every tracked file in the package, which covers the built-in
-        TOML files and ``py.typed`` when it exists.
+        TOML files, plus ``py.typed``, which must also be tracked.
     """
-    return {path for path in tracked if path.startswith(f"{PACKAGE}/")}
+    package_files = {path for path in tracked if path.startswith(f"{PACKAGE}/")}
+    return package_files | REQUIRED_WHEEL_FILES
 
 
 def forbidden_paths(members: Iterable[str], label: str) -> list[str]:

@@ -2,9 +2,20 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
+import pytest
+
+import bbcodex
+
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
+PRESET_FIXTURES = "presets"
+MATRIX_NAME = "matrix"
+
+_BUILTINS_DIR = Path(bbcodex.__file__).parent / "builtins"
+ALL_PROFILES = sorted(p.stem for p in (_BUILTINS_DIR / "profiles").glob("*.toml"))
+ALL_PRESETS = sorted(p.stem for p in (_BUILTINS_DIR / "presets").glob("*.toml"))
 
 
 def read_fixture(profile: str, name: str, ext: str) -> str:
@@ -18,37 +29,40 @@ def read_fixture(profile: str, name: str, ext: str) -> str:
     return (FIXTURES_DIR / profile / f"{name}.{ext}").read_text(encoding="utf-8")
 
 
-def golden_ids(subdir: str) -> list[str]:
-    """Return fixture names for use as ``pytest.mark.parametrize`` ids.
+def golden_cases() -> list[tuple[str, str]]:
+    """Find every profile fixture that needs a ``<name>.md`` golden file.
 
-    :param subdir: Subdirectory name under fixtures.
-    :returns: Sorted list of fixture basenames.
+    Walk each subdirectory of ``tests/fixtures`` except the preset
+    fixtures, so a new profile's fixtures run without touching the tests.
+    The matrix input ``matrix.bbcode`` is left to the matrix test.
+
+    :returns: Sorted ``(profile, name)`` pairs, one per ``.bbcode`` file.
     """
-    directory = FIXTURES_DIR / subdir
     return [
-        f.stem
-        for f in sorted(directory.glob("*.bbcode"))
-        if f.with_suffix(".md").exists()
+        (directory.name, source.stem)
+        for directory in sorted(FIXTURES_DIR.iterdir())
+        if directory.is_dir() and directory.name != PRESET_FIXTURES
+        for source in sorted(directory.glob("*.bbcode"))
+        if source.stem != MATRIX_NAME
     ]
 
 
-def golden_pairs(subdir: str) -> list[tuple[str, str]]:
-    """Find all ``.bbcode`` / ``.md`` pairs in a fixture subdirectory.
+def assert_golden(path: Path, actual: str) -> None:
+    """Compare ``actual`` with a golden file, or rewrite the file to match.
 
-    Return ``(bbcode_input, markdown_expected)`` tuples for each pair.
+    Set ``UPDATE_GOLDENS=1`` to write ``actual`` to ``path`` instead of
+    comparing. A rewrite fails the test, so a run that changed a golden
+    file can never pass: review the diff, then run again without the flag.
 
-    :param subdir: Subdirectory name under fixtures.
-    :returns: List of ``(bbcode_input, markdown_expected)`` tuples.
+    :param path: The golden file.
+    :param actual: The text the code produced.
     """
-    directory = FIXTURES_DIR / subdir
-    pairs = []
-    for bbcode_file in sorted(directory.glob("*.bbcode")):
-        md_file = bbcode_file.with_suffix(".md")
-        if md_file.exists():
-            pairs.append(
-                (
-                    bbcode_file.read_text(encoding="utf-8"),
-                    md_file.read_text(encoding="utf-8"),
-                )
-            )
-    return pairs
+    if os.environ.get("UPDATE_GOLDENS") == "1":
+        if path.is_file() and path.read_text(encoding="utf-8") == actual:
+            return
+        path.write_text(actual, encoding="utf-8")
+        pytest.fail(
+            f"rewrote {path.relative_to(FIXTURES_DIR)}; review it and run again"
+        )
+    assert path.is_file(), f"{path} is missing; create it with UPDATE_GOLDENS=1"
+    assert actual == path.read_text(encoding="utf-8")

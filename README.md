@@ -2,7 +2,7 @@
 
 [![PyPI](https://img.shields.io/pypi/v/bbcodex?style=flat-square)](https://pypi.org/project/bbcodex/)
 [![Python](https://img.shields.io/pypi/pyversions/bbcodex?style=flat-square)](https://pypi.org/project/bbcodex/)
-[![License](https://img.shields.io/github/license/yyyyyyyan/bbcodex?style=flat-square)](COPYING)
+[![License](https://img.shields.io/github/license/yyyyyyyan/bbcodex?style=flat-square)](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING)
 [![CI](https://img.shields.io/github/actions/workflow/status/yyyyyyyan/bbcodex/ci.yml?style=flat-square&label=CI)](https://github.com/yyyyyyyan/bbcodex/actions/workflows/ci.yml)
 
 BBCode to Markdown converter for Python.
@@ -98,9 +98,9 @@ Full documentation is available at
 
 ## Contributing
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development setup, code style, and
+See [CONTRIBUTING.md](https://github.com/yyyyyyyan/bbcodex/blob/main/CONTRIBUTING.md) for development setup, code style, and
 PR workflow.
 
 ## License
 
-GPL-3.0 --- see [COPYING](COPYING) for details.
+GPL-3.0 --- see [COPYING](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING) for details.

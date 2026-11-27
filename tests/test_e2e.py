@@ -11,14 +11,21 @@ from typer.testing import CliRunner
 from bbcodex import BBCode
 from bbcodex.cli import app
 from bbcodex.exceptions import UnknownTagError
-from tests.conftest import golden_ids, golden_pairs, read_fixture
+from tests.conftest import (
+    ALL_PRESETS,
+    ALL_PROFILES,
+    assert_golden,
+    FIXTURES_DIR,
+    golden_cases,
+    MATRIX_NAME,
+    PRESET_FIXTURES,
+    read_fixture,
+)
 
 if TYPE_CHECKING:
     from pathlib import Path
 
 runner = CliRunner()
-
-_ALL_PRESETS = ("commonmark", "gfm", "reddit", "obsidian", "github")
 
 
 # ===================================================================
@@ -27,107 +34,79 @@ _ALL_PRESETS = ("commonmark", "gfm", "reddit", "obsidian", "github")
 
 
 class TestGoldenProfiles:
-    """Verify every built-in profile converts correctly against golden files."""
+    """Verify every profile fixture converts to its golden file."""
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("common"),
-        ids=golden_ids("common"),
-    )
-    def test_golden_common(self, bbcode_input: str, expected: str) -> None:
-        """Convert common profile fixture and match expected output."""
-        bb = BBCode(profile="common", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+    @pytest.mark.parametrize(("profile", "name"), golden_cases())
+    def test_fixture_matches_golden(self, profile: str, name: str) -> None:
+        """Convert a profile fixture with the ``gfm`` preset and match its ``.md``."""
+        result = BBCode(profile=profile, preset="gfm").convert(
+            read_fixture(profile, name, "bbcode")
+        )
+        assert_golden(FIXTURES_DIR / profile / f"{name}.md", result)
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("bbcode_org"),
-        ids=golden_ids("bbcode_org"),
-    )
-    def test_golden_bbcode_org(self, bbcode_input: str, expected: str) -> None:
-        """Convert bbcode_org profile fixture and match expected output."""
-        bb = BBCode(profile="bbcode_org", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("phpbb"),
-        ids=golden_ids("phpbb"),
-    )
-    def test_golden_phpbb(self, bbcode_input: str, expected: str) -> None:
-        """Convert phpbb profile fixture and match expected output."""
-        bb = BBCode(profile="phpbb", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+class TestProfilePresetMatrix:
+    """Verify every built-in profile renders its matrix sample under every preset."""
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("vbulletin"),
-        ids=golden_ids("vbulletin"),
-    )
-    def test_golden_vbulletin(self, bbcode_input: str, expected: str) -> None:
-        """Convert vbulletin profile fixture and match expected output."""
-        bb = BBCode(profile="vbulletin", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_matrix_matches_golden(self, profile: str, preset: str) -> None:
+        """Convert the profile's matrix sample with a preset and match its golden."""
+        source = read_fixture(profile, MATRIX_NAME, "bbcode")
+        result = BBCode(profile=profile, preset=preset).convert(source)
+        assert_golden(FIXTURES_DIR / profile / f"{MATRIX_NAME}.{preset}.md", result)
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("xenforo"),
-        ids=golden_ids("xenforo"),
-    )
-    def test_golden_xenforo(self, bbcode_input: str, expected: str) -> None:
-        """Convert xenforo profile fixture and match expected output."""
-        bb = BBCode(profile="xenforo", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_presets_render_the_sample_differently(self, profile: str) -> None:
+        """Render the matrix sample differently under every preset."""
+        source = read_fixture(profile, MATRIX_NAME, "bbcode")
+        outputs = {
+            preset: BBCode(profile=profile, preset=preset).convert(source)
+            for preset in ALL_PRESETS
+        }
+        assert len(set(outputs.values())) == len(ALL_PRESETS)
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("gazelle"),
-        ids=golden_ids("gazelle"),
-    )
-    def test_golden_gazelle(self, bbcode_input: str, expected: str) -> None:
-        """Convert gazelle profile fixture and match expected output."""
-        bb = BBCode(profile="gazelle", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+    def test_no_stale_golden_files(self) -> None:
+        """Leave no ``.md`` file in a profile's fixtures that no test compares."""
+        compared = {f"{profile}/{name}.md" for profile, name in golden_cases()} | {
+            f"{profile}/{MATRIX_NAME}.{preset}.md"
+            for profile in ALL_PROFILES
+            for preset in ALL_PRESETS
+        }
+        found = {
+            f"{directory.name}/{golden.name}"
+            for directory in FIXTURES_DIR.iterdir()
+            if directory.is_dir() and directory.name != PRESET_FIXTURES
+            for golden in directory.glob("*.md")
+        }
+        assert sorted(found - compared) == []
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("ggn"),
-        ids=golden_ids("ggn"),
-    )
-    def test_golden_ggn(self, bbcode_input: str, expected: str) -> None:
-        """Convert ggn profile fixture and match expected output."""
-        bb = BBCode(profile="ggn", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("unit3d"),
-        ids=golden_ids("unit3d"),
-    )
-    def test_golden_unit3d(self, bbcode_input: str, expected: str) -> None:
-        """Convert unit3d profile fixture and match expected output."""
-        bb = BBCode(profile="unit3d", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+class TestPreformattedAndMediaOutput:
+    """Document two outputs that are wrong today, kept out of the matrix samples."""
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("ops"),
-        ids=golden_ids("ops"),
+    @pytest.mark.xfail(
+        strict=True,
+        reason="[pre] adds blank lines inside the fences",
     )
-    def test_golden_ops(self, bbcode_input: str, expected: str) -> None:
-        """Convert ops profile fixture and match expected output."""
-        bb = BBCode(profile="ops", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+    @pytest.mark.parametrize("profile", ["bbcode_org", "gazelle", "phpbb", "unit3d"])
+    def test_pre_keeps_its_content_verbatim(self, profile: str) -> None:
+        """Render ``[pre]`` content between the fences with no extra blank lines."""
+        result = BBCode(profile=profile, preset="gfm").convert(
+            "[pre]\npreformatted\ntext\n[/pre]"
+        )
+        assert result == "```\npreformatted\ntext\n```"
 
-    @pytest.mark.parametrize(
-        ("bbcode_input", "expected"),
-        golden_pairs("red"),
-        ids=golden_ids("red"),
+    @pytest.mark.xfail(
+        strict=True,
+        reason="XenForo [media] links to the bare video id, not to a video URL",
     )
-    def test_golden_red(self, bbcode_input: str, expected: str) -> None:
-        """Convert red profile fixture and match expected output."""
-        bb = BBCode(profile="red", preset="gfm")
-        assert bb.convert(bbcode_input) == expected
+    def test_xenforo_media_links_to_the_video(self) -> None:
+        """Point a XenForo ``[media=youtube]`` link at the video's URL."""
+        result = BBCode(profile="xenforo", preset="gfm").convert(
+            "[media=youtube]dQw4w9WgXcQ[/media]"
+        )
+        assert "https://www.youtube.com/watch?v=dQw4w9WgXcQ" in result
 
 
 # ===================================================================
@@ -138,22 +117,21 @@ class TestGoldenProfiles:
 class TestPresetComparison:
     """Verify the same input produces distinct output per preset."""
 
-    @pytest.mark.parametrize("preset", _ALL_PRESETS)
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
     def test_preset_matches_golden(self, preset: str) -> None:
         """Convert through each preset and verify against expected output."""
-        bbcode_input = read_fixture("presets", "input", "bbcode")
-        expected = read_fixture("presets", preset, "md")
+        bbcode_input = read_fixture(PRESET_FIXTURES, "input", "bbcode")
         result = BBCode(profile="common", preset=preset).convert(bbcode_input)
-        assert result == expected
+        assert_golden(FIXTURES_DIR / PRESET_FIXTURES / f"{preset}.md", result)
 
     def test_presets_produce_distinct_outputs(self) -> None:
         """Verify every preset produces different Markdown for the fixture."""
-        bbcode_input = read_fixture("presets", "input", "bbcode")
+        bbcode_input = read_fixture(PRESET_FIXTURES, "input", "bbcode")
         outputs = {
             preset: BBCode(profile="common", preset=preset).convert(bbcode_input)
-            for preset in _ALL_PRESETS
+            for preset in ALL_PRESETS
         }
-        assert len(set(outputs.values())) == len(_ALL_PRESETS)
+        assert len(set(outputs.values())) == len(ALL_PRESETS)
 
 
 # ===================================================================
@@ -184,14 +162,13 @@ _SAMPLE_BY_PRESET = {
         "\n\n> [!info]- Spoiler\n> x\n\n> [!note]\n> heads up"
     ),
 }
-_SAMPLE_PROFILES = ("common", "phpbb", "vbulletin", "xenforo", "gazelle", "unit3d")
 
 
 class TestPresetsRenderEveryProfile:
     """Guard against profiles overriding preset rendering of standard tags."""
 
-    @pytest.mark.parametrize("profile", _SAMPLE_PROFILES)
-    @pytest.mark.parametrize("preset", _ALL_PRESETS)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
     def test_preset_flavor_reaches_profile(self, profile: str, preset: str) -> None:
         """Render the sample in the preset's flavor on every profile."""
         result = BBCode(profile=profile, preset=preset).convert(_SAMPLE)
@@ -199,7 +176,7 @@ class TestPresetsRenderEveryProfile:
 
     def test_flavors_all_differ(self) -> None:
         """Keep the expected sample output distinct for every preset."""
-        assert len(set(_SAMPLE_BY_PRESET.values())) == len(_ALL_PRESETS)
+        assert len(set(_SAMPLE_BY_PRESET.values())) == len(ALL_PRESETS)
 
     @pytest.mark.parametrize(
         ("profile", "alias", "standard"),
@@ -210,7 +187,7 @@ class TestPresetsRenderEveryProfile:
             ("ggn", "[important]x[/important]", "[b]x[/b]"),
         ],
     )
-    @pytest.mark.parametrize("preset", _ALL_PRESETS)
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
     def test_alias_follows_preset(
         self, profile: str, alias: str, standard: str, preset: str
     ) -> None:

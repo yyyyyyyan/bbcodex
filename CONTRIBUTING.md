@@ -94,11 +94,13 @@ Profiles are TOML files in `bbcodex/builtins/profiles/`. A profile says which ta
 
 1. Create `bbcodex/builtins/profiles/yourprofile.toml` with a `description` and `layers = ["common"]`.
 2. Map each tag that has a [role](https://yyyyyyyan.github.io/bbcodex/guide/presets/#roles) to that role, including platform aliases such as Gazelle's `[hide]`. Give a tag a `template` only when no role describes it.
-3. Add test fixtures in `tests/fixtures/yourprofile/`, with `.bbcode` input and `.md` expected output files.
-4. Add a `test_golden_yourprofile` test in `tests/test_e2e.py` that renders the fixtures with the `gfm` preset.
-5. Add the profile to `_ALL_PROFILES` in `tests/test_profiles.py`, so the role invariant tests cover it.
+3. Add test fixtures in `tests/fixtures/yourprofile/`, with `.bbcode` input and `.md` expected output files. The tests find every fixture in that directory by themselves and render it with the `gfm` preset. A `.bbcode` file without its `.md` fails.
+4. Add `tests/fixtures/yourprofile/matrix.bbcode`: the contents of `tests/fixtures/presets/input.bbcode`, followed by the tags your profile adds. Every profile renders its matrix sample under every preset, and each result is a golden file, `matrix.<preset>.md`.
+5. Generate the `.md` files you just added with `UPDATE_GOLDENS=1 uv run pytest tests/test_e2e.py -k yourprofile`. The run fails once for each file it writes, and names the file. Read each file before you commit it: the command writes whatever the code produces, right or wrong. Then run the tests again without the flag.
 6. Add a row for the profile to the built-in profile tables in `docs/guide/profiles.md` and `README.md`.
 7. Run `make check`.
+
+The role invariant tests in `tests/test_profiles.py` pick the new profile up automatically.
 
 ### Profile format
 
@@ -119,7 +121,7 @@ Presets are TOML files in `bbcodex/builtins/presets/`. A preset says how each ro
 
 1. Create `bbcodex/builtins/presets/yourpreset.toml` with a `description` and the preset it builds on in `layers`.
 2. Add a `[roles.<name>]` table for each role whose Markdown differs from the layer. A role table replaces the layer's whole definition, so repeat every field the role still needs. Cite the flavor's specification for each one in the pull request.
-3. Add a golden file `tests/fixtures/presets/yourpreset.md`, and add the preset to `_ALL_PRESETS` in `tests/test_e2e.py` and `tests/test_profiles.py`. Add its expected output for the shared sample to `_SAMPLE_BY_PRESET` in `tests/test_e2e.py`. Tests check that every preset defines all built-in roles. They also check that each preset's output differs from every other preset's, on the golden-file input and on the shared sample.
+3. Add its expected output for the shared sample to `_SAMPLE_BY_PRESET` in `tests/test_e2e.py`. The tests find the preset by themselves. Generate its golden files with `UPDATE_GOLDENS=1 uv run pytest tests/test_e2e.py -k yourpreset`. That writes `tests/fixtures/presets/yourpreset.md` and a `matrix.yourpreset.md` for every profile, and the run fails once for each file it writes. Read each file before you commit it: the command writes whatever the code produces, right or wrong. Then run the tests again without the flag. Tests check that every preset defines all built-in roles. They also check that each preset's output differs from every other preset's, on the golden-file input, on the shared sample and on every profile's matrix sample.
 4. Add a row for the preset to the built-in preset tables in `docs/guide/presets.md` and `README.md`.
 5. Run `make check`.
 

@@ -22,6 +22,7 @@ from bbcodex.profiles import (
     ResolvedProfile,
 )
 from bbcodex.transform import TagDef
+from tests.conftest import ALL_PRESETS, ALL_PROFILES
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -751,31 +752,16 @@ class TestTomlTypeValidation:
 # --- Built-in profiles and presets ---
 
 
-_ALL_PROFILES = [
-    "common",
-    "bbcode_org",
-    "phpbb",
-    "xenforo",
-    "vbulletin",
-    "gazelle",
-    "ggn",
-    "unit3d",
-    "red",
-    "ops",
-]
-_ALL_PRESETS = ["commonmark", "gfm", "github", "reddit", "obsidian"]
-
-
 class TestBuiltinProfilesAndPresets:
     """Test loading all built-in profiles and presets."""
 
-    @pytest.mark.parametrize("name", _ALL_PROFILES)
+    @pytest.mark.parametrize("name", ALL_PROFILES)
     def test_all_profiles_load(self, name: str) -> None:
         """Load built-in profile without error."""
         profile = load_profile(name, [])
         assert len(profile.tags) > 0
 
-    @pytest.mark.parametrize("name", _ALL_PRESETS)
+    @pytest.mark.parametrize("name", ALL_PRESETS)
     def test_all_presets_load(self, name: str) -> None:
         """Load built-in preset without error."""
         tags = load_preset(name)
@@ -1251,12 +1237,12 @@ _STANDARD_TAGS = frozenset(
 class TestBuiltinRoleInvariants:
     """Keep built-in profiles and presets consistent under the roles design."""
 
-    @pytest.mark.parametrize("name", _ALL_PRESETS)
+    @pytest.mark.parametrize("name", ALL_PRESETS)
     def test_preset_defines_full_vocabulary(self, name: str) -> None:
         """Define exactly the built-in role vocabulary in every preset."""
         assert load_preset(name).keys() == _ROLE_VOCABULARY
 
-    @pytest.mark.parametrize("name", _ALL_PROFILES)
+    @pytest.mark.parametrize("name", ALL_PROFILES)
     def test_profile_roles_are_in_vocabulary(self, name: str) -> None:
         """Use only built-in roles, so every preset can render the profile."""
         roles = {
@@ -1264,7 +1250,7 @@ class TestBuiltinRoleInvariants:
         }
         assert roles <= _ROLE_VOCABULARY
 
-    @pytest.mark.parametrize("name", _ALL_PROFILES)
+    @pytest.mark.parametrize("name", ALL_PROFILES)
     def test_standard_tags_are_role_mapped(self, name: str) -> None:
         """Map every standard tag a profile defines to a role, not a template."""
         tags = load_profile(name, []).tags

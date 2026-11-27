@@ -189,8 +189,22 @@ class TestCheckWheel:
 
     def test_reports_missing_tracked_file(self) -> None:
         """Report a tracked package file that the wheel lacks."""
+        names = [name for name in WHEEL_NAMES if name != TOML]
+        assert check_wheel(names, TRACKED) == [f"wheel: missing {TOML}"]
+
+    @pytest.mark.parametrize(
+        "tracked", [TRACKED, TRACKED - {TYPED}], ids=["tracked", "untracked"]
+    )
+    def test_requires_py_typed(self, tracked: set[str]) -> None:
+        """Report a wheel without ``py.typed``, whether or not git tracks it."""
         names = [name for name in WHEEL_NAMES if name != TYPED]
-        assert check_wheel(names, TRACKED) == [f"wheel: missing {TYPED}"]
+        assert check_wheel(names, tracked) == [f"wheel: missing {TYPED}"]
+
+    def test_rejects_untracked_py_typed(self) -> None:
+        """Report a ``py.typed`` that the wheel ships but git does not track."""
+        assert check_wheel(WHEEL_NAMES, TRACKED - {TYPED}) == [
+            f"wheel: untracked file {TYPED}"
+        ]
 
 
 class TestCheckDist:
