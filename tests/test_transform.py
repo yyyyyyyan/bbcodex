@@ -1137,6 +1137,57 @@ class TestTemplateInline:
         assert transform(nodes, tags) == "text **bold**"
 
 
+class TestSingleLine:
+    """Join the lines of a ``single_line`` tag's content with spaces."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("a\nb", "[a b](u)", id="line-break"),
+            pytest.param("a\n\nb", "[a b](u)", id="blank-line"),
+            pytest.param("\na\n  b \n", "[a b](u)", id="edge-and-indent"),
+            pytest.param("a b", "[a b](u)", id="one-line"),
+        ],
+    )
+    def test_lines_are_joined(self, text: str, expected: str) -> None:
+        """Keep multi-line link text inside one link."""
+        tags = {"u": TagDef(template="[{content}](u)", single_line=True)}
+        nodes = (TagNode("u", None, (TextNode(text, 3),), position=0),)
+        assert transform(nodes, tags) == expected
+
+    def test_nested_markup_is_kept(self) -> None:
+        """Keep markup in the content while joining its lines."""
+        tags = {
+            "u": TagDef(template="[{content}](u)", single_line=True),
+            "b": TagDef(template="**{content}**"),
+        }
+        bold = TagNode("b", None, (TextNode("a", 6),), position=3)
+        nodes = (TagNode("u", None, (bold, TextNode("\nb", 10)), position=0),)
+        assert transform(nodes, tags) == "[**a** b](u)"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "a\n```\nl1\n    l2\n```\nb",
+            "a\n> quoted\nb",
+            "a\n- one\n- two\nb",
+            "a\n  1. one\nb",
+        ],
+        ids=["fence", "quote", "bullet-list", "indented-ordered-list"],
+    )
+    def test_content_with_a_block_keeps_its_lines(self, text: str) -> None:
+        """Keep the structure of a code fence, a quote or a list inside the content."""
+        tags = {"u": TagDef(template="[{content}](u)", single_line=True)}
+        nodes = (TagNode("u", None, (TextNode(text, 3),), position=0),)
+        assert transform(nodes, tags) == f"[{text}](u)"
+
+    def test_default_is_off(self) -> None:
+        """Leave existing templates as they were: ``single_line`` defaults to off."""
+        tags = {"u": TagDef(template="[{content}](u)")}
+        nodes = (TagNode("u", None, (TextNode("a\nb", 3),), position=0),)
+        assert transform(nodes, tags) == "[a\nb](u)"
+
+
 class TestDistribute:
     """Test ``distribute`` marker distribution across block boundaries."""
 
@@ -1300,6 +1351,168 @@ class TestDistribute:
         nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
         expected = "**text**\n- **item**\n\n**para**"
         assert transform(nodes, tags) == expected
+
+
+class TestEdgeWhitespace:
+    """Keep a distributed tag's edge whitespace outside its markers."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(" x ", "**x** ", id="both-edges"),
+            pytest.param(" x", "**x**", id="leading"),
+            pytest.param("x ", "**x** ", id="trailing"),
+            pytest.param("x", "**x**", id="none"),
+            pytest.param("  \t x \t ", "**x** ", id="whitespace-run"),
+            pytest.param("\u00a0x\u00a0", "**x** ", id="no-break-space"),
+            pytest.param(" a  b ", "**a  b** ", id="inner-whitespace-kept"),
+            pytest.param("    x", "**x**", id="four-spaces-are-not-code"),
+        ],
+    )
+    def test_edge_whitespace_moves_outside_the_markers(
+        self, text: str, expected: str
+    ) -> None:
+        """Mark up only the text, with each edge reduced to one space outside."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode(text, 3),), position=0),)
+        assert transform(nodes, tags) == expected
+
+    def test_each_line_keeps_its_edge_whitespace_outside(self) -> None:
+        """Mark up the text of every line, and leave the blank line between blocks."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode(" a \n b \n\n c ", 3),), position=0),)
+        assert transform(nodes, tags) == "**a**\n**b**\n\n**c** "
+
+    def test_list_marker_stays_first_on_its_line(self) -> None:
+        """Move the whitespace after the marker, not before it."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        content = TextNode("- a \n- b ", 3)
+        nodes = (TagNode("b", None, (content,), position=0),)
+        assert transform(nodes, tags) == "- **a**\n- **b** "
+
+    def test_inline_template_gets_the_content_without_edge_spaces(self) -> None:
+        """Apply the inline template to the text and keep the spaces outside it."""
+        tags = {
+            "b": TagDef(
+                template="**{content}**",
+                template_inline="__{content}__",
+                distribute=True,
+            )
+        }
+        nodes = (
+            TextNode("a", 0),
+            TagNode("b", None, (TextNode(" x ", 4),), position=1),
+        )
+        assert transform(nodes, tags) == "a __x__ "
+
+    def test_attribute_in_the_template_stays_inside_the_spaces(self) -> None:
+        """Wrap the whole template, attribute included, in the edge spaces."""
+        tags = {"s": TagDef(template="{attr}: >!{content}!<", distribute=True)}
+        nodes = (TagNode("s", "Ann", (TextNode(" x ", 3),), position=0),)
+        assert transform(nodes, tags) == "Ann: >!x!< "
+
+    def test_template_without_distribute_keeps_the_content_as_is(self) -> None:
+        """Leave the whitespace inside the template when ``distribute`` is False."""
+        tags = {"b": TagDef(template="**{content}**")}
+        nodes = (TagNode("b", None, (TextNode(" x ", 3),), position=0),)
+        assert transform(nodes, tags) == "** x **"
+
+    def test_raw_content_is_kept_as_written(self) -> None:
+        """Keep the whitespace of a raw tag inside its template."""
+        tags = {"k": TagDef(template="`{content}`", raw=True, distribute=True)}
+        nodes = (TagNode("k", None, (TextNode("  a  ", 3),), position=0),)
+        assert transform(nodes, tags) == "`   a   `"
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("   ", "**   **", id="spaces"),
+            pytest.param(" \n ", "** **\n** **", id="two-blank-lines"),
+            pytest.param("a\n \nb", "**a**\n** **\n**b**", id="blank-line-between"),
+            pytest.param("a\n\n  ", "**a**\n\n**  **", id="blank-paragraph-last"),
+        ],
+    )
+    def test_whitespace_only_content_renders_as_before(
+        self, text: str, expected: str
+    ) -> None:
+        """Wrap content that has no text, or a line that has none, unchanged."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode(text, 3),), position=0),)
+        assert transform(nodes, tags) == expected
+
+    def test_whitespace_only_content_keeps_the_attribute(self) -> None:
+        """Print an attribute outside the content even when the content is blank."""
+        tags = {
+            "s": TagDef(template_with_attr="{attr}: >!{content}!<", distribute=True)
+        }
+        nodes = (TagNode("s", "Ann", (TextNode("   ", 3),), position=0),)
+        assert transform(nodes, tags) == "Ann: >!   !<"
+
+    def test_whitespace_only_content_of_an_unknown_tag_still_raises(self) -> None:
+        """Raise for a tag without a template, whatever its content."""
+        tags = {
+            "s": TagDef(template_with_attr="{attr}: >!{content}!<", distribute=True)
+        }
+        nodes = (TagNode("s", None, (TextNode("   ", 3),), position=0),)
+        with pytest.raises(UnknownTagError):
+            transform(nodes, tags, unknown_tags="error")
+
+
+class TestEdgeWhitespaceLimits:
+    """Leave edge whitespace alone where moving it would do harm."""
+
+    @pytest.mark.parametrize(
+        ("before", "expected"),
+        [
+            pytest.param("   ", "   **x**", id="indent-of-three"),
+            pytest.param("a ", "a **x**", id="after-a-space"),
+            pytest.param("a\n", "a\n**x**", id="after-a-line-break"),
+            pytest.param("a", "a **x**", id="after-text"),
+        ],
+    )
+    def test_leading_space_is_not_added_to_whitespace_before_the_tag(
+        self, before: str, expected: str
+    ) -> None:
+        """Add no space where the text already ends in whitespace or starts a line."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (
+            TextNode(before, 0),
+            TagNode("b", None, (TextNode(" x", 9),), position=len(before)),
+        )
+        assert transform(nodes, tags) == expected
+
+    def test_backslash_before_trailing_space_does_not_escape_the_delimiter(
+        self,
+    ) -> None:
+        """Keep the space after a backslash inside the template, as before."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("a\\ ", 3),), position=0),)
+        assert transform(nodes, tags) == "**a\\ **"
+
+    def test_even_run_of_backslashes_leaves_the_delimiter_free(self) -> None:
+        """Move the space as usual when the backslashes escape each other."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (TagNode("b", None, (TextNode("a\\\\ ", 3),), position=0),)
+        assert transform(nodes, tags) == "**a\\\\** "
+
+    def test_content_prefix_makes_the_output_a_block_without_edge_spaces(self) -> None:
+        """Leave the edge spaces inside a block quote's content."""
+        tags = {"q": TagDef(template="{content}", content_prefix="> ", distribute=True)}
+        nodes = (TagNode("q", None, (TextNode(" x ", 3),), position=0),)
+        assert transform(nodes, tags).startswith(">")
+
+    def test_unknown_distributed_tag_keeps_its_spacing(self) -> None:
+        """Pass an untemplated tag through with its content as typed."""
+        tags = {"s": TagDef(template_with_attr="{attr}: {content}", distribute=True)}
+        nodes = (TagNode("s", None, (TextNode(" x ", 3),), position=0),)
+        assert transform(nodes, tags) == "[s] x [/s]"
+
+    def test_unknown_distributed_tag_still_raises_with_text(self) -> None:
+        """Raise for an untemplated tag whose content has text."""
+        tags = {"s": TagDef(template_with_attr="{attr}: {content}", distribute=True)}
+        nodes = (TagNode("s", None, (TextNode(" x ", 3),), position=0),)
+        with pytest.raises(UnknownTagError):
+            transform(nodes, tags, unknown_tags="error")
 
 
 class TestTagDefRawField:

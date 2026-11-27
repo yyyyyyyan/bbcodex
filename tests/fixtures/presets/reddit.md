@@ -103,3 +103,39 @@ more text
   > b
 
 - two
+
+**spaced** x
+
+*spaced*  and ~~struck~~
+
+** **between
+
+**one** **two**
+
+**four spaces**
+
+**     **only spaces
+
+ marked text
+
+[first line second line](http://example.com)
+
+[one **two**](http://example.com)
+
+mail
+
+me
+
+[a
+
+```
+l1
+    l2
+```b](http://example.com)
+[a
+> q
+
+b](http://example.com)
+[a- one
+- two
+b](http://example.com)

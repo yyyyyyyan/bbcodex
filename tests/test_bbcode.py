@@ -934,10 +934,7 @@ class TestDeepNesting:
         """
         assert_scales_linearly(build, getattr(bb, operation), small=small, large=large)
 
-    @pytest.mark.parametrize(
-        ("operation", "max_ratio"),
-        [("convert", 12.0), ("validate", 1.6), ("fix", 1.6)],
-    )
+    @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
     @pytest.mark.parametrize(
         "build",
         [
@@ -959,22 +956,17 @@ class TestDeepNesting:
         self,
         bb: BBCode,
         operation: str,
-        max_ratio: float,
         build: Callable[[int], str],
     ) -> None:
         """Take about as long on tags 100 levels deep as on tags 10 levels deep.
 
         The depth stops growing at the cap, so the size check cannot see
-        work per tag that scans the open tags. Every input has the same
-        number of tags at both depths. ``convert`` is allowed more because
-        each level of nesting renders the whole content again.
+        work per tag that scans the open tags, or that scans the content
+        once per level of nesting. Every input has the same number of tags
+        at both depths.
         """
         assert_cost_independent_of_depth(
-            build,
-            getattr(bb, operation),
-            shallow=10,
-            deep=MAX_NESTING_DEPTH,
-            max_ratio=max_ratio,
+            build, getattr(bb, operation), shallow=10, deep=MAX_NESTING_DEPTH
         )
 
     def test_convert_100k_nesting_completes(self, bb: BBCode) -> None:

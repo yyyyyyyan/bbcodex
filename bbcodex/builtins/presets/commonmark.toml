@@ -21,6 +21,7 @@ distribute = true
 [roles.link]
 template = "[{content}]({attr|url})"
 template_no_attr = "<{text|url}>"
+single_line = true
 
 [roles.image]
 template = "![image]({text|image})"
@@ -100,6 +101,7 @@ content_prefix = "> "
 [roles.email]
 template = "[{content}](mailto:{attr|url})"
 template_no_attr = "[{content}](mailto:{text|url})"
+single_line = true
 
 # Preformatted
 [roles.preformatted]

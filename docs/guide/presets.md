@@ -62,7 +62,7 @@ The CLI uses the first of these that is set:
 
 ## Roles
 
-Every built-in preset defines these 24 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `content_prefix` or `distribute`. The full definitions are in the preset files in `bbcodex/builtins/presets/`; `bbcodex profiles show` previews only each role's main template.
+Every built-in preset defines these 24 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `content_prefix`, `distribute` or `single_line`. The full definitions are in the preset files in `bbcodex/builtins/presets/`; `bbcodex profiles show` previews only each role's main template.
 
 | Role | Tags in `common` | `commonmark` template |
 |---|---|---|
@@ -148,7 +148,7 @@ template = "~~{content}~~"
 distribute = true
 ```
 
-A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix` and `distribute`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field it still needs. The `github` `note` role sets no `template_inline`, so it doesn't keep the inline form of the `commonmark` `note`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile. Presets are built-in only.
+A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute` and `single_line`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field it still needs. The `github` `note` role sets no `template_inline`, so it doesn't keep the inline form of the `commonmark` `note`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile. Presets are built-in only.
 
 ## Presets and profiles
 

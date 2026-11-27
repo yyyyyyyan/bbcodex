@@ -41,6 +41,7 @@ _CONTAINER_MARKERS_RE = re.compile(
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
 _BLOCK_SEPARATOR = "\n\n"
+_EDGE_WHITESPACE = " \t\u00a0"
 _URL_OPENERS = frozenset("(<\"'=\n\t ")
 _TAB_WIDTH = 4
 MIN_FENCE_LENGTH = 3
@@ -55,6 +56,9 @@ LIST_MARKER_PATTERN = rf"[ ]*{_LIST_MARKER}"
 
 _LIST_ITEM_START_RE = re.compile(rf"({LIST_MARKER_PATTERN})")
 _FENCE_RUN_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
+_BLOCK_LINE_RE = re.compile(
+    rf"^(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{_FENCE_RUN_RE.pattern}))", re.MULTILINE
+)
 _FENCE_START_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
 _TEMPLATE_FENCE_RE = re.compile(
     rf"^(?P<indent>(?:[ ]*(?:>[ ]?|{_LIST_MARKER}))*[ ]*)"
@@ -117,6 +121,14 @@ class TagDef:
     :param distribute: When ``True``, apply the template to each line of
         multi-line content independently, since every line becomes its own
         paragraph in the output. Takes priority over ``template_block``.
+        The template also hugs its content: leading and trailing whitespace
+        moves outside it, as one space, because delimiters such as ``**``
+        do not open or close next to whitespace.
+    :param single_line: When ``True``, join the lines of ``{content}`` with
+        single spaces, for markup such as a link's text that cannot span
+        paragraphs. Content that holds a block (a fence, a quote or a list
+        item) keeps its lines. The lines are joined before ``template_block``
+        and ``distribute`` look for a line break, so those do not apply.
     :param raw: When ``True``, the tag's content is not parsed as BBCode.
         When the template puts ``{content}`` on its own lines, as a fence
         does, one newline after the opening tag and one before the
@@ -145,6 +157,7 @@ class TagDef:
     self_closing: bool = False
     content_prefix: str | None = None
     distribute: bool = False
+    single_line: bool = False
     raw: bool = False
     role: str | None = None
 
@@ -517,7 +530,7 @@ def transform(
     :returns: The rendered Markdown text.
     """
     budget = _OutputBudget(max_output)
-    stack = [_Frame(iter(nodes), [], [], None, is_inline=False)]
+    stack = [_Frame(iter(nodes), [], [], None, previous="")]
     while True:
         frame = stack[-1]
         node = next(frame.children, None)
@@ -529,7 +542,12 @@ def transform(
             text = "".join(frame.text_parts)
             budget.used -= len(content)
             result = _render_tag(
-                frame.tag, content, text, tags, budget, is_inline=frame.is_inline
+                frame.tag,
+                content,
+                text,
+                tags,
+                budget,
+                previous=frame.previous,
             )
             if result is None:
                 rendered = _handle_unknown(frame.tag, content, unknown_tags)
@@ -551,8 +569,8 @@ def transform(
                 frame.parts.append(node.text)
                 frame.text_parts.append(node.text)
         else:
-            is_inline = _last_char(frame.parts) not in ("", "\n")
-            stack.append(_Frame(iter(node.children), [], [], node, is_inline=is_inline))
+            previous = _last_char(frame.parts)
+            stack.append(_Frame(iter(node.children), [], [], node, previous=previous))
 
 
 class _OutputBudget:
@@ -599,14 +617,15 @@ class _Frame:
         markup.
     :param tag: The tag whose children this level renders, or ``None``
         for the top level.
-    :param is_inline: Whether ``tag`` appears in inline context.
+    :param previous: The last character rendered before ``tag``, or ``""``
+        when ``tag`` comes first.
     """
 
     children: Iterator[Node]
     parts: list[str]
     text_parts: list[str]
     tag: TagNode | None
-    is_inline: bool
+    previous: str
 
 
 def _current_line(parts: list[str]) -> str:
@@ -668,7 +687,51 @@ def _render_tag(
     tags: dict[str, TagDef],
     budget: _OutputBudget,
     *,
-    is_inline: bool = False,
+    previous: str = "",
+) -> tuple[str, str] | None:
+    """Render a tag, keeping a distributed template's edge whitespace outside it.
+
+    :param node: The tag node to render.
+    :param content: The rendered Markdown of the node's children.
+    :param text: The text of the node's children, without markup.
+    :param tags: Tag definitions.
+    :param budget: Checked against an upper bound of each string before it
+        is built.
+    :param previous: The last character rendered before the tag, or ``""``.
+        The tag is inline unless this is empty or a line break, and a space
+        moved out of the content is dropped after whitespace.
+    :returns: The rendered Markdown and the text that the tag adds to its
+        parent's ``{text}``, or ``None`` when the tag is unknown.
+    """
+    tag_def = tags.get(node.name)
+    is_inline = previous not in ("", "\n")
+    if (
+        tag_def is None
+        or not tag_def.distribute
+        or tag_def.raw
+        or tag_def.content_prefix is not None
+        or not content.strip()
+    ):
+        return _render_template(node, content, text, tags, budget, is_inline=is_inline)
+    lead, stripped, trail = _split_edges(content)
+    if not previous.strip():
+        lead = ""
+    rendered = _render_template(node, stripped, text, tags, budget, is_inline=is_inline)
+    if rendered is None:
+        return None
+    markdown, parent_text = rendered
+    budget.check(len(markdown) + len(lead) + len(trail))
+    return lead + markdown + trail, parent_text
+
+
+def _render_template(
+    node: TagNode,
+    content: str,
+    text: str,
+    tags: dict[str, TagDef],
+    budget: _OutputBudget,
+    *,
+    is_inline: bool,
 ) -> tuple[str, str] | None:
     """Render a single tag node into Markdown and into its parent's text.
 
@@ -686,6 +749,7 @@ def _render_tag(
     tag_def = tags.get(node.name)
     if tag_def is None:
         return None
+    content = _join_lines(tag_def, content)
     chosen = _choose_template(tag_def, node.attr, content, is_inline=is_inline)
     if chosen is None:
         return None
@@ -761,6 +825,13 @@ def _render_distributed(
     return _with_text(base, rendered, text)
 
 
+def _join_lines(tag_def: TagDef, content: str) -> str:
+    """Join the lines of a ``single_line`` tag's content, unless it holds a block."""
+    if not tag_def.single_line or _BLOCK_LINE_RE.search(content):
+        return content
+    return _single_line(content)
+
+
 def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
     """Lengthen the template's code fences past any run of their character."""
     scanned = content
@@ -829,6 +900,40 @@ def _with_text(template: str, rendered: str, text: str) -> tuple[str, str]:
     return rendered, rendered
 
 
+def _split_edges(content: str) -> tuple[str, str, str]:
+    """Split content that has text into its edge spaces and the text.
+
+    CommonMark does not open emphasis before whitespace or close it after
+    whitespace, so ``** x **`` is not bold. Each edge comes back as one
+    space, since a run of four could make an indented code block. Spaces
+    after an odd run of backslashes stay in the text, because a backslash
+    would otherwise escape the closing delimiter. An edge that borders a
+    line break is left as it is.
+    """
+    body = content.lstrip(_EDGE_WHITESPACE)
+    lead = " " if body != content else ""
+    if body.startswith("\n"):
+        body, lead = content, ""
+    text = body.rstrip(_EDGE_WHITESPACE)
+    trail = " " if text != body else ""
+    if text.endswith("\n"):
+        text, trail = body, ""
+    if (len(text) - len(text.rstrip("\\"))) % 2:
+        return lead, body, ""
+    return lead, text, trail
+
+
+def _hug_line(template: str, line: str, attr: str | None) -> str:
+    """Apply a template to one line without the line's edge spaces.
+
+    The spaces would sit at the start or end of a line, where they change
+    nothing, so only the text is marked up. A line with no text is kept.
+    """
+    text = _split_edges(line)[1] if line.strip() else line
+    lengthened = _lengthen_delimiters(template, text, attr)
+    return _substitute(lengthened, text, "", attr)
+
+
 def _distribute_across_lines(
     template: str,
     content: str,
@@ -855,12 +960,9 @@ def _distribute_across_lines(
         m = list_marker_re.match(line)
         if m:
             marker = m.group(1)
-            rest = line[m.end() :]
-            lengthened = _lengthen_delimiters(template, rest, attr)
-            result.append(marker + _substitute(lengthened, rest, "", attr))
+            result.append(marker + _hug_line(template, line[m.end() :], attr))
         else:
-            lengthened = _lengthen_delimiters(template, line, attr)
-            result.append(_substitute(lengthened, line, "", attr))
+            result.append(_hug_line(template, line, attr))
     return "\n".join(result)
 
 
@@ -883,11 +985,7 @@ def _distribute_across_paragraphs(
     """
     blocks = [block for block in re.split(r"\n\n+", content) if block]
     return "\n\n".join(
-        "\n".join(
-            _substitute(_lengthen_delimiters(template, line, attr), line, "", attr)
-            for line in block.split("\n")
-            if line
-        )
+        "\n".join(_hug_line(template, line, attr) for line in block.split("\n") if line)
         for block in blocks
     )
 
@@ -940,7 +1038,13 @@ def _apply_prefix(content: str, prefix: str) -> str:
 def _lengthen_delimiters(
     template: str, content: str, attr: str | None, text: str = ""
 ) -> str:
-    """Lengthen fences and code spans past every value, before filling and bounding."""
+    """Lengthen fences and code spans past every value, before filling and bounding.
+
+    A template with no backtick or tilde has none, and its content is not
+    scanned: each level of nesting would otherwise scan all of it again.
+    """
+    if "`" not in template and "~" not in template:
+        return template
     has_text = _placeholder_uses(template, "text")
     scanned = f"{content}\n{_single_line(text)}" if has_text else content
     return _lengthen_code_spans(_lengthen_fences(template, scanned, attr), content)

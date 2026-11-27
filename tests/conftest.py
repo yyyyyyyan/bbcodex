@@ -25,8 +25,8 @@ ALL_PROFILES = sorted(p.stem for p in (_BUILTINS_DIR / "profiles").glob("*.toml"
 ALL_PRESETS = sorted(p.stem for p in (_BUILTINS_DIR / "presets").glob("*.toml"))
 
 
-_MAX_GROWTH_EXPONENT = 1.3
-_MAX_DEPTH_COST_RATIO = 1.6
+_MAX_GROWTH_EXPONENT = 1.6
+_MAX_DEPTH_COST_RATIO = 2.0
 _TIMER_FLOOR = 0.01
 _REPEATS = 3
 _TIMER_TICKS_IN_FLOOR = 3

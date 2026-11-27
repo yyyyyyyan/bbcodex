@@ -13,6 +13,7 @@ distribute = true
 # Obsidian highlight syntax
 [roles.highlight]
 template = "=={content}=="
+distribute = true
 
 # Obsidian callout-based spoiler (collapsed by default).
 # content_prefix ensures multiline content stays inside the blockquote.
