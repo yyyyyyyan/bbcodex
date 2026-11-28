@@ -221,6 +221,21 @@ class TestDefaults:
         assert bb.convert("[s]struck[/s]") == "~~struck~~"
 
 
+class TestSubclass:
+    """Test a plain subclass of ``BBCode``."""
+
+    def test_subclass_constructs_and_converts(self) -> None:
+        """A subclass that extends ``__init__`` keeps its attribute and converts."""
+
+        class Forum(BBCode):
+            def __init__(self, name: str) -> None:
+                super().__init__(profile="phpbb")
+                self.name = name
+
+        forum = Forum("board")
+        assert (forum.name, forum.convert("[b]x[/b]")) == ("board", "**x**")
+
+
 class TestProfileLoading:
     """Test loading different profiles."""
 

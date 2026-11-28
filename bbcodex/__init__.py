@@ -101,49 +101,56 @@ megabytes at most.
 
 @dataclass(frozen=True, slots=True)
 class _ResolvedConfig:
-    """Store fully resolved, immutable configuration for a BBCode instance.
+    """Store the resolved configuration of a ``BBCode`` instance.
 
-    :param tags: Immutable mapping of tag name to tag definition.
-    :param self_closing_tags: Set of tag names that are self-closing.
-    :param raw_tags: Set of tag names whose content is not parsed as BBCode.
+    The tag sets derive from ``tags``, so build them with ``with_tags``.
+
     :param unknown_tags: How to handle unknown tags.
-    :param tags_dict: Cached plain dict view of tags for internal use.
-    :param self_closing_set: Cached plain set view of self-closing tags
-        for internal use.
-    :param raw_set: Cached plain set view of raw tags for internal use.
-    :param known_set: The names of the tags that structure the text, or
-        ``None`` if every tag does. Set only when ``unknown_tags`` is
-        ``passthrough``, where any other tag is text, written as it is.
     :param preset: Name of the active preset.
     :param roles: Role definitions of the active preset, used to bind
-        tags added later through ``with_tags()``.
+        tags added later through ``BBCode.with_tags()``.
     :param max_output_ratio: Output characters allowed per input character.
     :param syntax: The flavor extensions of the active preset.
     :param escape: Whether ``convert`` escapes plain text.
+    :param tags: Tag definitions, with every role bound.
+    :param self_closing_tags: Names of the self-closing tags.
+    :param raw_tags: Names of the tags whose content is not parsed as BBCode.
+    :param known_tags: The names of the tags that structure the text, or
+        ``None`` if every tag does. Set only when ``unknown_tags`` is
+        ``passthrough``, where any other tag is text, written as it is. A
+        tag defined only by a regex pattern is rewritten before the text is
+        parsed, so it is not one of them.
     """
 
-    tags: MappingProxyType[str, TagDef]
-    self_closing_tags: frozenset[str]
-    raw_tags: frozenset[str]
     unknown_tags: UnknownTagStrategy
-    tags_dict: dict[str, TagDef]
-    self_closing_set: set[str]
-    raw_set: set[str]
-    known_set: set[str] | None
     preset: str
-    roles: MappingProxyType[str, TagDef]
+    roles: dict[str, TagDef]
     max_output_ratio: float
     syntax: frozenset[str]
     escape: bool
+    tags: dict[str, TagDef] = dataclasses.field(default_factory=dict)
+    self_closing_tags: set[str] = dataclasses.field(default_factory=set)
+    raw_tags: set[str] = dataclasses.field(default_factory=set)
+    known_tags: set[str] | None = None
+
+    def with_tags(self, tags: dict[str, TagDef]) -> _ResolvedConfig:
+        """Return a copy that uses ``tags``, with the tag sets derived from them."""
+        defs = tags.items()
+        return dataclasses.replace(
+            self,
+            tags=tags,
+            self_closing_tags={name for name, tag in defs if tag.self_closing},
+            raw_tags={name for name, tag in defs if tag.raw},
+            known_tags=(
+                {name for name, tag in defs if tag.pattern is None}
+                if self.unknown_tags == "passthrough"
+                else None
+            ),
+        )
 
 
 def _check_output_ratio(ratio: object) -> None:
-    """Reject a ``max_output_ratio`` that would remove or invert the limit.
-
-    :param ratio: The value passed as ``max_output_ratio``.
-    :raises TypeError: If ``ratio`` is not an ``int`` or ``float``.
-    :raises ValueError: If ``ratio`` is not positive and finite.
-    """
+    """Reject a ``max_output_ratio`` that would remove or invert the limit."""
     if isinstance(ratio, bool) or not isinstance(ratio, int | float):
         msg = f"max_output_ratio must be a number, not {type(ratio).__name__}"
         raise TypeError(msg)
@@ -176,20 +183,8 @@ def _output_limit(ratio: float, input_size: int) -> int:
     return max(MIN_OUTPUT_LIMIT, math.ceil(allowed))
 
 
-def _merge_tags(*layers: dict[str, TagDef]) -> dict[str, TagDef]:
-    r"""Merge multiple tag dictionaries with last-writer-wins semantics.
-
-    :param \*layers: Tag dictionaries in priority order (last wins).
-    :returns: Merged tag dictionary.
-    """
-    merged: dict[str, TagDef] = {}
-    for layer in layers:
-        merged.update(layer)
-    return merged
-
-
 def _bind_roles(
-    tags: dict[str, TagDef], roles: MappingProxyType[str, TagDef], preset: str
+    tags: dict[str, TagDef], roles: dict[str, TagDef], preset: str
 ) -> dict[str, TagDef]:
     """Replace each role-mode tag with the preset's definition of its role.
 
@@ -220,43 +215,6 @@ def _bind_roles(
             self_closing=tag_def.self_closing or role_def.self_closing,
         )
     return bound
-
-
-def _compute_self_closing(tags: dict[str, TagDef]) -> frozenset[str]:
-    """Compute the set of self-closing tag names from tag definitions.
-
-    :param tags: Tag definitions to scan.
-    :returns: Frozen set of self-closing tag names.
-    """
-    return frozenset(name for name, tag_def in tags.items() if tag_def.self_closing)
-
-
-def _compute_raw_tags(tags: dict[str, TagDef]) -> frozenset[str]:
-    """Compute the set of raw tag names from tag definitions.
-
-    :param tags: Tag definitions to scan.
-    :returns: Frozen set of raw tag names.
-    """
-    return frozenset(name for name, tag_def in tags.items() if tag_def.raw)
-
-
-def _compute_known_tags(
-    tags: dict[str, TagDef], unknown_tags: UnknownTagStrategy
-) -> set[str] | None:
-    """Compute the names of the tags that structure the text, if only they do.
-
-    A tag defined only by a regex pattern is rewritten before the text is
-    parsed, so it is not a tag of the parser.
-
-    :param tags: Tag definitions to scan.
-    :param unknown_tags: How unknown tags are handled.
-    :returns: The names of the tags with a template or a role, or ``None``
-        when an unknown tag has to be parsed because it is stripped or
-        reported.
-    """
-    if unknown_tags != "passthrough":
-        return None
-    return {name for name, tag_def in tags.items() if tag_def.pattern is None}
 
 
 class BBCode:
@@ -320,42 +278,26 @@ class BBCode:
             "common" if profile is None else profile, resolved_dirs
         )
 
-        preset_name = preset
-        if preset_name is None:
-            preset_name = resolved_profile.default_preset
-        if preset_name is None:
-            preset_name = "gfm"
-        flavor = resolve_preset(preset_name)
-        roles = MappingProxyType(flavor.roles)
-
-        merged = _bind_roles(
-            _merge_tags(dict(resolved_profile.tags), extra_tags or {}),
-            roles,
-            preset_name,
-        )
-
-        effective_unknown = (
-            unknown_tags if unknown_tags is not None else resolved_profile.unknown_tags
-        )
-
-        self_closing = _compute_self_closing(merged)
-        raw = _compute_raw_tags(merged)
+        if preset is None:
+            preset = resolved_profile.default_preset
+        if preset is None:
+            preset = "gfm"
+        flavor = resolve_preset(preset)
         config = _ResolvedConfig(
-            tags=MappingProxyType(merged),
-            self_closing_tags=self_closing,
-            raw_tags=raw,
-            unknown_tags=effective_unknown,
-            tags_dict=merged,
-            self_closing_set=set(self_closing),
-            raw_set=set(raw),
-            known_set=_compute_known_tags(merged, effective_unknown),
-            preset=preset_name,
-            roles=roles,
+            unknown_tags=(
+                resolved_profile.unknown_tags if unknown_tags is None else unknown_tags
+            ),
+            preset=preset,
+            roles=flavor.roles,
             max_output_ratio=max_output_ratio,
             syntax=flavor.syntax,
             escape=escape,
         )
-        object.__setattr__(self, "_config", config)
+        self._config = config.with_tags(
+            _bind_roles(
+                {**resolved_profile.tags, **(extra_tags or {})}, flavor.roles, preset
+            )
+        )
 
     def with_tags(
         self, tags: dict[str, TagDef] | None = None, /, **kw_tags: TagDef
@@ -379,33 +321,11 @@ class BBCode:
             names must be valid Python identifiers).
         :returns: A new ``BBCode`` instance with the merged tags.
         """
-        all_tags = dict(tags) if tags is not None else {}
-        all_tags.update(kw_tags)
-        merged = _merge_tags(
-            dict(self._config.tags),
-            _bind_roles(all_tags, self._config.roles, self._config.preset),
-        )
-        self_closing = _compute_self_closing(merged)
-        raw = _compute_raw_tags(merged)
-
-        config = _ResolvedConfig(
-            tags=MappingProxyType(merged),
-            self_closing_tags=self_closing,
-            raw_tags=raw,
-            unknown_tags=self._config.unknown_tags,
-            tags_dict=merged,
-            self_closing_set=set(self_closing),
-            raw_set=set(raw),
-            known_set=_compute_known_tags(merged, self._config.unknown_tags),
-            preset=self._config.preset,
-            roles=self._config.roles,
-            max_output_ratio=self._config.max_output_ratio,
-            syntax=self._config.syntax,
-            escape=self._config.escape,
-        )
-        new_instance = object.__new__(BBCode)
-        object.__setattr__(new_instance, "_config", config)
-        return new_instance
+        config = self._config
+        added = _bind_roles({**(tags or {}), **kw_tags}, config.roles, config.preset)
+        new: BBCode = object.__new__(BBCode)
+        new._config = config.with_tags({**config.tags, **added})
+        return new
 
     def convert(self, text: str) -> str:
         """Convert BBCode text to Markdown.
@@ -448,21 +368,21 @@ class BBCode:
             text = strip_markers(text)
         limit = _output_limit(self._config.max_output_ratio, len(text))
         had_trailing_newline = text.endswith("\n")
-        text = apply_regex_tags(text, self._config.tags_dict, protect_output=escape)
+        text = apply_regex_tags(text, self._config.tags, protect_output=escape)
         if len(text) > limit:
             raise OutputTooLargeError(limit)
         nodes = parse(
             text,
-            self._config.self_closing_set,
-            raw_tags=self._config.raw_set,
+            self._config.self_closing_tags,
+            raw_tags=self._config.raw_tags,
             repair=Repair.REOPEN,
-            known_tags=self._config.known_set,
+            known_tags=self._config.known_tags,
         )
-        if text.endswith("\n") and _ends_in_raw_tag(nodes, self._config.raw_set):
+        if text.endswith("\n") and _ends_in_raw_tag(nodes, self._config.raw_tags):
             had_trailing_newline = False
         result = transform(
             nodes,
-            self._config.tags_dict,
+            self._config.tags,
             self._config.unknown_tags,
             max_output=limit,
             syntax=self._config.syntax,
@@ -506,11 +426,11 @@ class BBCode:
 
         return _validator_validate(
             text,
-            self._config.tags_dict,
-            self._config.self_closing_set,
+            self._config.tags,
+            self._config.self_closing_tags,
             validator_strategy,
-            raw_tags=self._config.raw_set,
-            known_tags=self._config.known_set,
+            raw_tags=self._config.raw_tags,
+            known_tags=self._config.known_tags,
         )
 
     def fix(self, text: str) -> str:
@@ -546,9 +466,9 @@ class BBCode:
         text, saved, fillers = self._mask_regex_tags(text)
         fixed = _validator_fix(
             text,
-            self._config.self_closing_set,
-            raw_tags=self._config.raw_set,
-            known_tags=self._config.known_set,
+            self._config.self_closing_tags,
+            raw_tags=self._config.raw_tags,
+            known_tags=self._config.known_tags,
         )
         return restore_regex_tags(fixed, saved, fillers)
 
@@ -556,9 +476,9 @@ class BBCode:
         """Hide the text that regex tags match, for ``validate`` and ``fix``."""
         return mask_regex_tags(
             text,
-            self._config.tags_dict,
-            self._config.raw_set,
-            self._config.self_closing_set,
+            self._config.tags,
+            self._config.raw_tags,
+            self._config.self_closing_tags,
         )
 
     @property
@@ -568,4 +488,4 @@ class BBCode:
         Role-mode tags appear already bound: each carries the active
         preset's rendering for its role.
         """
-        return self._config.tags
+        return MappingProxyType(self._config.tags)

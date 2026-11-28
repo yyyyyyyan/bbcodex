@@ -30,22 +30,23 @@ def emit_bbcode(nodes: tuple[Node, ...]) -> str:
         if node is None:
             stack.pop()
             if parent is not None:
-                parts.append(f"[/{parent.name}]")
+                parts.append(close_tag(parent))
         elif isinstance(node, TextNode):
             parts.append(node.text)
         else:
-            parts.append(_open_tag(node))
+            parts.append(open_tag(node))
             if not node.self_closing:
                 stack.append((iter(node.children), node))
     return "".join(parts)
 
 
-def _open_tag(node: TagNode) -> str:
-    """Emit the opening tag of a tag node.
-
-    :param node: The tag node.
-    :returns: ``[name]`` or ``[name=attr]``.
-    """
+def open_tag(node: TagNode) -> str:
+    """Return the opening tag of a tag node: ``[name]`` or ``[name=attr]``."""
     if node.attr is not None:
         return f"[{node.name}={node.attr}]"
     return f"[{node.name}]"
+
+
+def close_tag(node: TagNode) -> str:
+    """Return the closing tag of a tag node: ``[/name]``."""
+    return f"[/{node.name}]"

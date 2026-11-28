@@ -121,15 +121,11 @@ def _check_unknown_tags(
     tags: dict[str, TagDef],
     issues: list[ValidationIssue],
 ) -> None:
-    """Walk the AST and report tags not in the known tag set.
+    """Append an issue to ``issues`` for each tag that has no definition.
 
     The walk uses an explicit stack, so deeply nested input does not
-    exhaust Python's recursion limit. Issues are appended in walk order;
-    the caller sorts them by position.
-
-    :param nodes: The AST nodes to check.
-    :param tags: Known tag definitions (keys are tag names).
-    :param issues: The issues list to append to (mutated in place).
+    exhaust Python's recursion limit. Issues come in walk order; the caller
+    sorts them by position.
     """
     stack = list(nodes)
     while stack:
