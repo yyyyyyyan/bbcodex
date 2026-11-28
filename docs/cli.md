@@ -106,9 +106,9 @@ bbcodex validate -v broken.bbcode
 ```
 
 ```text
-✗ broken.bbcode:1  Unclosed tag
+✗ broken.bbcode:1  Unclosed tag [quote]
   [quote]See [b]this
-✗ broken.bbcode:1  Unclosed tag
+✗ broken.bbcode:1  Unclosed tag [b]
   [quote]See [b]this
 
 2 issues found

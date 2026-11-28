@@ -278,6 +278,26 @@ class TestValidate:
         result = runner.invoke(app, ["validate"], input="[b]hello[/b]")
         assert result.exit_code == 0
 
+    @pytest.mark.parametrize(
+        ("source", "lines"),
+        [
+            ("[quote]See [b]this[/b]", ["✗ <stdin>:1  Unclosed tag [quote]"]),
+            ("a [/i] b", ["✗ <stdin>:1  Orphan closing tag [i]"]),
+            (
+                "[quote]See [b]this",
+                [
+                    "✗ <stdin>:1  Unclosed tag [quote]",
+                    "✗ <stdin>:1  Unclosed tag [b]",
+                ],
+            ),
+        ],
+        ids=["unclosed", "orphan", "two-unclosed"],
+    )
+    def test_issue_names_its_tag(self, source: str, lines: list[str]) -> None:
+        """Name the tag after the message of each issue."""
+        result = runner.invoke(app, ["validate"], input=source)
+        assert result.output.splitlines()[: len(lines)] == lines
+
     def test_valid_input_shows_success(self) -> None:
         """Show success message for valid BBCode."""
         result = runner.invoke(app, ["validate"], input="[b]hello[/b]")

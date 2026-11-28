@@ -68,6 +68,7 @@ select = [
     "ERA",     # eradicate (commented-out code)
     "ANN0",    # annotations (ANN001-ANN009 range)
     "ANN2",    # annotations (ANN201-ANN299 range)
+    "ANN401",  # Any as an annotation
     "S",       # bandit (security)
     "BLE001",  # blind except
     "FBT",     # boolean trap

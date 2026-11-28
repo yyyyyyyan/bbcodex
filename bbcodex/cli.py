@@ -436,7 +436,7 @@ def validate(
                         ("\u2717 ", "red"),
                         (location, "dim"),
                         ("  ", ""),
-                        (issue.message, ""),
+                        (f"{issue.message} [{issue.tag}]", ""),
                     )
                 )
                 if verbose:

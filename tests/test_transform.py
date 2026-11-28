@@ -2550,9 +2550,15 @@ class TestTemplateFenceBacktracking:
         assert_scales_linearly(lambda n: n, run, small=12, large=20)
 
 
-def _escaped(nodes: tuple[Node, ...], tags: dict[str, TagDef], **kwargs: Any) -> str:
+def _escaped(
+    nodes: tuple[Node, ...],
+    tags: dict[str, TagDef],
+    *,
+    max_output: int | None = None,
+    syntax: frozenset[str] = frozenset(),
+) -> str:
     """Transform with escaping on, as ``BBCode.convert`` does."""
-    return transform(nodes, tags, escape=True, **kwargs)
+    return transform(nodes, tags, max_output=max_output, syntax=syntax, escape=True)
 
 
 class TestRegexProtection:

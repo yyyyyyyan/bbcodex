@@ -123,7 +123,7 @@ cat post.bbcode
 ```
 
 ```text
-✗ post.bbcode:1  Unclosed tag
+✗ post.bbcode:1  Unclosed tag [quote]
 
 1 issue found
 ✓ Fixed 1 issue
