@@ -2,12 +2,11 @@
 
 from __future__ import annotations
 
-import dataclasses
 import functools
 import importlib.resources
 import tomllib
 import unicodedata
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast, get_args
@@ -37,6 +36,8 @@ _WINDOWS_DEVICE_NAMES = frozenset(
 _TAGS_SECTION = "tags"
 _ROLES_SECTION = "roles"
 _SYNTAX_KEY = "syntax"
+_TAG_DEF_FIELDS = frozenset(f.name for f in fields(TagDef))
+_REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
 
 
 @dataclass(frozen=True, slots=True)
@@ -44,8 +45,6 @@ class ResolvedProfile:
     """Represent a fully resolved profile ready for use by the transform engine.
 
     :param tags: Immutable mapping of tag name to tag definition.
-    :param self_closing_tags: Set of tag names that are self-closing.
-    :param raw_tags: Set of tag names whose content is not parsed as BBCode.
     :param unknown_tags: How to handle unknown tags: ``passthrough``,
         ``strip``, or ``error``.
     :param default_preset: Preset to use when the caller names none
@@ -53,8 +52,6 @@ class ResolvedProfile:
     """
 
     tags: MappingProxyType[str, TagDef]
-    self_closing_tags: frozenset[str]
-    raw_tags: frozenset[str]
     unknown_tags: UnknownTagStrategy
     default_preset: str | None = None
 
@@ -94,12 +91,12 @@ def load_profile(
     :returns: The fully resolved profile.
     """
     if profile_dirs:
-        path = _find_profile_file(name, profile_dirs)
-        if path.parent != _builtin_profiles_path():
+        path = find_profile_file(name, profile_dirs)
+        if path.parent != builtin_profiles_path():
             with path.open("rb") as f:
                 profile_data = tomllib.load(f)
             return resolve_profile(profile_data, profile_dirs)
-    return _load_builtin_profile(_builtin_profiles_path(), name)
+    return _load_builtin_profile(builtin_profiles_path(), name)
 
 
 def load_preset(name: str) -> dict[str, TagDef]:
@@ -129,7 +126,7 @@ def resolve_preset(name: str) -> ResolvedPreset:
     """
     if not is_valid_name(name):
         raise InvalidNameError(name, "preset")
-    directory = _builtin_presets_path()
+    directory = builtin_presets_path()
     if not (directory / f"{name}.toml").is_file():
         raise PresetNotFoundError(name)
     roles, syntax = _load_builtin_preset(directory, name)
@@ -137,13 +134,7 @@ def resolve_preset(name: str) -> ResolvedPreset:
 
 
 def _syntax_of(name: str, data: dict[str, Any]) -> set[str]:
-    """Read one preset file's ``syntax`` list.
-
-    :param name: Preset or layer name, for the error message.
-    :param data: Parsed TOML content of the file.
-    :returns: The extension names it lists.
-    :raises ValueError: If a name is not in ``SYNTAX_EXTENSIONS``.
-    """
+    """Read a preset file's ``syntax`` list, and reject an unknown extension."""
     syntax = set(_validate_string_list(data, _SYNTAX_KEY))
     unknown = sorted(syntax - SYNTAX_EXTENSIONS)
     if unknown:
@@ -181,7 +172,7 @@ def resolve_profile(
     tags = _resolve_layers(
         profile_data,
         profile_dirs,
-        _builtin_profiles_path(),
+        builtin_profiles_path(),
         (),
         _TAGS_SECTION,
     )
@@ -191,19 +182,12 @@ def resolve_profile(
     for tag_name in exclude:
         tags.pop(tag_name, None)
 
-    self_closing = frozenset(
-        name for name, tag_def in tags.items() if tag_def.self_closing
-    )
-    raw = frozenset(name for name, tag_def in tags.items() if tag_def.raw)
-
     unknown_tags = _validate_unknown_tags(
         profile_data.get("unknown_tags", "passthrough")
     )
 
     return ResolvedProfile(
         tags=MappingProxyType(tags),
-        self_closing_tags=self_closing,
-        raw_tags=raw,
         unknown_tags=unknown_tags,
         default_preset=default_preset,
     )
@@ -244,7 +228,7 @@ def _load_builtin_preset(
     return MappingProxyType(roles), frozenset(syntax)
 
 
-def _find_profile_file(name: str, profile_dirs: list[Path]) -> Path:
+def find_profile_file(name: str, profile_dirs: list[Path]) -> Path:
     """Find a profile TOML file by name across search directories.
 
     Search ``profile_dirs`` in order, then built-in profiles as fallback.
@@ -253,7 +237,7 @@ def _find_profile_file(name: str, profile_dirs: list[Path]) -> Path:
     :param profile_dirs: Directories to search.
     :returns: Path to the profile TOML file.
     """
-    return _find_toml_file(name, profile_dirs, _builtin_profiles_path(), "profile")
+    return _find_toml_file(name, profile_dirs, builtin_profiles_path(), "profile")
 
 
 def is_valid_name(name: str) -> bool:
@@ -287,19 +271,11 @@ def _find_toml_file(
     builtin_fallback: Path | None,
     kind: str,
 ) -> Path:
-    """Find a TOML file by name across search directories.
+    """Find ``name.toml`` in the directories, then in the built-in one.
 
-    Reject a name that is not a plain name before it touches the file
-    system. The directories themselves are trusted: a symbolic link inside
-    one is followed, so a link can lead to a file outside it.
-
-    :param name: File stem (without ``.toml`` extension).
-    :param search_dirs: Directories to search, in priority order.
-    :param builtin_fallback: Optional built-in directory to search last.
-    :param kind: What the name identifies, for the error message.
-    :returns: Path to the TOML file.
-    :raises InvalidNameError: If ``name`` is not a plain name.
-    :raises ProfileNotFoundError: If not found in any directory.
+    The name must be a plain name, checked before the file system is
+    touched. A symbolic link inside a directory is followed. ``kind`` names
+    what the file is, in the ``InvalidNameError`` message.
     """
     if not is_valid_name(name):
         raise InvalidNameError(name, kind)
@@ -323,23 +299,14 @@ def _resolve_layers(
     section: str,
     syntax: set[str] | None = None,
 ) -> dict[str, TagDef]:
-    """Recursively resolve layers, merging definitions with last-writer-wins.
+    """Merge the definitions of the layers, a later layer over an earlier one.
 
-    The layers of a layer that is a built-in file are looked up among the
-    built-ins only.
-
-    :param profile_data: Parsed TOML content of a profile, preset, or layer.
-    :param search_dirs: Directories to search for layers.
-    :param builtin_fallback: Optional built-in directory to search last.
-    :param path: Ordered layer files already in the resolution chain, for
-        cycle detection and deterministic error messages. Files, not names:
-        a user's ``common.toml`` and the built-in one are different layers.
-    :param section: Table holding the definitions: ``tags`` for profiles,
-        ``roles`` for presets.
-    :param syntax: For presets, the set that each layer's ``syntax`` list is
-        added to, in place.
-    :returns: Merged definitions from all layers.
-    :raises CircularLayerError: If a circular dependency is detected.
+    ``path`` holds the layer files already in the chain, to detect a cycle
+    (files, not names: a user's ``common.toml`` and the built-in one are two
+    layers), and ``section`` is ``tags`` for a profile or ``roles`` for a
+    preset. For a preset, each layer's ``syntax`` list is added to
+    ``syntax``, in place. The layers of a built-in layer are looked up among
+    the built-ins only.
     """
     layers = _validate_string_list(profile_data, "layers")
     accumulated: dict[str, TagDef] = {}
@@ -375,13 +342,7 @@ def _resolve_layers(
 def _validate_layer_keys(
     layer_name: str, layer_data: dict[str, Any], section: str
 ) -> None:
-    """Raise ``ValueError`` if a layer file contains unsupported top-level keys.
-
-    :param layer_name: Layer or preset name (for error messages).
-    :param layer_data: Parsed TOML content of the file.
-    :param section: Table holding the definitions (``tags`` or ``roles``).
-    :raises ValueError: If unsupported keys are found.
-    """
+    """Reject a layer or preset file that has a top-level key other than its own."""
     allowed = {"description", "layers", section}
     if section == _ROLES_SECTION:
         allowed.add(_SYNTAX_KEY)
@@ -396,30 +357,13 @@ def _validate_layer_keys(
 
 
 def _parse_section(data: dict[str, Any], section: str) -> dict[str, TagDef]:
-    """Parse all entries in a ``[tags]`` or ``[roles]`` TOML table.
-
-    :param data: Parsed TOML dict containing an optional ``section`` key.
-    :param section: ``tags`` (profile tag definitions) or ``roles``
-        (preset role definitions).
-    :returns: Mapping of tag or role name to ``TagDef``.
-    """
+    """Parse the ``tags`` or ``roles`` table of a TOML file into ``TagDef`` objects."""
     parse = _parse_role_def if section == _ROLES_SECTION else _parse_tag_def
     return {name: parse(name, config) for name, config in data.get(section, {}).items()}
 
 
 def _parse_role_def(name: str, config: dict[str, Any]) -> TagDef:
-    """Convert a TOML ``[roles.x]`` dict from a preset to a ``TagDef``.
-
-    A role definition is a template-mode definition. Parsing behaviour
-    (``raw``) and regex passes belong to the profile, so presets may not
-    set them.
-
-    :param name: Role name (for error messages).
-    :param config: The TOML dict for this role.
-    :returns: A ``TagDef`` instance.
-    :raises ValueError: If the role definition sets a forbidden field or
-        has no template.
-    """
+    """Convert a preset's ``[roles.x]`` table, which holds templates only."""
     forbidden = sorted(_ROLE_FORBIDDEN_FIELDS & config.keys())
     if forbidden:
         msg = (
@@ -434,17 +378,10 @@ def _parse_role_def(name: str, config: dict[str, Any]) -> TagDef:
 
 
 def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> TagDef:
-    """Convert a TOML ``[tags.x]`` dict to a ``TagDef``.
+    """Convert a ``[tags.x]`` table to a ``TagDef`` in role, template or regex mode.
 
-    Validate that the tag definition uses exactly one of role, template,
-    or regex mode.
-
-    :param name: Tag name (for error messages).
-    :param config: The TOML dict for this tag.
-    :param label: What the error messages call the definition: ``Tag``, or
-        ``Role`` for a preset's ``[roles.x]`` table.
-    :returns: A ``TagDef`` instance.
-    :raises ValueError: If the tag definition is invalid.
+    ``label`` is what the error messages call the definition: ``Tag``, or
+    ``Role`` for a preset's ``[roles.x]`` table.
     """
     if "role" in config:
         return _parse_role_tag(name, config)
@@ -453,27 +390,17 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
     has_regex = bool(config.keys() & REGEX_FIELDS)
 
     if has_regex and not has_template:
-        has_pattern = "pattern" in config
-        has_replace = "replace" in config
-        if has_pattern != has_replace:
-            missing = "replace" if has_pattern else "pattern"
-            msg = f"{label} '{name}' has regex mode but is missing '{missing}'"
-            raise ValueError(msg)
-
-        has_sub_pattern = "sub_pattern" in config
-        has_sub_replace = "sub_replace" in config
-        if has_sub_pattern != has_sub_replace:
-            missing = "sub_replace" if has_sub_pattern else "sub_pattern"
-            msg = f"{label} '{name}' has regex mode but is missing '{missing}'"
-            raise ValueError(msg)
+        for first, second in _REGEX_PAIRS:
+            if (first in config) != (second in config):
+                missing = second if first in config else first
+                msg = f"{label} '{name}' has regex mode but is missing '{missing}'"
+                raise ValueError(msg)
 
     if not has_template and not has_regex and not config.get("self_closing", False):
         msg = f"{label} '{name}' has no template or regex fields"
         raise ValueError(msg)
 
-    kwargs: dict[str, Any] = {
-        f.name: config[f.name] for f in dataclasses.fields(TagDef) if f.name in config
-    }
+    kwargs = {key: value for key, value in config.items() if key in _TAG_DEF_FIELDS}
     try:
         return TagDef(**kwargs)
     except ValueError as exc:
@@ -482,15 +409,7 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
 
 
 def _parse_role_tag(name: str, config: dict[str, Any]) -> TagDef:
-    """Convert a role-mode TOML ``[tags.x]`` dict to a ``TagDef``.
-
-    :param name: Tag name (for error messages).
-    :param config: The TOML dict for this tag; it contains ``role``.
-    :returns: A role-mode ``TagDef``.
-    :raises ValueError: If any field besides ``raw`` and ``self_closing``
-        is set alongside ``role``.
-    :raises TypeError: If ``role`` is not a string.
-    """
+    """Convert a ``[tags.x]`` table that has ``role`` to a ``TagDef``."""
     role = config["role"]
     if not isinstance(role, str):
         msg = f"Tag '{name}': 'role' must be a string, got {type(role).__name__}"
@@ -510,13 +429,7 @@ def _parse_role_tag(name: str, config: dict[str, Any]) -> TagDef:
 
 
 def _validate_string_list(data: dict[str, Any], key: str) -> list[str]:
-    """Validate that a TOML key is a list of strings, defaulting to empty.
-
-    :param data: Parsed TOML dict.
-    :param key: The key to validate.
-    :returns: The validated list.
-    :raises TypeError: If the value is not a list of strings.
-    """
+    """Return the list of strings at ``key``, empty when the key is missing."""
     value = data.get(key, [])
     if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
         msg = (
@@ -527,13 +440,7 @@ def _validate_string_list(data: dict[str, Any], key: str) -> list[str]:
 
 
 def _validate_unknown_tags(value: object) -> UnknownTagStrategy:
-    """Validate and return an ``unknown_tags`` strategy value.
-
-    :param value: The raw value from TOML config.
-    :returns: The validated strategy.
-    :raises TypeError: If the value is not a string.
-    :raises ValueError: If the value is not a valid strategy.
-    """
+    """Return ``value`` as an ``UnknownTagStrategy``, or reject it."""
     if not isinstance(value, str):
         msg = f"'unknown_tags' must be a string, got {type(value).__name__}: {value!r}"
         raise TypeError(msg)
@@ -544,11 +451,11 @@ def _validate_unknown_tags(value: object) -> UnknownTagStrategy:
     return cast("UnknownTagStrategy", value)
 
 
-def _builtin_profiles_path() -> Path:
-    """Return the path to built-in profile TOML files."""
+def builtin_profiles_path() -> Path:
+    """Return the directory that holds the built-in profile TOML files."""
     return Path(str(importlib.resources.files("bbcodex.builtins.profiles")))
 
 
-def _builtin_presets_path() -> Path:
-    """Return the path to built-in preset TOML files."""
+def builtin_presets_path() -> Path:
+    """Return the directory that holds the built-in preset TOML files."""
     return Path(str(importlib.resources.files("bbcodex.builtins.presets")))

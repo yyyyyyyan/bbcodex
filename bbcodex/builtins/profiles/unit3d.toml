@@ -23,42 +23,8 @@ template = "##### {content}"
 [tags.h6]
 template = "###### {content}"
 
-# Alignment (strip to content — no Markdown equivalent)
-[tags.center]
-template = "{content}"
-
-[tags.left]
-template = "{content}"
-
-[tags.right]
-template = "{content}"
-
-# Formatting (strip to content where no Markdown equivalent)
-[tags.size]
-template = "{content}"
-
-[tags.font]
-template = "{content}"
-
-[tags.sub]
-role = "subscript"
-
-[tags.sup]
-role = "superscript"
-
 [tags.small]
 template = "{content}"
-
-# Spoiler (titled form via [spoiler=Title])
-[tags.spoiler]
-role = "spoiler"
-
-# Lists (wrapper-based [list]...[/list]) — regex
-[tags.list_unordered]
-pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
 
 [tags.list_ordered_1]
 pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
@@ -71,19 +37,6 @@ pattern = '\[list=a\]\s*+((?:(?!\[list=a\]).)*?)\[/list\]'
 replace = '{1}'
 sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
-
-# Tables
-[tags.table]
-role = "table"
-
-[tags.tr]
-role = "table_row"
-
-[tags.td]
-role = "table_cell"
-
-[tags.th]
-role = "table_header"
 
 # YouTube / Video (render as YouTube link)
 [tags.youtube]

@@ -890,7 +890,7 @@ class TestCompletion:
 
     def test_complete_profile_returns_builtin_names(self) -> None:
         """Return built-in profile names."""
-        results = _complete_profile(None, [], "")
+        results = _complete_profile()
         assert "common" in results
         assert "phpbb" in results
         assert "xenforo" in results
@@ -906,13 +906,13 @@ class TestCompletion:
         )
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
 
-        results = _complete_profile(None, [], "")
+        results = _complete_profile()
         assert "myprofile" in results
         assert "common" in results
 
     def test_complete_preset_returns_builtin_names(self) -> None:
         """Return built-in preset names."""
-        results = _complete_preset(None, [], "")
+        results = _complete_preset()
         assert "gfm" in results
         assert "commonmark" in results
         assert "reddit" in results
@@ -923,7 +923,7 @@ class TestCompletion:
         """Return builtins when user config directory does not exist."""
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "nonexistent"))
 
-        results = _complete_profile(None, [], "")
+        results = _complete_profile()
         assert isinstance(results, list)
         assert "common" in results
 
@@ -937,7 +937,7 @@ class TestCompletion:
 
         monkeypatch.setattr(bbcodex.cli, "_discover_toml_files", raise_oserror)
 
-        results = _complete_profile(None, [], "")
+        results = _complete_profile()
         assert results == []
 
     def test_complete_preset_returns_empty_on_oserror(
@@ -950,7 +950,7 @@ class TestCompletion:
 
         monkeypatch.setattr(bbcodex.cli, "_discover_toml_files", raise_oserror)
 
-        results = _complete_preset(None, [], "")
+        results = _complete_preset()
         assert results == []
 
 

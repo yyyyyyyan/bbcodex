@@ -118,7 +118,6 @@ template = "**{content}**"
         )
         profile = load_profile("immut", [tmp_path])
         assert isinstance(profile.tags, types.MappingProxyType)
-        assert isinstance(profile.self_closing_tags, frozenset)
 
 
 class TestLayerMerging:
@@ -292,7 +291,7 @@ class TestPresetLayersInline:
 
         monkeypatch.setattr(
             profiles_mod,
-            "_builtin_presets_path",
+            "builtin_presets_path",
             lambda: preset_dir,
         )
         profile = resolve_profile(data, [profile_dir])
@@ -329,7 +328,7 @@ class TestPresetLayersInline:
 
         monkeypatch.setattr(
             profiles_mod,
-            "_builtin_presets_path",
+            "builtin_presets_path",
             lambda: preset_dir,
         )
         profile = resolve_profile(data, [profile_dir])
@@ -601,10 +600,10 @@ class TestParseTagDef:
 
 
 class TestSelfClosingTags:
-    """Test self_closing_tags collection in ResolvedProfile."""
+    """Test that a profile marks its self-closing tags."""
 
-    def test_self_closing_collected(self, tmp_path: Path) -> None:
-        """Collect self-closing tags into the frozenset."""
+    def test_self_closing_flag_is_read(self, tmp_path: Path) -> None:
+        """Read ``self_closing = true`` into the tag, and leave other tags unset."""
         _write_toml(
             tmp_path / "sc.toml",
             """
@@ -616,26 +615,8 @@ template = "**{content}**"
 """,
         )
         profile = load_profile("sc", [tmp_path])
-        assert "hr" in profile.self_closing_tags
-        assert "b" not in profile.self_closing_tags
-
-    def test_multiple_self_closing(self, tmp_path: Path) -> None:
-        """Collect multiple self-closing tags."""
-        _write_toml(
-            tmp_path / "multi_sc.toml",
-            """
-[tags.hr]
-self_closing = true
-
-[tags.br]
-self_closing = true
-
-[tags.b]
-template = "**{content}**"
-""",
-        )
-        profile = load_profile("multi_sc", [tmp_path])
-        assert profile.self_closing_tags == frozenset({"hr", "br"})
+        assert profile.tags["hr"].self_closing
+        assert not profile.tags["b"].self_closing
 
 
 class TestErrorCases:
@@ -674,7 +655,7 @@ class TestErrorCases:
         )
         monkeypatch.setattr(
             profiles_mod,
-            "_builtin_profiles_path",
+            "builtin_profiles_path",
             lambda: builtin_dir,
         )
         profile = load_profile("fallback", [])
@@ -699,8 +680,6 @@ class TestResolvedProfile:
         """Verify ResolvedProfile is frozen."""
         rp = ResolvedProfile(
             tags=types.MappingProxyType({}),
-            self_closing_tags=frozenset(),
-            raw_tags=frozenset(),
             unknown_tags="passthrough",
         )
         with pytest.raises(AttributeError):
@@ -871,20 +850,20 @@ class TestBuiltinProfilesAndPresets:
         assert tags["spoiler"].template == ">!{content}!<"
 
     def test_hr_self_closing_in_common(self) -> None:
-        """Verify hr is in self_closing_tags for common profile."""
+        """Verify the common profile marks hr as self-closing."""
         profile = load_profile("common", [])
-        assert "hr" in profile.self_closing_tags
+        assert profile.tags["hr"].self_closing
 
     def test_common_profile_code_is_raw(self) -> None:
         """Verify common profile marks [code] as raw."""
         profile = load_profile("common", [])
-        assert "code" in profile.raw_tags
+        assert profile.tags["code"].raw
 
     def test_red_profile_php_is_raw(self) -> None:
         """Verify red profile marks [php] as raw."""
         profile = load_profile("red", [])
-        assert "php" in profile.raw_tags
-        assert "code" in profile.raw_tags
+        assert profile.tags["php"].raw
+        assert profile.tags["code"].raw
 
     def test_preset_missing_layer_raises_preset_error(
         self,
@@ -900,7 +879,7 @@ class TestBuiltinProfilesAndPresets:
         )
         monkeypatch.setattr(
             profiles_mod,
-            "_builtin_presets_path",
+            "builtin_presets_path",
             lambda: preset_dir,
         )
         with pytest.raises(PresetNotFoundError):
@@ -920,7 +899,7 @@ class TestBuiltinProfilesAndPresets:
         )
         monkeypatch.setattr(
             profiles_mod,
-            "_builtin_presets_path",
+            "builtin_presets_path",
             lambda: preset_dir,
         )
         with pytest.raises(PresetNotFoundError):
@@ -1155,7 +1134,7 @@ class TestPresetRoles:
     @pytest.fixture
     def preset_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
         """Point the built-in presets path at an empty temporary directory."""
-        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
         return tmp_path
 
     def test_roles_keyed_by_role_name(self, preset_dir: Path) -> None:
@@ -1344,7 +1323,7 @@ class TestPresetSyntax:
             tmp_path / "odd.toml",
             'syntax = ["emoji"]\n\n[roles.bold]\ntemplate = "**{content}**"\n',
         )
-        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
         with pytest.raises(ValueError, match=r"unknown syntax \['emoji'\]"):
             resolve_preset("odd")
 
@@ -1354,7 +1333,7 @@ class TestPresetSyntax:
         """Reject presets whose layers lead back to themselves."""
         _write_toml(tmp_path / "a.toml", 'layers = ["b"]\n')
         _write_toml(tmp_path / "b.toml", 'layers = ["a"]\n')
-        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
         with pytest.raises(CircularLayerError) as info:
             resolve_preset("a")
         assert (info.value.layer, info.value.chain) == ("b", ("b", "a"))
@@ -1364,7 +1343,7 @@ class TestPresetSyntax:
     ) -> None:
         """Raise ``PresetNotFoundError`` for a layer that does not exist."""
         _write_toml(tmp_path / "a.toml", 'layers = ["gone"]\n')
-        monkeypatch.setattr(profiles_mod, "_builtin_presets_path", lambda: tmp_path)
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
         with pytest.raises(PresetNotFoundError):
             resolve_preset("a")
 

@@ -44,9 +44,6 @@ raw = true
 [tags.n]
 template = "{content}"
 
-[tags.size]
-template = "{content}"
-
 [tags.colour]
 template = "{content}"
 
@@ -97,9 +94,4 @@ template = "[Audio]({text|url})"
 # LaTeX (dollar-sign math syntax — supported in GFM, Obsidian, etc.)
 [tags.tex]
 template = "$${content}$$"
-raw = true
-
-# Code with language
-[tags.code]
-role = "code"
 raw = true

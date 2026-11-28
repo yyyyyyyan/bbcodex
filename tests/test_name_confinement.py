@@ -426,7 +426,7 @@ class TestSkippedFiles:
         user_profiles.mkdir(parents=True)
         self._write_files(user_profiles)
         monkeypatch.setenv("XDG_CONFIG_HOME", str(outside.parent / "config"))
-        names = _complete_profile(None, [], "")
+        names = _complete_profile()
         compact = "".join(capsys.readouterr().err.split())
         assert compact.count("Skipped") == 3
         for name in (".hidden", "nul", "a:b"):
@@ -438,5 +438,5 @@ class TestSkippedFiles:
         self, capsys: pytest.CaptureFixture[str]
     ) -> None:
         """Print no warning when every built-in preset has a plain name."""
-        assert "gfm" in _complete_preset(None, [], "")
+        assert "gfm" in _complete_preset()
         assert capsys.readouterr().err == ""

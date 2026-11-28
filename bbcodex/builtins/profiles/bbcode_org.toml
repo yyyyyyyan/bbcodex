@@ -1,31 +1,6 @@
 description = "Tags defined by the bbcode.org specification"
 layers = ["common"]
 
-[tags.size]
-template = "{content}"
-
-[tags.center]
-template = "{content}"
-
-[tags.left]
-template = "{content}"
-
-[tags.right]
-template = "{content}"
-
-# Lists (regex)
-[tags.list_unordered]
-pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
-[tags.list_ordered]
-pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "1. {1}\n"
-
 [tags.list_alpha]
 pattern = '\[list=a\]\s*+((?:(?!\[list=a\]).)*?)\[/list\]'
 replace = '{1}'
@@ -34,24 +9,6 @@ sub_replace = "- {1}\n"
 
 [tags.li]
 template = "- {content}\n"
-
-# Tables
-[tags.table]
-role = "table"
-
-[tags.tr]
-role = "table_row"
-
-[tags.td]
-role = "table_cell"
-
-[tags.th]
-role = "table_header"
-
-# Code with language
-[tags.code]
-role = "code"
-raw = true
 
 # YouTube (embed as link)
 [tags.youtube]

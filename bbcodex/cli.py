@@ -11,7 +11,7 @@ import sys
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, cast, NoReturn, TYPE_CHECKING
+from typing import Annotated, Any, cast, get_args, NoReturn
 
 try:
     import typer
@@ -27,16 +27,14 @@ import bbcodex
 from bbcodex import BBCode
 from bbcodex.exceptions import BBCodexError, InvalidNameError, ProfileNotFoundError
 from bbcodex.profiles import (
-    _builtin_presets_path,
-    _builtin_profiles_path,
-    _find_profile_file,
+    builtin_presets_path,
+    builtin_profiles_path,
+    find_profile_file,
     is_valid_name,
     load_preset,
     load_profile,
 )
-
-if TYPE_CHECKING:
-    from bbcodex.transform import UnknownTagStrategy
+from bbcodex.transform import UnknownTagStrategy
 
 app = typer.Typer(
     name="bbcodex",
@@ -86,9 +84,7 @@ def _print_version(*, value: bool) -> None:
     try:
         installed = bbcodex.__version__
     except ImportError:
-        _handle_error(
-            ImportError("bbcodex package metadata not found; reinstall bbcodex")
-        )
+        _fail("bbcodex package metadata not found; reinstall bbcodex")
     sys.stdout.write(f"bbcodex {installed}\n")
     raise typer.Exit
 
@@ -108,62 +104,37 @@ def main(
     """BBCode to Markdown converter."""
 
 
-def _complete_profile(
-    ctx: Any,  # noqa: ARG001
-    args: list[str],  # noqa: ARG001
-    incomplete: str,  # noqa: ARG001
-) -> list[str]:
-    """Return profile names for shell completion.
-
-    Discover profiles from built-in and user config directories.
-
-    :param ctx: Click context (unused).
-    :param args: Previously supplied arguments (unused).
-    :param incomplete: Partial value being completed (filtered by Typer).
-    :returns: List of available profile names.
-    """
+def _complete_profile() -> list[str]:
+    """Return the profile names for shell completion, which Typer filters."""
     try:
-        dirs = _build_profile_dirs(None)
-        search_dirs = [*dirs, _builtin_profiles_path()]
+        search_dirs = [*_build_profile_dirs(None), builtin_profiles_path()]
         return list(_discover_toml_files(search_dirs, "profile"))
     except OSError:
         return []
 
 
-def _complete_preset(
-    ctx: Any,  # noqa: ARG001
-    args: list[str],  # noqa: ARG001
-    incomplete: str,  # noqa: ARG001
-) -> list[str]:
-    """Return preset names for shell completion.
-
-    Discover presets from the built-in presets directory.
-
-    :param ctx: Click context (unused).
-    :param args: Previously supplied arguments (unused).
-    :param incomplete: Partial value being completed (filtered by Typer).
-    :returns: List of available preset names.
-    """
+def _complete_preset() -> list[str]:
+    """Return the preset names for shell completion, which Typer filters."""
     try:
-        return list(_discover_toml_files([_builtin_presets_path()], "preset"))
+        return list(_discover_toml_files([builtin_presets_path()], "preset"))
     except OSError:
         return []
 
 
-def _read_user_config() -> tuple[Path, dict[str, object]] | None:
-    """Read ``~/.config/bbcodex/config.toml``, respecting ``XDG_CONFIG_HOME``.
+def _config_dir() -> Path:
+    """Return the user's bbcodex directory, under ``XDG_CONFIG_HOME`` when it is set."""
+    config_home = os.environ.get("XDG_CONFIG_HOME", "")
+    base = Path(config_home) if config_home else Path.home() / ".config"
+    return base / _CONFIG_DIR_NAME
 
-    :returns: The file's path and its parsed content, or ``None`` when the
-        file does not exist.
+
+def _read_user_config() -> tuple[Path, dict[str, object]] | None:
+    """Read the user's ``config.toml``.
+
+    :returns: The file's path and its content, or ``None`` when there is no file.
     :raises ValueError: If the file is not valid TOML.
     """
-    config_home = os.environ.get("XDG_CONFIG_HOME", "")
-    if config_home:
-        config_dir = Path(config_home) / _CONFIG_DIR_NAME
-    else:
-        config_dir = Path.home() / ".config" / _CONFIG_DIR_NAME
-
-    config_path = config_dir / _CONFIG_FILENAME
+    config_path = _config_dir() / _CONFIG_FILENAME
     if not config_path.is_file():
         return None
 
@@ -189,9 +160,9 @@ class _UserConfig:
 
 
 def _load_user_config() -> _UserConfig:
-    """Load and check the settings of the user configuration, reading it once.
+    """Load the settings of the user configuration.
 
-    :returns: The settings that the file sets, none when it does not exist.
+    :returns: The settings that the file sets, none when there is no file.
     :raises TypeError: If a setting has the wrong type.
     """
     read = _read_user_config()
@@ -225,73 +196,30 @@ def _shown_type(value: object) -> str:
 
 
 def _build_profile_dirs(extra_dir: Path | None) -> list[Path]:
-    """Build the profile search directory list.
-
-    Priority: ``extra_dir`` (highest) > user config dir > builtins
-    (handled internally by ``load_profile``).
-
-    :param extra_dir: Optional extra directory from ``--profile-dir`` flag.
-    :returns: Ordered list of directories to search.
-    """
-    dirs: list[Path] = []
-    if extra_dir is not None:
-        dirs.append(extra_dir)
-
-    config_home = os.environ.get("XDG_CONFIG_HOME", "")
-    if config_home:
-        user_profiles = Path(config_home) / _CONFIG_DIR_NAME / _PROFILES_SUBDIR
-    else:
-        user_profiles = Path.home() / ".config" / _CONFIG_DIR_NAME / _PROFILES_SUBDIR
-
+    """Return the profile directories to search, ``--profile-dir`` first."""
+    dirs = [] if extra_dir is None else [extra_dir]
+    user_profiles = _config_dir() / _PROFILES_SUBDIR
     if user_profiles.is_dir():
         dirs.append(user_profiles)
-
     return dirs
 
 
 def _read_input(file: Path | None) -> tuple[str, str]:
-    """Read input from a file or stdin.
-
-    :param file: Path to read from, or ``None`` for stdin.
-    :returns: Tuple of (content, display_name).
-    :raises SystemExit: If the file cannot be read.
-    """
+    """Read the file, or stdin when there is none, and return the text and its name."""
     if file is not None:
         try:
             return file.read_text(encoding="utf-8"), str(file)
         except OSError as exc:
-            err_console.print(
-                Text.assemble(
-                    ("\u2717 ", "red"),
-                    ("Error: ", ""),
-                    (str(exc), ""),
-                )
-            )
-            raise SystemExit(1) from exc
+            _fail(str(exc))
     return str(sys.stdin.read()), "<stdin>"
 
 
 def _write_output(text: str, output: Path | None) -> None:
-    """Write output to a file or stdout.
-
-    :param text: The text to write.
-    :param output: Path to write to, or ``None`` for stdout.
-    """
+    """Write the text to the file, or to stdout when there is none."""
     if output is not None:
         output.write_text(text, encoding="utf-8")
     else:
         sys.stdout.write(text)
-
-
-def _profile_sets_unknown_tags(profile: str, profile_dirs: list[Path]) -> bool:
-    """Report whether a profile's own TOML sets ``unknown_tags``.
-
-    :param profile: Profile name.
-    :param profile_dirs: Directories to search for the profile.
-    :returns: ``True`` if the profile file declares ``unknown_tags``.
-    """
-    with _find_profile_file(profile, profile_dirs).open("rb") as f:
-        return "unknown_tags" in tomllib.load(f)
 
 
 def _resolve_settings(
@@ -300,20 +228,13 @@ def _resolve_settings(
     profile_dir: Path | None,
     config: dict[str, str],
 ) -> tuple[str, UnknownTagStrategy | None, list[Path]]:
-    """Resolve effective settings from CLI flags, config file, and defaults.
+    """Resolve the profile, ``unknown_tags`` and directories from flags and config.
 
     Priority for ``unknown_tags``: CLI flag > the profile's own setting >
     config.toml > hardcoded default. When the profile's own setting wins,
     ``None`` is returned so that the library applies it. The preset is
     chosen separately by ``_choose_preset``, because a profile's own
     default sits between the flag and config.toml.
-
-    :param profile: Profile name from CLI flag.
-    :param unknown_tags: Unknown tag strategy from CLI flag.
-    :param profile_dir: Extra profile directory from CLI flag.
-    :param config: The string settings of the user configuration.
-    :returns: Tuple of (profile, unknown_tags, profile_dirs).
-    :raises SystemExit: If the unknown_tags value is invalid.
     """
     effective_profile = (
         profile
@@ -322,31 +243,18 @@ def _resolve_settings(
     )
     dirs = _build_profile_dirs(profile_dir)
 
-    valid_strategies: set[str] = {"passthrough", "strip", "error"}
     config_unknown = config.get(_KEY_UNKNOWN_TAGS, _DEFAULT_UNKNOWN_TAGS)
     for candidate in (unknown_tags, config_unknown):
-        if candidate is not None and candidate not in valid_strategies:
-            err_console.print(
-                Text.assemble(
-                    ("\u2717 ", "red"),
-                    ("Error: ", ""),
-                    (f"Invalid unknown_tags value: {candidate!r}", ""),
-                )
-            )
-            raise SystemExit(1)
+        if candidate is not None and candidate not in get_args(UnknownTagStrategy):
+            _fail(f"Invalid unknown_tags value: {candidate!r}")
 
-    if unknown_tags is not None:
-        effective_unknown = unknown_tags
-    elif _profile_sets_unknown_tags(effective_profile, dirs):
-        return effective_profile, None, dirs
-    else:
-        effective_unknown = config_unknown
+    if unknown_tags is None:
+        with find_profile_file(effective_profile, dirs).open("rb") as f:
+            if _KEY_UNKNOWN_TAGS in tomllib.load(f):
+                return effective_profile, None, dirs
+        unknown_tags = config_unknown
 
-    return (
-        effective_profile,
-        cast("UnknownTagStrategy", effective_unknown),
-        dirs,
-    )
+    return effective_profile, cast("UnknownTagStrategy", unknown_tags), dirs
 
 
 def _build_converter(
@@ -357,19 +265,10 @@ def _build_converter(
     *,
     escape: bool | None = None,
 ) -> BBCode:
-    """Build the converter from CLI flags, config file, and defaults.
+    """Build the converter from flags, config file and defaults, or fail with one line.
 
-    Report any failure to load the configuration or profile as a one-line
-    error, including malformed profile files and unreadable files.
-
-    :param profile: Profile name from CLI flag.
-    :param preset: Preset name from CLI flag.
-    :param unknown_tags: Unknown tag strategy from CLI flag.
-    :param profile_dir: Extra profile directory from CLI flag.
-    :param escape: Whether the converter escapes plain text, from the CLI
-        flag; ``None`` takes the configuration file's ``escape``, else
-        ``True``.
-    :returns: The configured converter.
+    ``escape`` is the flag's value; ``None`` takes the configuration file's
+    ``escape``, else ``True``.
     """
     try:
         config = _load_user_config()
@@ -384,7 +283,7 @@ def _build_converter(
             escape=escape if escape is not None else config.escape is not False,
         )
     except _SETUP_ERRORS as exc:
-        _handle_error(exc)
+        _fail(str(exc))
 
 
 def _choose_preset(
@@ -394,12 +293,6 @@ def _choose_preset(
 
     Priority: ``--preset`` flag > the profile's ``markdown_preset`` >
     ``default_preset`` in config.toml > ``gfm``.
-
-    :param preset: Preset name from CLI flag.
-    :param profile: Effective profile name.
-    :param profile_dirs: Directories to search for the profile.
-    :param config: The string settings of the user configuration.
-    :returns: The preset name.
     """
     if preset is not None:
         return preset
@@ -409,39 +302,29 @@ def _choose_preset(
     return config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
 
-def _handle_error(err: Exception) -> NoReturn:
-    """Print a formatted error message to stderr and exit.
-
-    :param err: The exception to report.
-    :raises SystemExit: Always exits with code 1.
-    """
-    err_console.print(
-        Text.assemble(
-            ("\u2717 ", "red"),
-            ("Error: ", ""),
-            (str(err), ""),
-        )
-    )
+def _fail(message: str) -> NoReturn:
+    """Print ``message`` as an error to stderr and exit with code 1."""
+    err_console.print(Text.assemble(("\u2717 ", "red"), ("Error: ", ""), (message, "")))
     raise SystemExit(1)
 
 
-def _offset_to_line(text: str, offset: int) -> int:
-    """Convert a character offset to a 1-based line number.
+def _succeed(message: str) -> None:
+    """Print ``message`` as a success to stderr."""
+    err_console.print(Text.assemble(("\u2713 ", "green"), (message, "")))
 
-    :param text: The source text.
-    :param offset: Character offset.
-    :returns: The 1-based line number.
-    """
+
+def _issue_count(count: int) -> str:
+    """Return ``count`` and the noun for it: ``1 issue``, ``2 issues``."""
+    return f"{count} {'issue' if count == 1 else 'issues'}"
+
+
+def _offset_to_line(text: str, offset: int) -> int:
+    """Convert a character offset to a 1-based line number."""
     return text[:offset].count("\n") + 1
 
 
 def _offset_to_source_line(text: str, offset: int) -> str:
-    """Extract the full source line containing the given offset.
-
-    :param text: The source text.
-    :param offset: Character offset.
-    :returns: The stripped line text.
-    """
+    """Return the stripped source line that holds the offset."""
     line_start = text.rfind("\n", 0, offset) + 1
     line_end = text.find("\n", offset)
     if line_end == -1:
@@ -449,22 +332,35 @@ def _offset_to_source_line(text: str, offset: int) -> str:
     return text[line_start:line_end].strip()
 
 
+_FileArgument = Annotated[
+    Path | None, typer.Argument(help="Input file (reads stdin if omitted).")
+]
+_OutputOption = Annotated[
+    Path | None,
+    typer.Option("--output", "-o", help="Output file (writes stdout if omitted)."),
+]
+_ProfileOption = Annotated[
+    str | None,
+    typer.Option(
+        "--profile", help="BBCode profile name.", autocompletion=_complete_profile
+    ),
+]
+_ProfileDirOption = Annotated[
+    Path | None,
+    typer.Option(
+        "--profile-dir",
+        help="Extra directory to search for profiles.",
+        file_okay=False,
+        dir_okay=True,
+    ),
+]
+
+
 @app.command()
 def convert(
-    file: Annotated[
-        Path | None,
-        typer.Argument(help="Input file (reads stdin if omitted)."),
-    ] = None,
-    output: Annotated[
-        Path | None,
-        typer.Option("--output", "-o", help="Output file (writes stdout if omitted)."),
-    ] = None,
-    profile: Annotated[
-        str | None,
-        typer.Option(
-            "--profile", help="BBCode profile name.", autocompletion=_complete_profile
-        ),
-    ] = None,
+    file: _FileArgument = None,
+    output: _OutputOption = None,
+    profile: _ProfileOption = None,
     preset: Annotated[
         str | None,
         typer.Option(
@@ -478,15 +374,7 @@ def convert(
             help="Unknown tag handling: passthrough, strip, error.",
         ),
     ] = None,
-    profile_dir: Annotated[
-        Path | None,
-        typer.Option(
-            "--profile-dir",
-            help="Extra directory to search for profiles.",
-            file_okay=False,
-            dir_okay=True,
-        ),
-    ] = None,
+    profile_dir: _ProfileDirOption = None,
     escape: Annotated[
         bool | None,
         typer.Option(
@@ -504,31 +392,17 @@ def convert(
     try:
         result = converter.convert(text)
     except BBCodexError as exc:
-        _handle_error(exc)
+        _fail(str(exc))
     else:
         _write_output(result, output)
         if output is not None:
-            err_console.print(
-                Text.assemble(
-                    ("\u2713 ", "green"),
-                    ("Wrote ", ""),
-                    (str(output), ""),
-                )
-            )
+            _succeed(f"Wrote {output}")
 
 
 @app.command()
 def validate(
-    file: Annotated[
-        Path | None,
-        typer.Argument(help="Input file (reads stdin if omitted)."),
-    ] = None,
-    profile: Annotated[
-        str | None,
-        typer.Option(
-            "--profile", help="BBCode profile name.", autocompletion=_complete_profile
-        ),
-    ] = None,
+    file: _FileArgument = None,
+    profile: _ProfileOption = None,
     unknown_tags: Annotated[
         str | None,
         typer.Option(
@@ -539,15 +413,7 @@ def validate(
             ),
         ),
     ] = None,
-    profile_dir: Annotated[
-        Path | None,
-        typer.Option(
-            "--profile-dir",
-            help="Extra directory to search for profiles.",
-            file_okay=False,
-            dir_okay=True,
-        ),
-    ] = None,
+    profile_dir: _ProfileDirOption = None,
     verbose: Annotated[
         bool,
         typer.Option("--verbose", "-v", help="Show the source line for each issue."),
@@ -559,7 +425,7 @@ def validate(
     try:
         issues = converter.validate(text)
     except BBCodexError as exc:
-        _handle_error(exc)
+        _fail(str(exc))
     else:
         if issues:
             for issue in issues:
@@ -576,72 +442,29 @@ def validate(
                 if verbose:
                     source_line = _offset_to_source_line(text, issue.position)
                     err_console.print(Text.assemble(("  ", ""), (source_line, "dim")))
-            count = len(issues)
-            noun = "issue" if count == 1 else "issues"
             err_console.print(
-                Text.assemble(
-                    (f"\n{count} {noun} found", "bold"),
-                )
+                Text.assemble((f"\n{_issue_count(len(issues))} found", "bold"))
             )
             raise SystemExit(1)
-        err_console.print(
-            Text.assemble(
-                ("\u2713 ", "green"),
-                ("No issues found", ""),
-            )
-        )
+        _succeed("No issues found")
 
 
 @app.command()
 def fix(
-    file: Annotated[
-        Path | None,
-        typer.Argument(help="Input file (reads stdin if omitted)."),
-    ] = None,
-    output: Annotated[
-        Path | None,
-        typer.Option("--output", "-o", help="Output file (writes stdout if omitted)."),
-    ] = None,
+    file: _FileArgument = None,
+    output: _OutputOption = None,
     inplace: Annotated[
         bool,
         typer.Option("--inplace", "-i", help="Fix file in place."),
     ] = False,
-    profile: Annotated[
-        str | None,
-        typer.Option(
-            "--profile", help="BBCode profile name.", autocompletion=_complete_profile
-        ),
-    ] = None,
-    profile_dir: Annotated[
-        Path | None,
-        typer.Option(
-            "--profile-dir",
-            help="Extra directory to search for profiles.",
-            file_okay=False,
-            dir_okay=True,
-        ),
-    ] = None,
+    profile: _ProfileOption = None,
+    profile_dir: _ProfileDirOption = None,
 ) -> None:
     """Fix structural issues in BBCode."""
     if inplace and output is not None:
-        err_console.print(
-            Text.assemble(
-                ("\u2717 ", "red"),
-                ("Error: ", ""),
-                ("--inplace and --output are mutually exclusive", ""),
-            )
-        )
-        raise SystemExit(1)
-
+        _fail("--inplace and --output are mutually exclusive")
     if inplace and file is None:
-        err_console.print(
-            Text.assemble(
-                ("\u2717 ", "red"),
-                ("Error: ", ""),
-                ("--inplace requires a FILE argument", ""),
-            )
-        )
-        raise SystemExit(1)
+        _fail("--inplace requires a FILE argument")
 
     converter = _build_converter(profile, None, None, profile_dir)
     text, _ = _read_input(file)
@@ -650,58 +473,51 @@ def fix(
         result = converter.fix(text)
         after_issues = converter.validate(result)
     except BBCodexError as exc:
-        _handle_error(exc)
+        _fail(str(exc))
     else:
         fixed_count = len(before_issues) - len(after_issues)
         remaining_count = len(after_issues)
 
-        if inplace:
-            _write_output(result, file)
-        else:
-            _write_output(result, output)
+        _write_output(result, file if inplace else output)
 
         if fixed_count > 0 and remaining_count > 0:
-            fixed_noun = "issue" if fixed_count == 1 else "issues"
-            remaining_noun = "issue" if remaining_count == 1 else "issues"
             err_console.print(
                 Text.assemble(
-                    (f"Fixed {fixed_count} {fixed_noun}", ""),
-                    (f" ({remaining_count} {remaining_noun} remaining)", "dim"),
+                    (f"Fixed {_issue_count(fixed_count)}", ""),
+                    (f" ({_issue_count(remaining_count)} remaining)", "dim"),
                 )
             )
         elif fixed_count > 0:
-            noun = "issue" if fixed_count == 1 else "issues"
-            err_console.print(
-                Text.assemble(
-                    ("\u2713 ", "green"),
-                    (f"Fixed {fixed_count} {noun}", ""),
-                )
-            )
+            _succeed(f"Fixed {_issue_count(fixed_count)}")
         elif remaining_count > 0:
-            noun = "issue" if remaining_count == 1 else "issues"
             err_console.print(
-                Text.assemble(
-                    (f"{remaining_count} {noun} found (not auto-fixable)", "dim"),
-                )
+                Text(f"{_issue_count(remaining_count)} found (not auto-fixable)", "dim")
             )
         else:
-            err_console.print(
-                Text.assemble(
-                    ("\u2713 ", "green"),
-                    ("No issues found", ""),
-                )
+            _succeed("No issues found")
+
+
+def _print_listing(title: str, entries: dict[str, Path], default: str) -> None:
+    """Print a titled list of names with their descriptions, marking the default."""
+    out_console.print(Text(title, style="bold"))
+    for name, path in entries.items():
+        suffix = " (default)" if name == default else ""
+        out_console.print(
+            Text.assemble(
+                ("  ", ""),
+                (name, "cyan"),
+                (suffix, "dim"),
+                ("  ", ""),
+                (_read_description(path), "dim"),
             )
+        )
 
 
 def _discover_toml_files(dirs: list[Path], kind: str) -> dict[str, Path]:
-    """Discover TOML files across directories (first match wins).
+    """Map each TOML file stem to its path, the first directory winning.
 
-    Print a warning for each file that is left out because its name is
-    not a plain name.
-
-    :param dirs: Directories to scan, in priority order.
-    :param kind: ``profile`` or ``preset``, for the warning.
-    :returns: Mapping of stem name to file path.
+    A file whose name is not a plain name is left out, with a warning that
+    names it as a ``kind`` (``profile`` or ``preset``).
     """
     found: dict[str, Path] = {}
     for d in reversed(dirs):
@@ -722,11 +538,7 @@ def _discover_toml_files(dirs: list[Path], kind: str) -> dict[str, Path]:
 
 
 def _read_description(path: Path) -> str:
-    """Read the ``description`` field from a TOML file.
-
-    :param path: Path to the TOML file.
-    :returns: The description string, or empty string if absent.
-    """
+    """Read the ``description`` of a TOML file, empty when it has none."""
     with path.open("rb") as f:
         data = tomllib.load(f)
     return str(data.get("description", ""))
@@ -734,79 +546,35 @@ def _read_description(path: Path) -> str:
 
 @profiles_app.command("list")
 def profiles_list(
-    profile_dir: Annotated[
-        Path | None,
-        typer.Option(
-            "--profile-dir",
-            help="Extra directory to search for profiles.",
-            file_okay=False,
-            dir_okay=True,
-        ),
-    ] = None,
+    profile_dir: _ProfileDirOption = None,
 ) -> None:
     """List available profiles and presets."""
     dirs = _build_profile_dirs(profile_dir)
     try:
         config = _load_user_config().strings
     except _SETUP_ERRORS as exc:
-        _handle_error(exc)
+        _fail(str(exc))
     default_profile = config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
     default_preset = config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
-    profile_search_dirs = [*dirs, _builtin_profiles_path()]
-    profiles = _discover_toml_files(profile_search_dirs, "profile")
-
-    out_console.print(Text("PROFILES", style="bold"))
-    for name, path in profiles.items():
-        desc = _read_description(path)
-        suffix = " (default)" if name == default_profile else ""
-        out_console.print(
-            Text.assemble(
-                ("  ", ""),
-                (name, "cyan"),
-                (suffix, "dim"),
-                ("  ", ""),
-                (desc, "dim"),
-            )
-        )
-
+    profiles = _discover_toml_files([*dirs, builtin_profiles_path()], "profile")
+    _print_listing("PROFILES", profiles, default_profile)
     out_console.print()
-
-    presets = _discover_toml_files([_builtin_presets_path()], "preset")
-
-    out_console.print(Text("PRESETS", style="bold"))
-    for name, path in presets.items():
-        desc = _read_description(path)
-        suffix = " (default)" if name == default_preset else ""
-        out_console.print(
-            Text.assemble(
-                ("  ", ""),
-                (name, "cyan"),
-                (suffix, "dim"),
-                ("  ", ""),
-                (desc, "dim"),
-            )
-        )
+    presets = _discover_toml_files([builtin_presets_path()], "preset")
+    _print_listing("PRESETS", presets, default_preset)
 
 
 def _find_profile_or_preset(name: str, dirs: list[Path]) -> tuple[Path, bool]:
-    """Find a profile or preset TOML file by name.
-
-    Search profile directories first, then fall back to built-in presets.
-
-    :param name: Profile or preset name (without ``.toml`` extension).
-    :param dirs: Profile directories to search.
-    :returns: Tuple of (path, is_preset).
-    """
+    """Find a profile, else a built-in preset, and say which it was."""
     try:
-        return _find_profile_file(name, dirs), False
+        return find_profile_file(name, dirs), False
     except InvalidNameError as exc:
-        _handle_error(exc)
+        _fail(str(exc))
     except BBCodexError:
-        preset_path = _builtin_presets_path() / f"{name}.toml"
+        preset_path = builtin_presets_path() / f"{name}.toml"
         if preset_path.is_file():
             return preset_path, True
-        _handle_error(ProfileNotFoundError(name))
+        _fail(str(ProfileNotFoundError(name)))
 
 
 def _print_profile_metadata(
@@ -816,13 +584,7 @@ def _print_profile_metadata(
     is_preset: bool,
     unknown_tags: str,
 ) -> None:
-    """Print profile or preset metadata to stdout.
-
-    :param name: Profile or preset name.
-    :param raw: Parsed TOML data.
-    :param is_preset: Whether the item is a preset.
-    :param unknown_tags: Effective unknown tag strategy, shown for profiles.
-    """
+    """Print the description, layers, default preset and ``unknown_tags``."""
     description = raw.get("description", "")
     layers = cast("list[str]", raw.get("layers", []))
     markdown_preset = raw.get("markdown_preset", "")
@@ -860,15 +622,7 @@ def _print_profile_metadata(
 @profiles_app.command("show")
 def profiles_show(
     name: Annotated[str, typer.Argument(help="Profile or preset name.")],
-    profile_dir: Annotated[
-        Path | None,
-        typer.Option(
-            "--profile-dir",
-            help="Extra directory to search for profiles.",
-            file_okay=False,
-            dir_okay=True,
-        ),
-    ] = None,
+    profile_dir: _ProfileDirOption = None,
 ) -> None:
     """Show details of a profile or preset."""
     dirs = _build_profile_dirs(profile_dir)
@@ -892,7 +646,7 @@ def profiles_show(
             _, chosen_unknown, _ = _resolve_settings(name, None, profile_dir, config)
             unknown_tags = chosen_unknown or resolved.unknown_tags
     except _SETUP_ERRORS as exc:
-        _handle_error(exc)
+        _fail(str(exc))
 
     _print_profile_metadata(name, raw, is_preset=is_preset, unknown_tags=unknown_tags)
     if not is_preset:

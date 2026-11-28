@@ -1,24 +1,6 @@
 description = "XenForo forum software"
 layers = ["common"]
 
-[tags.size]
-template = "{content}"
-
-[tags.font]
-template = "{content}"
-
-[tags.email]
-role = "email"
-
-[tags.center]
-template = "{content}"
-
-[tags.left]
-template = "{content}"
-
-[tags.right]
-template = "{content}"
-
 # Media: [media=SITE]ID[/media] stores the site and the id apart.
 # A known site with a well-formed id becomes an autolink to the media, so
 # adjacent tags stay apart under every preset. The regex entries run
@@ -59,17 +41,8 @@ template = "{content}"
 [tags.icode]
 role = "code"
 
-# Code with language
-[tags.code]
-role = "code"
-raw = true
-
 # Inline spoiler
 [tags.ispoiler]
-role = "spoiler"
-
-# Spoiler with title
-[tags.spoiler]
 role = "spoiler"
 
 [tags.indent]
@@ -96,29 +69,3 @@ raw = true
 # User mention
 [tags.user]
 template = "@{content}"
-
-# Lists
-[tags.list_unordered]
-pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
-[tags.list_ordered]
-pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "1. {1}\n"
-
-# Tables
-[tags.table]
-role = "table"
-
-[tags.tr]
-role = "table_row"
-
-[tags.td]
-role = "table_cell"
-
-[tags.th]
-role = "table_header"
