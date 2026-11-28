@@ -16,6 +16,7 @@ from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
 from bbcodex.profiles import load_profile
 from bbcodex.transform import (
     _literal_head,
+    _parse_template,
     apply_regex_tags,
     mask_regex_tags,
     parse_attrs,
@@ -39,196 +40,183 @@ if TYPE_CHECKING:
     from bbcodex.transform import UnknownTagStrategy
 
 
-class TestTemplateBasics:
-    """Test basic template substitution."""
-
-    def test_bold(self) -> None:
-        """Wrap content in double asterisks for bold."""
-        tags = {"b": TagDef(template="**{content}**")}
-        nodes = (TagNode("b", None, (TextNode("hello", 3),), position=0),)
-        assert transform(nodes, tags) == "**hello**"
-
-    def test_italic(self) -> None:
-        """Wrap content in single asterisks for italic."""
-        tags = {"i": TagDef(template="*{content}*")}
-        nodes = (TagNode("i", None, (TextNode("hello", 3),), position=0),)
-        assert transform(nodes, tags) == "*hello*"
-
-    def test_self_closing_hr(self) -> None:
-        """Emit horizontal rule for self-closing hr tag."""
-        tags = {"hr": TagDef(template="---", self_closing=True)}
-        nodes = (TagNode("hr", None, (), self_closing=True, position=0),)
-        assert transform(nodes, tags) == "---"
-
-    def test_template_with_attr_placeholder(self) -> None:
-        """Substitute both content and attr in a link template."""
-        tags = {"url": TagDef(template="[{content}]({attr})")}
-        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
-        assert transform(nodes, tags) == "[link](https://x.com)"
-
-    def test_empty_content(self) -> None:
-        """Produce empty bold markers for tag with no children."""
-        tags = {"b": TagDef(template="**{content}**")}
-        nodes = (TagNode("b", None, (), position=0),)
-        assert transform(nodes, tags) == "****"
-
-    def test_none_attr_substitutes_empty(self) -> None:
-        """Substitute empty string when attr is None and template uses ``{attr}``."""
-        tags = {"url": TagDef(template="[{content}]({attr})")}
-        nodes = (TagNode("url", None, (TextNode("link", 5),), position=0),)
-        assert transform(nodes, tags) == "[link]()"
-
-    def test_self_closing_with_attr(self) -> None:
-        """Substitute attr in self-closing tag template."""
-        tags = {"img": TagDef(template="![img]({attr})", self_closing=True)}
-        nodes = (TagNode("img", "photo.png", (), self_closing=True, position=0),)
-        assert transform(nodes, tags) == "![img](photo.png)"
-
-    def test_plain_text_passthrough(self) -> None:
-        """Pass through plain text nodes unchanged."""
-        tags: dict[str, TagDef] = {}
-        nodes = (TextNode("hello world", 0),)
-        assert transform(nodes, tags) == "hello world"
-
-    def test_no_template_falls_through_to_unknown(self) -> None:
-        """Fall through to unknown handling when tag has no template set."""
-        tags = {"b": TagDef()}
-        nodes = (TagNode("b", None, (TextNode("text", 3),), position=0),)
-        assert transform(nodes, tags) == "[b]text[/b]"
+def _wrap(name: str, text: str, attr: str | None = None) -> tuple[Node, ...]:
+    """Build one tag around one piece of text."""
+    return (TagNode(name, attr, (TextNode(text, 3),), position=0),)
 
 
-class TestTemplateVariants:
-    """Test template variant selection logic."""
-
-    def test_template_with_attr_used_when_attr_present(self) -> None:
-        """Select ``template_with_attr`` when attribute is present."""
-        tags = {
-            "url": TagDef(
-                template="DEFAULT",
-                template_with_attr="[{content}]({attr})",
-            )
-        }
-        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
-        assert transform(nodes, tags) == "[link](https://x.com)"
-
-    def test_template_no_attr_used_when_attr_absent(self) -> None:
-        """Select ``template_no_attr`` when no attribute is present."""
-        tags = {
-            "url": TagDef(
-                template="DEFAULT",
-                template_no_attr="<{content}>",
-            )
-        }
-        nodes = (TagNode("url", None, (TextNode("https://x.com", 5),), position=0),)
-        assert transform(nodes, tags) == "<https://x.com>"
-
-    def test_fallback_to_template_when_with_attr_not_set(self) -> None:
-        """Fall back to ``template`` when ``template_with_attr`` is not set."""
-        tags = {"url": TagDef(template="[{content}]({attr})")}
-        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
-        assert transform(nodes, tags) == "[link](https://x.com)"
-
-    def test_fallback_to_template_when_no_attr_not_set(self) -> None:
-        """Fall back to ``template`` when ``template_no_attr`` is not set."""
-        tags = {"url": TagDef(template="<{content}>")}
-        nodes = (TagNode("url", None, (TextNode("https://x.com", 5),), position=0),)
-        assert transform(nodes, tags) == "<https://x.com>"
-
-    def test_template_block_used_when_content_has_newlines(self) -> None:
-        """Select ``template_block`` when content contains newlines."""
-        tags = {
-            "code": TagDef(
-                template="`{content}`",
-                template_block="```\n{content}\n```",
-            )
-        }
-        nodes = (TagNode("code", None, (TextNode("line1\nline2", 6),), position=0),)
-        assert transform(nodes, tags) == "```\nline1\nline2\n```"
-
-    def test_template_block_not_used_for_single_line(self) -> None:
-        """Use ``template`` instead of ``template_block`` for single-line content."""
-        tags = {
-            "code": TagDef(
-                template="`{content}`",
-                template_block="```\n{content}\n```",
-            )
-        }
-        nodes = (TagNode("code", None, (TextNode("inline", 6),), position=0),)
-        assert transform(nodes, tags) == "`inline`"
-
-    def test_template_block_overrides_with_attr(self) -> None:
-        """Override ``template_with_attr`` when content has newlines."""
-        tags = {
-            "code": TagDef(
-                template_with_attr="```{attr}\n{content}\n```",
-                template_block="```\n{content}\n```",
-            )
-        }
-        nodes = (TagNode("code", "python", (TextNode("x=1\ny=2", 14),), position=0),)
-        assert transform(nodes, tags) == "```\nx=1\ny=2\n```"
-
-    def test_template_block_overrides_no_attr(self) -> None:
-        """Override ``template_no_attr`` when content has newlines."""
-        tags = {
-            "code": TagDef(
-                template_no_attr="NOATTR",
-                template_block="```\n{content}\n```",
-            )
-        }
-        nodes = (TagNode("code", None, (TextNode("a\nb", 6),), position=0),)
-        assert transform(nodes, tags) == "```\na\nb\n```"
+_NOTE_TAGS = {
+    "note": TagDef(
+        template="> **Note:**\n{content}",
+        template_inline="**{content}**",
+        content_prefix="> ",
+    )
+}
+_CODE_TAGS = {
+    "code": TagDef(template="`{content}`", template_block="```\n{content}\n```")
+}
+_URL_TAGS = {
+    "url": TagDef(
+        template_with_attr="[{content}]({attr})", template_no_attr="<{content}>"
+    )
+}
+_BOLD = TagDef(template="**{content}**")
+_BOLD_DISTRIBUTED = TagDef(template="**{content}**", distribute=True)
 
 
-class TestUrlTag:
-    """Test URL tag as a classic example of variant templates."""
+class TestTemplates:
+    """Pick a tag's template, and fill it with its content and attribute."""
 
-    def test_url_with_attr(self) -> None:
-        """Render ``[url=...]link[/url]`` as Markdown link."""
-        tags = {
-            "url": TagDef(
-                template_with_attr="[{content}]({attr})",
-                template_no_attr="<{content}>",
-            )
-        }
-        nodes = (TagNode("url", "https://x.com", (TextNode("link", 20),), position=0),)
-        assert transform(nodes, tags) == "[link](https://x.com)"
-
-    def test_url_without_attr(self) -> None:
-        """Render ``[url]...[/url]`` as autolink."""
-        tags = {
-            "url": TagDef(
-                template_with_attr="[{content}]({attr})",
-                template_no_attr="<{content}>",
-            )
-        }
-        nodes = (TagNode("url", None, (TextNode("https://x.com", 5),), position=0),)
-        assert transform(nodes, tags) == "<https://x.com>"
-
-
-class TestCodeTag:
-    """Test code tag block detection."""
-
-    def test_inline_code(self) -> None:
-        """Render single-line code as inline backticks."""
-        tags = {
-            "code": TagDef(
-                template="`{content}`",
-                template_block="```\n{content}\n```",
-            )
-        }
-        nodes = (TagNode("code", None, (TextNode("inline", 6),), position=0),)
-        assert transform(nodes, tags) == "`inline`"
-
-    def test_block_code(self) -> None:
-        """Render multi-line code as fenced code block."""
-        tags = {
-            "code": TagDef(
-                template="`{content}`",
-                template_block="```\n{content}\n```",
-            )
-        }
-        nodes = (TagNode("code", None, (TextNode("line1\nline2", 6),), position=0),)
-        assert transform(nodes, tags) == "```\nline1\nline2\n```"
+    @pytest.mark.parametrize(
+        ("tags", "nodes", "expected"),
+        [
+            pytest.param({"b": _BOLD}, _wrap("b", "hello"), "**hello**", id="bold"),
+            pytest.param(
+                {"i": TagDef(template="*{content}*")},
+                _wrap("i", "hello"),
+                "*hello*",
+                id="italic",
+            ),
+            pytest.param(
+                {"hr": TagDef(template="---", self_closing=True)},
+                (TagNode("hr", None, (), self_closing=True, position=0),),
+                "---",
+                id="self-closing",
+            ),
+            pytest.param(
+                {"url": TagDef(template="[{content}]({attr})")},
+                _wrap("url", "link", "https://x.com"),
+                "[link](https://x.com)",
+                id="content-and-attribute",
+            ),
+            pytest.param(
+                {"b": _BOLD},
+                (TagNode("b", None, (), position=0),),
+                "****",
+                id="empty-content",
+            ),
+            pytest.param(
+                {"url": TagDef(template="[{content}]({attr})")},
+                _wrap("url", "link"),
+                "[link]()",
+                id="missing-attribute-is-empty",
+            ),
+            pytest.param(
+                {"img": TagDef(template="![img]({attr})", self_closing=True)},
+                (TagNode("img", "photo.png", (), self_closing=True, position=0),),
+                "![img](photo.png)",
+                id="self-closing-with-attribute",
+            ),
+            pytest.param({}, (TextNode("hello world", 0),), "hello world", id="text"),
+            pytest.param(
+                {"b": TagDef()},
+                _wrap("b", "text"),
+                "[b]text[/b]",
+                id="no-template-is-unknown",
+            ),
+            pytest.param(
+                {
+                    "url": TagDef(
+                        template="DEFAULT", template_with_attr="[{content}]({attr})"
+                    )
+                },
+                _wrap("url", "link", "https://x.com"),
+                "[link](https://x.com)",
+                id="with-attribute-when-attribute-present",
+            ),
+            pytest.param(
+                {"url": TagDef(template="DEFAULT", template_no_attr="<{content}>")},
+                _wrap("url", "https://x.com"),
+                "<https://x.com>",
+                id="no-attribute-when-attribute-absent",
+            ),
+            pytest.param(
+                {"url": TagDef(template="<{content}>")},
+                _wrap("url", "https://x.com"),
+                "<https://x.com>",
+                id="default-when-no-attribute-template-is-set",
+            ),
+            pytest.param(
+                _CODE_TAGS,
+                _wrap("code", "line1\nline2"),
+                "```\nline1\nline2\n```",
+                id="block-when-content-has-newlines",
+            ),
+            pytest.param(
+                _CODE_TAGS,
+                _wrap("code", "inline"),
+                "`inline`",
+                id="no-block-for-a-line",
+            ),
+            pytest.param(
+                {
+                    "code": TagDef(
+                        template_with_attr="```{attr}\n{content}\n```",
+                        template_block="```\n{content}\n```",
+                    )
+                },
+                _wrap("code", "x=1\ny=2", "python"),
+                "```\nx=1\ny=2\n```",
+                id="block-overrides-with-attribute",
+            ),
+            pytest.param(
+                {
+                    "code": TagDef(
+                        template_no_attr="NOATTR", template_block="```\n{content}\n```"
+                    )
+                },
+                _wrap("code", "a\nb"),
+                "```\na\nb\n```",
+                id="block-overrides-no-attribute",
+            ),
+            pytest.param(
+                _URL_TAGS,
+                _wrap("url", "link", "https://x.com"),
+                "[link](https://x.com)",
+                id="url-with-attribute",
+            ),
+            pytest.param(
+                _URL_TAGS,
+                _wrap("url", "https://x.com"),
+                "<https://x.com>",
+                id="url-without-attribute",
+            ),
+            pytest.param(
+                {
+                    "b": _BOLD,
+                    "i": TagDef(template="*{content}*"),
+                },
+                (
+                    TagNode(
+                        "b",
+                        None,
+                        (TagNode("i", None, (TextNode("hello", 6),), position=3),),
+                        position=0,
+                    ),
+                ),
+                "***hello***",
+                id="nested-bold-and-italic",
+            ),
+            pytest.param(
+                {"url": TagDef(template="[{content}]({attr})"), "b": _BOLD},
+                (
+                    TagNode(
+                        "url",
+                        "x",
+                        (TagNode("b", None, (TextNode("link", 10),), position=6),),
+                        position=0,
+                    ),
+                ),
+                "[**link**](x)",
+                id="nested-bold-in-url",
+            ),
+        ],
+    )
+    def test_renders(
+        self, tags: dict[str, TagDef], nodes: tuple[Node, ...], expected: str
+    ) -> None:
+        """Render the nodes as exactly this Markdown."""
+        assert transform(nodes, tags) == expected
 
 
 class TestFenceLength:
@@ -1281,20 +1269,65 @@ class TestSubPattern:
 class TestUnknownTags:
     """Test unknown tag handling strategies."""
 
-    def test_passthrough(self) -> None:
-        """Reconstruct BBCode for unknown tags in passthrough mode."""
-        nodes = (TagNode("foo", None, (TextNode("bar", 5),), position=0),)
-        assert transform(nodes, {}) == "[foo]bar[/foo]"
-
-    def test_passthrough_with_attr(self) -> None:
-        """Reconstruct BBCode with attribute for unknown tags in passthrough mode."""
-        nodes = (TagNode("foo", "val", (TextNode("bar", 9),), position=0),)
-        assert transform(nodes, {}) == "[foo=val]bar[/foo]"
-
-    def test_strip(self) -> None:
-        """Emit only content for unknown tags in strip mode."""
-        nodes = (TagNode("foo", None, (TextNode("bar", 5),), position=0),)
-        assert transform(nodes, {}, unknown_tags="strip") == "bar"
+    @pytest.mark.parametrize(
+        ("tags", "nodes", "options", "expected"),
+        [
+            pytest.param(
+                {},
+                _wrap("foo", "bar"),
+                {},
+                "[foo]bar[/foo]",
+                id="passthrough",
+            ),
+            pytest.param(
+                {},
+                _wrap("foo", "bar", "val"),
+                {},
+                "[foo=val]bar[/foo]",
+                id="passthrough-with-attribute",
+            ),
+            pytest.param(
+                {},
+                _wrap("foo", "bar"),
+                {"unknown_tags": "strip"},
+                "bar",
+                id="strip",
+            ),
+            pytest.param(
+                {"b": _BOLD},
+                (
+                    TagNode("b", None, (TextNode("bold", 3),), position=0),
+                    TagNode("foo", None, (TextNode("unknown", 18),), position=11),
+                ),
+                {},
+                "**bold**[foo]unknown[/foo]",
+                id="known-and-unknown-mixed",
+            ),
+            pytest.param(
+                {},
+                (TagNode("foo", None, (), self_closing=True, position=0),),
+                {},
+                "[foo]",
+                id="passthrough-self-closing",
+            ),
+            pytest.param(
+                {},
+                (TagNode("img", "photo.png", (), self_closing=True, position=0),),
+                {},
+                "[img=photo.png]",
+                id="passthrough-self-closing-with-attribute",
+            ),
+        ],
+    )
+    def test_strategy(
+        self,
+        tags: dict[str, TagDef],
+        nodes: tuple[Node, ...],
+        options: dict[str, Any],
+        expected: str,
+    ) -> None:
+        """Render an unknown tag as the strategy says."""
+        assert transform(nodes, tags, **options) == expected
 
     def test_error(self) -> None:
         """Raise ``UnknownTagError`` for unknown tags in error mode."""
@@ -1313,107 +1346,49 @@ class TestUnknownTags:
         assert exc_info.value.tag == "foo"
         assert exc_info.value.position == 42
 
-    def test_known_and_unknown_mixed(self) -> None:
-        """Transform known tags while passing through unknown ones."""
-        tags = {"b": TagDef(template="**{content}**")}
-        nodes = (
-            TagNode("b", None, (TextNode("bold", 3),), position=0),
-            TagNode("foo", None, (TextNode("unknown", 18),), position=11),
-        )
-        assert transform(nodes, tags) == "**bold**[foo]unknown[/foo]"
-
-    def test_passthrough_self_closing(self) -> None:
-        """Reconstruct self-closing unknown tag without closing tag."""
-        nodes = (TagNode("foo", None, (), self_closing=True, position=0),)
-        assert transform(nodes, {}) == "[foo]"
-
-    def test_passthrough_self_closing_with_attr(self) -> None:
-        """Preserve attribute on self-closing unknown tag in passthrough mode."""
-        nodes = (TagNode("img", "photo.png", (), self_closing=True, position=0),)
-        assert transform(nodes, {}) == "[img=photo.png]"
-
-
-class TestNestedTransform:
-    """Test nested tag transformation."""
-
-    def test_bold_wrapping_italic(self) -> None:
-        """Nest italic inside bold to produce ``***hello***``."""
-        tags = {
-            "b": TagDef(template="**{content}**"),
-            "i": TagDef(template="*{content}*"),
-        }
-        inner = TagNode("i", None, (TextNode("hello", 6),), position=3)
-        outer = TagNode("b", None, (inner,), position=0)
-        assert transform((outer,), tags) == "***hello***"
-
-    def test_url_wrapping_bold(self) -> None:
-        """Nest bold inside URL to produce ``[**link**](x)``."""
-        tags = {
-            "url": TagDef(template="[{content}]({attr})"),
-            "b": TagDef(template="**{content}**"),
-        }
-        inner = TagNode("b", None, (TextNode("link", 10),), position=6)
-        outer = TagNode("url", "x", (inner,), position=0)
-        assert transform((outer,), tags) == "[**link**](x)"
-
 
 class TestParseAttrs:
     """Test ``parse_attrs`` parsing logic."""
 
-    def test_simple_url(self) -> None:
-        """Parse a bare URL as positional value."""
-        result = parse_attrs("http://example.com")
-        assert result == {"0": "http://example.com"}
-
-    def test_named_pairs(self) -> None:
-        """Parse positional value mixed with named key=value pairs."""
-        result = parse_attrs("User post_id=123 time=456")
-        assert result == {"0": "User", "post_id": "123", "time": "456"}
-
-    def test_quoted_values(self) -> None:
-        """Parse key="value" pairs with quoted values."""
-        result = parse_attrs('width="100" height="50" alt="city gate"')
-        assert result == {"width": "100", "height": "50", "alt": "city gate"}
-
-    def test_quoted_positional(self) -> None:
-        """Parse a standalone quoted string as positional value."""
-        result = parse_attrs('"Mr. Writer"')
-        assert result == {"0": "Mr. Writer"}
-
-    def test_quoted_positional_with_named(self) -> None:
-        """Parse quoted positional value followed by named pair."""
-        result = parse_attrs('"Mr. Writer" post_id=123')
-        assert result == {"0": "Mr. Writer", "post_id": "123"}
-
-    def test_quoted_value_with_newline(self) -> None:
-        """Preserve newlines inside quoted values."""
-        result = parse_attrs('alt="This is one\nof the gates"')
-        assert result == {"alt": "This is one\nof the gates"}
-
-    def test_digit_leading_key_zero_is_positional(self) -> None:
-        """Treat ``0="bar"`` as positional since ``0`` is not a valid identifier."""
-        result = parse_attrs('foo 0="bar"')
-        assert result == {"0": 'foo 0="bar"'}
-
-    def test_unterminated_positional_quote(self) -> None:
-        """Treat unterminated quoted string as positional value."""
-        result = parse_attrs('"unclosed')
-        assert result == {"0": "unclosed"}
-
-    def test_unterminated_named_quote(self) -> None:
-        """Treat unterminated quoted value in key=value as the value."""
-        result = parse_attrs('alt="unclosed')
-        assert result == {"alt": "unclosed"}
-
-    def test_digit_leading_key_is_positional(self) -> None:
-        """Treat ``1foo=bar`` as positional, not a named pair."""
-        result = parse_attrs("1foo=bar")
-        assert result == {"0": "1foo=bar"}
-
-    def test_digit_only_key_is_positional(self) -> None:
-        """Treat ``123=bar`` as positional, not a named pair."""
-        result = parse_attrs("123=bar")
-        assert result == {"0": "123=bar"}
+    @pytest.mark.parametrize(
+        ("raw", "expected"),
+        [
+            pytest.param(
+                "http://example.com", {"0": "http://example.com"}, id="bare-url"
+            ),
+            pytest.param(
+                "User post_id=123 time=456",
+                {"0": "User", "post_id": "123", "time": "456"},
+                id="positional-and-named",
+            ),
+            pytest.param(
+                'width="100" height="50" alt="city gate"',
+                {"width": "100", "height": "50", "alt": "city gate"},
+                id="quoted-values",
+            ),
+            pytest.param('"Mr. Writer"', {"0": "Mr. Writer"}, id="quoted-positional"),
+            pytest.param(
+                '"Mr. Writer" post_id=123',
+                {"0": "Mr. Writer", "post_id": "123"},
+                id="quoted-positional-and-named",
+            ),
+            pytest.param(
+                'alt="This is one\nof the gates"',
+                {"alt": "This is one\nof the gates"},
+                id="newline-in-quoted-value",
+            ),
+            pytest.param(
+                'foo 0="bar"', {"0": 'foo 0="bar"'}, id="key-zero-is-positional"
+            ),
+            pytest.param('"unclosed', {"0": "unclosed"}, id="unterminated-positional"),
+            pytest.param('alt="unclosed', {"alt": "unclosed"}, id="unterminated-named"),
+            pytest.param("1foo=bar", {"0": "1foo=bar"}, id="digit-leading-key"),
+            pytest.param("123=bar", {"0": "123=bar"}, id="digit-only-key"),
+        ],
+    )
+    def test_parse_attrs(self, raw: str, expected: dict[str, str]) -> None:
+        """Split the attribute into a positional value and named pairs."""
+        assert parse_attrs(raw) == expected
 
 
 class TestTemplateSinglePass:
@@ -1438,137 +1413,118 @@ class TestTemplateSinglePass:
 class TestAttrKeySubstitution:
     """Test ``{attr.KEY}`` template substitution."""
 
-    def test_attr_positional(self) -> None:
-        """Substitute ``{attr.0}`` with positional value."""
-        tags = {
-            "quote": TagDef(
-                template_with_attr="**{attr.0}:**\n{content}",
-            )
-        }
-        nodes = (
-            TagNode(
-                "quote",
+    @pytest.mark.parametrize(
+        ("template", "attr", "content", "expected"),
+        [
+            pytest.param(
+                "**{attr.0}:**\n{content}",
                 "User post_id=123",
-                (TextNode("content", 24),),
-                position=0,
+                "content",
+                "**User:**\ncontent",
+                id="positional",
             ),
-        )
-        assert transform(nodes, tags) == "**User:**\ncontent"
-
-    def test_attr_named_key(self) -> None:
-        """Substitute ``{attr.alt}`` with named key value."""
-        tags = {
-            "img": TagDef(
-                template="![{attr.alt}]({content})",
-            )
-        }
-        nodes = (
-            TagNode(
-                "img",
+            pytest.param(
+                "![{attr.alt}]({content})",
                 'width="100" alt="photo"',
-                (TextNode("img.png", 32),),
-                position=0,
+                "img.png",
+                "![photo](img.png)",
+                id="named-key",
             ),
-        )
-        assert transform(nodes, tags) == "![photo](img.png)"
-
-    def test_missing_key_returns_empty(self) -> None:
-        """Substitute empty string for missing ``{attr.KEY}``."""
-        tags = {"img": TagDef(template="![{attr.height}]({content})")}
-        nodes = (TagNode("img", 'width="100"', (TextNode("img.png", 18),), position=0),)
-        assert transform(nodes, tags) == "![](img.png)"
-
-    def test_digit_key_zero_is_positional_in_template(self) -> None:
-        """Treat ``0="bar"`` as positional in ``{attr.0}`` substitution."""
-        tags = {"t": TagDef(template="{attr.0}")}
-        nodes = (TagNode("t", 'foo 0="bar"', (TextNode("", 16),), position=0),)
-        assert transform(nodes, tags) == 'foo 0="bar"'
+            pytest.param(
+                "![{attr.height}]({content})",
+                'width="100"',
+                "img.png",
+                "![](img.png)",
+                id="missing-key-is-empty",
+            ),
+            pytest.param(
+                "{attr.0}",
+                'foo 0="bar"',
+                "",
+                'foo 0="bar"',
+                id="key-zero-is-positional",
+            ),
+        ],
+    )
+    def test_attr_key(
+        self, template: str, attr: str, content: str, expected: str
+    ) -> None:
+        """Fill ``{attr.KEY}`` from the attribute, or leave it empty if missing."""
+        tags = {"t": TagDef(template=template)}
+        assert transform(_wrap("t", content, attr), tags) == expected
 
 
 class TestTemplateInline:
     """Test inline template selection."""
 
-    def test_inline_template_used_when_preceded_by_text(self) -> None:
-        """Select ``template_inline`` when tag follows non-newline text."""
-        tags = {
-            "note": TagDef(
-                template="> **Note:**\n{content}",
-                template_inline="**{content}**",
-                content_prefix="> ",
+    @pytest.mark.parametrize(
+        ("tags", "nodes", "expected"),
+        [
+            pytest.param(
+                _NOTE_TAGS,
+                (
+                    TextNode("some text ", 0),
+                    TagNode("note", None, (TextNode("detail", 20),), position=10),
+                ),
+                "some text **detail**",
+                id="inline-after-text",
             ),
-        }
-        nodes = (
-            TextNode("some text ", 0),
-            TagNode("note", None, (TextNode("detail", 20),), position=10),
-        )
-        assert transform(nodes, tags) == "some text **detail**"
-
-    def test_block_template_used_at_start(self) -> None:
-        """Select block template when tag is at start of output."""
-        tags = {
-            "note": TagDef(
-                template="> **Note:**\n{content}",
-                template_inline="**{content}**",
-                content_prefix="> ",
+            pytest.param(
+                _NOTE_TAGS,
+                _wrap("note", "detail"),
+                "> **Note:**\n> detail\n\n",
+                id="block-at-the-start",
             ),
-        }
-        nodes = (TagNode("note", None, (TextNode("detail", 10),), position=0),)
-        assert transform(nodes, tags) == "> **Note:**\n> detail\n\n"
-
-    def test_block_template_used_after_newline(self) -> None:
-        """Select block template when tag follows a newline."""
-        tags = {
-            "note": TagDef(
-                template="> **Note:**\n{content}",
-                template_inline="**{content}**",
-                content_prefix="> ",
+            pytest.param(
+                _NOTE_TAGS,
+                (
+                    TextNode("line\n", 0),
+                    TagNode("note", None, (TextNode("detail", 15),), position=5),
+                ),
+                "line\n> **Note:**\n> detail\n\n",
+                id="block-after-a-newline",
             ),
-        }
-        nodes = (
-            TextNode("line\n", 0),
-            TagNode("note", None, (TextNode("detail", 15),), position=5),
-        )
-        assert transform(nodes, tags) == "line\n> **Note:**\n> detail\n\n"
-
-    def test_block_template_when_content_has_newlines(self) -> None:
-        """Select block template when inline content contains newlines."""
-        tags = {
-            "note": TagDef(
-                template="> **Note:**\n{content}",
-                template_inline="**{content}**",
-                content_prefix="> ",
+            pytest.param(
+                _NOTE_TAGS,
+                (
+                    TextNode("text ", 0),
+                    TagNode("note", None, (TextNode("a\nb", 15),), position=5),
+                ),
+                "text\n\n> **Note:**\n> a\n> b\n\n",
+                id="block-when-content-has-newlines",
             ),
-        }
-        nodes = (
-            TextNode("text ", 0),
-            TagNode("note", None, (TextNode("a\nb", 15),), position=5),
-        )
-        assert transform(nodes, tags) == "text\n\n> **Note:**\n> a\n> b\n\n"
-
-    def test_attribute_with_its_own_template_skips_the_inline_one(self) -> None:
-        """Render a tag with an attribute by ``template_with_attr``, not inline."""
-        tags = {
-            "s": TagDef(
-                template="<{content}>",
-                template_with_attr="<{attr}: {content}>",
-                template_inline="({content})",
+            pytest.param(
+                {
+                    "s": TagDef(
+                        template="<{content}>",
+                        template_with_attr="<{attr}: {content}>",
+                        template_inline="({content})",
+                    )
+                },
+                (
+                    TextNode("text ", 0),
+                    TagNode("s", "T", (TextNode("x", 15),), position=5),
+                    TagNode("s", None, (TextNode("y", 25),), position=20),
+                ),
+                "text <T: x>(y)",
+                id="attribute-template-skips-the-inline-one",
             ),
-        }
-        nodes = (
-            TextNode("text ", 0),
-            TagNode("s", "T", (TextNode("x", 15),), position=5),
-            TagNode("s", None, (TextNode("y", 25),), position=20),
-        )
-        assert transform(nodes, tags) == "text <T: x>(y)"
-
-    def test_no_inline_template_falls_back_to_default(self) -> None:
-        """Use default template when ``template_inline`` is not set."""
-        tags = {"b": TagDef(template="**{content}**")}
-        nodes = (
-            TextNode("text ", 0),
-            TagNode("b", None, (TextNode("bold", 10),), position=5),
-        )
-        assert transform(nodes, tags) == "text **bold**"
+            pytest.param(
+                {"b": _BOLD},
+                (
+                    TextNode("text ", 0),
+                    TagNode("b", None, (TextNode("bold", 10),), position=5),
+                ),
+                "text **bold**",
+                id="default-without-an-inline-template",
+            ),
+        ],
+    )
+    def test_renders(
+        self, tags: dict[str, TagDef], nodes: tuple[Node, ...], expected: str
+    ) -> None:
+        """Pick the inline or the block template by where the tag sits."""
+        assert transform(nodes, tags) == expected
 
 
 class TestSkipBlank:
@@ -1710,80 +1666,123 @@ class TestDistribute:
         nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
         assert transform(nodes, tags) == expected
 
-    def test_two_paragraphs(self) -> None:
-        """Distribute bold markers across two paragraphs."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        nodes = (TagNode("b", None, (TextNode("para1\n\npara2", 3),), position=0),)
-        assert transform(nodes, tags) == "**para1**\n\n**para2**"
+    @pytest.mark.parametrize(
+        ("tag_def", "content", "expected"),
+        [
+            pytest.param(
+                _BOLD_DISTRIBUTED, "para1\n\npara2", "**para1**\n\n**para2**", id="two"
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "one\n\ntwo\n\nthree",
+                "**one**\n\n**two**\n\n**three**",
+                id="three",
+            ),
+            pytest.param(_BOLD_DISTRIBUTED, "single", "**single**", id="one"),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "line1\nline2",
+                "**line1**\n**line2**",
+                id="single-newline-per-line",
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "a\nb\n\nc",
+                "**a**\n**b**\n\n**c**",
+                id="mixed-newlines",
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "a\n\n\nb",
+                "**a**\n\n**b**",
+                id="triple-newline-is-one-boundary",
+            ),
+            pytest.param(
+                TagDef(template="**{content}**", distribute=False),
+                "a\n\nb",
+                "**a\n\nb**",
+                id="distribute-false",
+            ),
+            pytest.param(_BOLD, "a\n\nb", "**a\n\nb**", id="distribute-default"),
+            pytest.param(
+                TagDef(template="*{content}*", distribute=True),
+                "a\n\nb",
+                "*a*\n\n*b*",
+                id="italic",
+            ),
+            pytest.param(
+                TagDef(template="~~{content}~~", distribute=True),
+                "a\n\nb",
+                "~~a~~\n\n~~b~~",
+                id="strikethrough",
+            ),
+            pytest.param(
+                TagDef(template="<u>{content}</u>", distribute=True),
+                "a\n\nb",
+                "<u>a</u>\n\n<u>b</u>",
+                id="underline",
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "\n\ncontent\n\n",
+                "**content**",
+                id="empty-segments-filtered",
+            ),
+            pytest.param(
+                TagDef(
+                    template="**{content}**",
+                    template_block="BLOCK:{content}",
+                    distribute=True,
+                ),
+                "a\n\nb",
+                "**a**\n\n**b**",
+                id="takes-priority-over-the-block-template",
+            ),
+            pytest.param(
+                TagDef(
+                    template_no_attr="NOATTR:{content}",
+                    template="DEFAULT:{content}",
+                    distribute=True,
+                ),
+                "a\n\nb",
+                "NOATTR:a\n\nNOATTR:b",
+                id="uses-the-no-attribute-template",
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "First paragraph\n\n- list item\n\nSecond paragraph",
+                "**First paragraph**\n\n- **list item**\n\n**Second paragraph**",
+                id="paragraphs-and-list-item",
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "Title\n- item",
+                "**Title**\n- **item**",
+                id="title-and-list-item",
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "Title\n1. item",
+                "**Title**\n1. **item**",
+                id="title-and-ordered-item",
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED, "- a\n- b", "- **a**\n- **b**", id="list-items"
+            ),
+            pytest.param(
+                _BOLD_DISTRIBUTED,
+                "text\n- item\n\npara",
+                "**text**\n- **item**\n\n**para**",
+                id="text-list-item-and-paragraph",
+            ),
+        ],
+    )
+    def test_distributes(self, tag_def: TagDef, content: str, expected: str) -> None:
+        """Wrap each paragraph, line or list item the way the template says."""
+        assert transform(_wrap("t", content), {"t": tag_def}) == expected
 
-    def test_three_blocks(self) -> None:
-        """Distribute bold markers across three blocks."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        nodes = (TagNode("b", None, (TextNode("one\n\ntwo\n\nthree", 3),), position=0),)
-        assert transform(nodes, tags) == "**one**\n\n**two**\n\n**three**"
-
-    def test_single_paragraph_no_distribution(self) -> None:
-        """Skip distribution when content has no block boundaries."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        nodes = (TagNode("b", None, (TextNode("single", 3),), position=0),)
-        assert transform(nodes, tags) == "**single**"
-
-    def test_single_newline_distributes_per_line(self) -> None:
-        """Wrap each line, since every line break becomes a paragraph."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        nodes = (TagNode("b", None, (TextNode("line1\nline2", 3),), position=0),)
-        assert transform(nodes, tags) == "**line1**\n**line2**"
-
-    def test_mixed_newlines_keep_block_boundaries(self) -> None:
-        """Wrap each line and keep one blank line between blocks."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        nodes = (TagNode("b", None, (TextNode("a\nb\n\nc", 3),), position=0),)
-        assert transform(nodes, tags) == "**a**\n**b**\n\n**c**"
-
-    def test_triple_newline_treated_as_single_boundary(self) -> None:
-        """Treat triple newlines as a single block boundary."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        nodes = (TagNode("b", None, (TextNode("a\n\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "**a**\n\n**b**"
-
-    def test_distribute_false_no_effect(self) -> None:
-        """Do not distribute when ``distribute`` is False."""
-        tags = {"b": TagDef(template="**{content}**", distribute=False)}
-        nodes = (TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "**a\n\nb**"
-
-    def test_distribute_default_false(self) -> None:
-        """Default ``distribute`` to False."""
-        tags = {"b": TagDef(template="**{content}**")}
-        nodes = (TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "**a\n\nb**"
-
-    def test_italic_distribution(self) -> None:
-        """Distribute italic markers across block boundaries."""
-        tags = {"i": TagDef(template="*{content}*", distribute=True)}
-        nodes = (TagNode("i", None, (TextNode("a\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "*a*\n\n*b*"
-
-    def test_strikethrough_distribution(self) -> None:
-        """Distribute strikethrough markers across block boundaries."""
-        tags = {"s": TagDef(template="~~{content}~~", distribute=True)}
-        nodes = (TagNode("s", None, (TextNode("a\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "~~a~~\n\n~~b~~"
-
-    def test_underline_distribution(self) -> None:
-        """Distribute underline tags across block boundaries."""
-        tags = {"u": TagDef(template="<u>{content}</u>", distribute=True)}
-        nodes = (TagNode("u", None, (TextNode("a\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "<u>a</u>\n\n<u>b</u>"
-
-    def test_empty_segments_filtered(self) -> None:
-        """Filter empty segments from leading/trailing double newlines."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        nodes = (TagNode("b", None, (TextNode("\n\ncontent\n\n", 3),), position=0),)
-        assert transform(nodes, tags) == "**content**"
-
-    def test_nested_bold_italic_distribution(self) -> None:
-        """Distribute nested bold+italic across block boundaries."""
+    def test_nested_bold_and_italic(self) -> None:
+        """Distribute nested bold and italic across block boundaries."""
         tags = {
             "b": TagDef(template="**{content}**", distribute=True),
             "i": TagDef(template="*{content}*", distribute=True),
@@ -1792,19 +1791,7 @@ class TestDistribute:
         outer = TagNode("b", None, (inner,), position=0)
         assert transform((outer,), tags) == "***a***\n\n***b***"
 
-    def test_distribute_takes_priority_over_template_block(self) -> None:
-        """Use ``template`` instead of ``template_block`` when distributing."""
-        tags = {
-            "b": TagDef(
-                template="**{content}**",
-                template_block="BLOCK:{content}",
-                distribute=True,
-            )
-        }
-        nodes = (TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "**a**\n\n**b**"
-
-    def test_distribute_with_attr_uses_template_with_attr(self) -> None:
+    def test_with_attribute_uses_the_attribute_template(self) -> None:
         """Select ``template_with_attr`` when distributing with an attribute."""
         tags = {
             "color": TagDef(
@@ -1813,63 +1800,10 @@ class TestDistribute:
                 distribute=True,
             )
         }
-        nodes = (TagNode("color", "red", (TextNode("a\n\nb", 9),), position=0),)
         expected = (
             '<span style="color:red">a</span>\n\n<span style="color:red">b</span>'
         )
-        assert transform(nodes, tags) == expected
-
-    def test_distribute_without_attr_uses_template_no_attr(self) -> None:
-        """Select ``template_no_attr`` when distributing without an attribute."""
-        tags = {
-            "t": TagDef(
-                template="DEFAULT:{content}",
-                template_no_attr="NOATTR:{content}",
-                distribute=True,
-            )
-        }
-        nodes = (TagNode("t", None, (TextNode("a\n\nb", 3),), position=0),)
-        assert transform(nodes, tags) == "NOATTR:a\n\nNOATTR:b"
-
-    def test_bold_across_paragraphs_and_list_items(self) -> None:
-        """Distribute bold across paragraphs and list items."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        content = "First paragraph\n\n- list item\n\nSecond paragraph"
-        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
-        expected = "**First paragraph**\n\n- **list item**\n\n**Second paragraph**"
-        assert transform(nodes, tags) == expected
-
-    def test_distribute_list_item_single_newline(self) -> None:
-        """Distribute bold across title and list item separated by single newline."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        content = "Title\n- item"
-        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
-        expected = "**Title**\n- **item**"
-        assert transform(nodes, tags) == expected
-
-    def test_distribute_ordered_list_item(self) -> None:
-        """Distribute bold across title and ordered list item."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        content = "Title\n1. item"
-        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
-        expected = "**Title**\n1. **item**"
-        assert transform(nodes, tags) == expected
-
-    def test_distribute_multiple_list_items(self) -> None:
-        """Distribute bold across multiple list items."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        content = "- a\n- b"
-        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
-        expected = "- **a**\n- **b**"
-        assert transform(nodes, tags) == expected
-
-    def test_distribute_mixed_list_and_paragraph(self) -> None:
-        """Distribute bold across text, list item, and paragraph."""
-        tags = {"b": TagDef(template="**{content}**", distribute=True)}
-        content = "text\n- item\n\npara"
-        nodes = (TagNode("b", None, (TextNode(content, 3),), position=0),)
-        expected = "**text**\n- **item**\n\n**para**"
-        assert transform(nodes, tags) == expected
+        assert transform(_wrap("color", "a\n\nb", "red"), tags) == expected
 
 
 class TestEdgeWhitespace:
@@ -3257,3 +3191,21 @@ class TestPlainRuns:
         assert [transform_module._hug_plain_paragraph(hug, r) for r in plain] == [
             transform_module._hug_paragraph(hug, r) for r in plain
         ]
+
+
+class TestTemplateCache:
+    """Keep the template cache to the templates that tag definitions hold."""
+
+    def test_lengthened_templates_are_not_cached(self) -> None:
+        """Leave the cache as it was after converting inputs with distinct long runs."""
+        bb = BBCode(
+            extra_tags={
+                "f": TagDef(template="```\n{content}\n```"),
+                "s": TagDef(template="`{content}`"),
+            }
+        )
+        bb.convert("[f]x[/f] [s]x[/s]")
+        size = _parse_template.cache_info().currsize
+        for run in range(4, 60):
+            bb.convert(f"[f]{'`' * run}[/f]\n\n[s]{'`' * run}[/s]")
+        assert _parse_template.cache_info().currsize == size

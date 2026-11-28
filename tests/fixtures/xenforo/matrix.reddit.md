@@ -35,7 +35,7 @@ email me
 
 `inline snippet`
 
->!secret!<
+text >!secret!< more
 
 @JohnDoe
 

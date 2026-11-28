@@ -11,6 +11,7 @@ from functools import partial
 from typing import cast, Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
+from bbcodex.emit import close_tag, open_tag
 from bbcodex.escape import (
     EDGE_WHITESPACE,
     encode,
@@ -116,7 +117,6 @@ _FENCE_RUN_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}"
 _BLOCK_LINE_RE = re.compile(
     rf"^(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{_FENCE_RUN_RE.pattern}))", re.MULTILINE
 )
-_FENCE_START_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
 _TEMPLATE_FENCE_RE = re.compile(
     rf"^(?P<indent>(?:(?>[ ]*(?:>[ ]?|{_LIST_MARKER})))*+[ ]*+)"
     rf"(?P<fence>`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})(?P<rest>[^\n]*)$",
@@ -289,7 +289,8 @@ def _check_template(field: str, template: str, *, distribute: bool) -> None:
         ``{text}`` or a line break.
     """
     _check_filters(field, template)
-    for line in _template_lines(template):
+    parsed = _parse_template(template)
+    for line in parsed.lines:
         if line.fence is not None and any(
             m.group(3) for m in _TEMPLATE_PLACEHOLDER_RE.finditer(line.text)
         ):
@@ -299,15 +300,14 @@ def _check_template(field: str, template: str, *, distribute: bool) -> None:
                 "remove the filter"
             )
             raise ValueError(msg)
-    uses = _placeholder_uses(template, "content")
-    if uses > 1:
+    if parsed.content_uses > 1:
         msg = (
             f"TagDef {field} {template!r} uses {CONTENT_PLACEHOLDER} "
-            f"{uses} times; use it once, and {TEXT_PLACEHOLDER} for "
+            f"{parsed.content_uses} times; use it once, and {TEXT_PLACEHOLDER} for "
             "the other places"
         )
         raise ValueError(msg)
-    if distribute and _placeholder_uses(template, "text"):
+    if distribute and parsed.text_uses:
         msg = (
             f"TagDef {field} {template!r} uses {TEXT_PLACEHOLDER} "
             f"with distribute; use {CONTENT_PLACEHOLDER}, or remove "
@@ -320,11 +320,6 @@ def _check_template(field: str, template: str, *, distribute: bool) -> None:
             "distribute; remove the line break, or remove distribute"
         )
         raise ValueError(msg)
-
-
-def _placeholder_uses(template: str, name: str) -> int:
-    """Count a template's placeholders for one value, filtered or not."""
-    return sum(m.group(1) == name for m in _TEMPLATE_PLACEHOLDER_RE.finditer(template))
 
 
 def _check_filters(field: str, template: str) -> None:
@@ -361,12 +356,7 @@ ROLE_COMPATIBLE_FIELDS = frozenset({"role", "raw", "self_closing"})
 
 
 def _role_conflicts(tag_def: TagDef) -> list[str]:
-    """List the rendering fields a tag definition sets besides parsing flags.
-
-    :param tag_def: The tag definition to inspect.
-    :returns: Sorted names of fields outside ``ROLE_COMPATIBLE_FIELDS``
-        whose value differs from the field default.
-    """
+    """List the sorted rendering fields that a definition sets besides parsing flags."""
     return sorted(
         f.name
         for f in fields(tag_def)
@@ -383,12 +373,9 @@ def parse_attrs(raw: str) -> dict[str, str]:
     - Tokens are split on unquoted whitespace.
     - Quoted values ("...") are preserved as single tokens, quotes stripped.
     - A token matching ``identifier=value`` (where identifier is
-      ``[a-zA-Z0-9_]+``) is a named pair.
+      ``[a-zA-Z_][a-zA-Z0-9_]*``) is a named pair.
     - All other tokens are concatenated (space-joined) as the positional value,
-      stored under key ``"0"``.
-
-    Precedence: if a named pair has key ``"0"``, it takes precedence over the
-    positional value.
+      stored under key ``"0"``, which no named pair can use.
 
     :param raw: Raw attribute string from ``TagNode.attr``.
     :returns: Dict mapping ``"0"`` to positional value and key names to their values.
@@ -405,18 +392,14 @@ def parse_attrs(raw: str) -> dict[str, str]:
         else:
             positional_parts.append(token)
 
-    if positional_parts and "0" not in result:
+    if positional_parts:
         result["0"] = " ".join(positional_parts)
 
     return result
 
 
 def _tokenize_attrs(raw: str) -> list[str]:
-    """Split a raw attribute string into tokens respecting quoted values.
-
-    :param raw: Raw attribute string.
-    :returns: List of token strings with quotes stripped from quoted values.
-    """
+    """Split a raw attribute string into tokens, unquoting quoted values."""
     tokens: list[str] = []
     i = 0
     length = len(raw)
@@ -460,16 +443,7 @@ def _tokenize_attrs(raw: str) -> list[str]:
 
 
 def _find_eq_in_token(raw: str, start: int) -> int | None:
-    """Find the position of ``=`` within a non-whitespace token span.
-
-    Scan forward from ``start`` through non-whitespace characters and return
-    the index of the first ``=`` found, or ``None`` if the span contains no
-    ``=``.
-
-    :param raw: Raw attribute string.
-    :param start: Starting index to search from.
-    :returns: Position of the ``=`` sign, or ``None`` if not found.
-    """
+    """Return the index of the first ``=`` in the token at ``start``, if any."""
     i = start
     length = len(raw)
     while i < length and not raw[i].isspace():
@@ -532,7 +506,10 @@ def _in_link_target(before: str) -> bool:
 
 
 def _build_replacer(
-    tmpl: str, wrap: Callable[[str], str], encode_url: Callable[[str], str]
+    tmpl: str,
+    wrap: Callable[[str], str],
+    encode_url: Callable[[str], str],
+    rewrite: Callable[[str], str] = str,
 ) -> Callable[[re.Match[str]], str]:
     """Build a replacement function for regex substitution.
 
@@ -540,43 +517,17 @@ def _build_replacer(
     :param wrap: Applied to the text the template writes, as in
         ``_fill_groups``.
     :param encode_url: Encodes the text of each ``{N|url}`` run.
+    :param rewrite: Applied to each captured group that took part in the
+        match, before it fills the template.
     :returns: A function suitable for ``re.sub``.
     """
 
     def replacer(m: re.Match[str]) -> str:
-        groups = [m.group(i) or "" for i in range(1, m.re.groups + 1)]
-        return _fill_groups(tmpl, groups, wrap, encode_url)
-
-    return replacer
-
-
-def _build_sub_replacer(
-    outer_tmpl: str,
-    sub_compiled: re.Pattern[str],
-    sub_replacer: Callable[[re.Match[str]], str],
-    wrap: Callable[[str], str],
-    encode_url: Callable[[str], str],
-) -> Callable[[re.Match[str]], str]:
-    """Build a replacement function that applies a secondary regex within each match.
-
-    For each outer match, the secondary regex is applied to each captured
-    group before substitution into the outer template.
-
-    :param outer_tmpl: Outer template string with ``{1}``, ``{2}``, etc.
-    :param sub_compiled: Compiled secondary regex pattern.
-    :param sub_replacer: Replacement function for the secondary regex.
-    :param wrap: Applied to the text the outer template writes, as in
-        ``_fill_groups``.
-    :param encode_url: Encodes the text of each ``{N|url}`` run.
-    :returns: A function suitable for ``re.sub``.
-    """
-
-    def replacer(m: re.Match[str]) -> str:
-        transformed = [
-            "" if m.group(i) is None else sub_compiled.sub(sub_replacer, m.group(i))
+        groups = [
+            "" if m.group(i) is None else rewrite(m.group(i))
             for i in range(1, m.re.groups + 1)
         ]
-        return _fill_groups(outer_tmpl, transformed, wrap, encode_url)
+        return _fill_groups(tmpl, groups, wrap, encode_url)
 
     return replacer
 
@@ -639,8 +590,11 @@ def apply_regex_tags(
         if tag_def.sub_pattern is not None and tag_def.sub_replace is not None:
             sub_compiled = re.compile(tag_def.sub_pattern, _REGEX_FLAGS)
             sub_replacer = _build_replacer(tag_def.sub_replace, wrap, encode_url)
-            replacer = _build_sub_replacer(
-                template, sub_compiled, sub_replacer, wrap, encode_url
+            replacer = _build_replacer(
+                template,
+                wrap,
+                encode_url,
+                rewrite=partial(sub_compiled.sub, sub_replacer),
             )
         else:
             replacer = _build_replacer(template, wrap, encode_url)
@@ -1060,17 +1014,12 @@ _ContentContext = Literal["markdown", "code", "math", "html"]
 
 def _content_context(template: str, syntax: frozenset[str]) -> _ContentContext:
     """Name where a template puts ``{content}``: code, math, html or markdown."""
-    if _CODE_SPAN_RE.search(template) or any(
-        line.in_code and CONTENT_PLACEHOLDER in line.text
-        for line in _template_lines(template)
-    ):
+    parsed = _parse_template(template)
+    if parsed.content_in_code:
         return "code"
-    if "math" in syntax and _MATH_BLOCK_RE.search(template):
+    if "math" in syntax and parsed.math_block:
         return "math"
-    before = template.split(CONTENT_PLACEHOLDER, 1)[0]
-    if HTML_BLOCK_RE.match(_BLANK_LINE_RE.split(before)[-1]):
-        return "html"
-    return "markdown"
+    return "html" if parsed.content_in_html else "markdown"
 
 
 class _OutputBudget:
@@ -1267,7 +1216,7 @@ def _placement(line: str, rendered: str) -> tuple[str, str] | None:
     after_marker = line[item.end() :] if item else line
     if not after_marker.strip():
         return "item", " " * len(line.expandtabs(_TAB_WIDTH))
-    if not (rendered.startswith(_BLOCK_SEPARATOR) or _FENCE_START_RE.match(rendered)):
+    if not (rendered.startswith(_BLOCK_SEPARATOR) or _FENCE_RUN_RE.match(rendered)):
         return None
     lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
     return "line", " " * len(lead.expandtabs(_TAB_WIDTH))
@@ -1326,11 +1275,7 @@ def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
 
 
 def _last_char(parts: list[str]) -> str:
-    """Return the last character of the rendered parts, or ``""``, marks aside.
-
-    :param parts: Non-empty rendered output so far.
-    :returns: The last character that reaches the output.
-    """
+    """Return the last output character of the parts, or ``""``, marks aside."""
     for part in reversed(parts):
         index = len(part)
         while index and part[index - 1] in SPAN_MARKS:
@@ -1532,17 +1477,19 @@ def _choose_template(
         and not (attr is not None and tag_def.template_with_attr is not None)
     ):
         return tag_def.template_inline, "inline"
-    selected = _select_template(tag_def, attr, content)
+    if attr is not None:
+        base = tag_def.template_with_attr or tag_def.template
+    else:
+        base = tag_def.template_no_attr or tag_def.template
+    multiline = "\n" in content
+    if multiline and tag_def.template_block is not None:
+        selected = tag_def.template_block
+    else:
+        selected = base
     if selected is None:
         return None
-    if tag_def.distribute and "\n" in content:
-        base = (
-            tag_def.template_with_attr or tag_def.template
-            if attr is not None
-            else tag_def.template_no_attr or tag_def.template
-        )
-        if base is not None:
-            return base, "distribute"
+    if base is not None and tag_def.distribute and multiline:
+        return base, "distribute"
     return selected, "block"
 
 
@@ -1554,17 +1501,11 @@ def _distributed_size_bound(base: str, content: str, attr: str | None) -> int:
     charged for the content once more.
     """
     lines = content.count("\n") + 1
-    bound = len(content) + lines * _size_bound(base, 0, "", attr)
-    if _lengthens_delimiters(base):
+    parsed = _parse_template(base)
+    bound = len(content) + lines * _size_bound(parsed, 0, "", attr)
+    if parsed.lengthens:
         bound += (base.count("`") + base.count("~")) * (len(content) + lines)
     return bound
-
-
-def _lengthens_delimiters(template: str) -> bool:
-    """Tell whether a template holds a code fence or a code span that can grow."""
-    return any(line.fence is not None for line in _template_lines(template)) or bool(
-        _CODE_SPAN_RE.search(template)
-    )
 
 
 def _render_distributed(
@@ -1589,10 +1530,7 @@ def _join_lines(tag_def: TagDef, content: str) -> str:
 def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
     """Lengthen the template's code fences past any run of their character."""
     scanned = content
-    if attr is not None and any(
-        "{attr" in line and not _TEMPLATE_FENCE_RE.match(line)
-        for line in template.split("\n")
-    ):
+    if attr is not None and _parse_template(template).attr_outside_fences:
         scanned = f"{content}\n{attr}"
     longest = {"`": 0, "~": 0}
     for run in _FENCE_RUN_RE.findall(scanned):
@@ -1631,7 +1569,9 @@ def _lengthen_code_spans(template: str, plain: str) -> str:
     return _CODE_SPAN_RE.sub(lengthen, template)
 
 
-def _size_bound(template: str, content_size: int, text: str, attr: str | None) -> int:
+def _size_bound(
+    template: _Template, content_size: int, text: str, attr: str | None
+) -> int:
     """Bound a substitution's length, so the limit is checked before it is built."""
     values = _PlaceholderValues.read(template, text, attr)
 
@@ -1643,16 +1583,17 @@ def _size_bound(template: str, content_size: int, text: str, attr: str | None) -
             return len(value) + 1
         return encoded_length(value, line.filter_of(m))
 
-    return len(template) + sum(
+    return len(template.text) + sum(
         size(m, line)
-        for line in _template_lines(template)
+        for line in template.lines
         for m in _TEMPLATE_PLACEHOLDER_RE.finditer(line.text)
     )
 
 
 def _with_text(template: str, rendered: str, text: str) -> tuple[str, str]:
     """Pass up the children's text, or the Markdown when the template hides them."""
-    if _placeholder_uses(template, "content") or _placeholder_uses(template, "text"):
+    parsed = _parse_template(template)
+    if parsed.content_uses or parsed.text_uses:
         return rendered, text
     return rendered, rendered
 
@@ -1751,11 +1692,12 @@ def _line_affixes(
     There is none when a delimiter can grow with the line, or when
     ``{content}`` is not used exactly once.
     """
-    if _lengthens_delimiters(template) or _placeholder_uses(template, "content") != 1:
+    parsed = _parse_template(template)
+    if parsed.lengthens or parsed.content_uses != 1:
         return None
     if _CONTENT_MARK in template or _CONTENT_MARK in (attr or ""):
         return None
-    filled = _substitute(template, _CONTENT_MARK, "", attr, syntax)
+    filled = _substitute(parsed, _CONTENT_MARK, "", attr, syntax)
     before, _, after = filled.partition(_CONTENT_MARK)
     return None if _CONTENT_MARK in after else (before, after)
 
@@ -1882,45 +1824,8 @@ def _hug_paragraph(hug: Callable[[str], str], block: str) -> list[str]:
     return ["\n".join(lines) for lines in paragraphs]
 
 
-def _select_template(
-    tag_def: TagDef,
-    attr: str | None,
-    content: str,
-) -> str | None:
-    """Select the appropriate template for a tag.
-
-    Selection priority:
-
-    1. If attr is present: ``template_with_attr``, falling back to ``template``.
-    2. If attr is absent: ``template_no_attr``, falling back to ``template``.
-    3. If content contains newlines and ``template_block`` is set, it overrides
-       the result of steps 1--2.
-
-    Returns ``None`` when no template applies (the tag is treated as unknown).
-
-    :param tag_def: The tag definition.
-    :param attr: The attribute value (or ``None``).
-    :param content: The transformed content string.
-    :returns: The selected template string, or ``None`` if no template applies.
-    """
-    if attr is not None:
-        selected = tag_def.template_with_attr or tag_def.template
-    else:
-        selected = tag_def.template_no_attr or tag_def.template
-
-    if "\n" in content and tag_def.template_block is not None:
-        selected = tag_def.template_block
-
-    return selected
-
-
 def _apply_prefix(content: str, prefix: str) -> str:
-    """Apply a prefix to each line of content.
-
-    :param content: The content string.
-    :param prefix: The prefix to apply to each line.
-    :returns: The prefixed content.
-    """
+    """Put a prefix before each line of content, but not after a trailing newline."""
     lines = content.split("\n")
     if lines and lines[-1] == "":
         return "\n".join(prefix + line for line in lines[:-1]) + "\n"
@@ -1929,24 +1834,29 @@ def _apply_prefix(content: str, prefix: str) -> str:
 
 def _lengthen_delimiters(
     template: str, content: str, attr: str | None, text: str = ""
-) -> str:
-    """Lengthen fences and code spans past every value, before filling and bounding.
+) -> _Template:
+    """Parse a template with fences and code spans lengthened past every value.
 
     A template with no backtick or tilde has none, and its content is not
     scanned: each level of nesting would otherwise scan all of it again.
     The runs are counted without the marks, which split a run between two
     text nodes.
     """
+    parsed = _parse_template(template)
     if "`" not in template and "~" not in template:
-        return template
+        return parsed
     plain = strip_markers(content)
-    has_text = _placeholder_uses(template, "text")
-    scanned = f"{plain}\n{_single_line(text)}" if has_text else plain
-    return _lengthen_code_spans(_lengthen_fences(template, scanned, attr), plain)
+    scanned = f"{plain}\n{_single_line(text)}" if parsed.text_uses else plain
+    lengthened = _lengthen_code_spans(_lengthen_fences(template, scanned, attr), plain)
+    return parsed if lengthened == template else _build_template(lengthened)
 
 
 def _substitute(
-    template: str, content: str, text: str, attr: str | None, syntax: frozenset[str]
+    template: _Template,
+    content: str,
+    text: str,
+    attr: str | None,
+    syntax: frozenset[str],
 ) -> str:
     """Substitute placeholders in a template string in one pass.
 
@@ -1976,7 +1886,7 @@ def _substitute(
 
     return "\n".join(
         _TEMPLATE_PLACEHOLDER_RE.sub(lambda m, line=line: fill(m, line), line.text)
-        for line in _template_lines(template)
+        for line in template.lines
     )
 
 
@@ -2032,6 +1942,106 @@ def _closes(opener: tuple[str, int], fence: str, rest: str) -> bool:
 
 
 @dataclass(frozen=True, slots=True)
+class _UrlRun:
+    """Hold a run of adjacent URL-filtered placeholders, which make one URL.
+
+    :param placeholders: The placeholders in the run.
+    :param image: Whether every placeholder in the run has the ``image`` filter.
+    :param autolink: Whether the run fills a ``<…>`` that Markdown reads as an
+        autolink.
+    """
+
+    placeholders: tuple[re.Match[str], ...]
+    image: bool
+    autolink: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Template:
+    """Hold what rendering asks of a template again and again, found once.
+
+    :param text: The template.
+    :param lines: The template's lines, marked for code fences.
+    :param content_uses: How many ``{content}`` placeholders it has.
+    :param text_uses: How many ``{text}`` placeholders it has.
+    :param keyed: Whether a placeholder reads an ``{attr.KEY}``.
+    :param lengthens: Whether it holds a code fence or a code span that can
+        grow.
+    :param attr_outside_fences: Whether a line that is not a fence line has
+        ``{attr``.
+    :param url_runs: The runs of URL-filtered placeholders that start a URL.
+    :param content_in_code: Whether ``{content}`` lands in code.
+    :param math_block: Whether it holds a ``$$`` block around ``{content}``.
+    :param content_in_html: Whether ``{content}`` follows an HTML block tag.
+    """
+
+    text: str
+    lines: tuple[_TemplateLine, ...]
+    content_uses: int
+    text_uses: int
+    keyed: bool
+    lengthens: bool
+    attr_outside_fences: bool
+    url_runs: tuple[_UrlRun, ...]
+    content_in_code: bool
+    math_block: bool
+    content_in_html: bool
+
+
+@functools.lru_cache(maxsize=1024)
+def _parse_template(template: str) -> _Template:
+    """Parse a template of a tag definition once, so each tag does not scan it again.
+
+    Only these templates are cached. A template that holds a fence or code span
+    lengthened to fit its content is parsed by ``_build_template`` alone, or its
+    text would stay in memory as a cache key.
+    """
+    return _build_template(template)
+
+
+def _build_template(template: str) -> _Template:
+    """Parse a template, with no cache."""
+    lines = tuple(_template_lines(template))
+    placeholders = list(_TEMPLATE_PLACEHOLDER_RE.finditer(template))
+    runs: list[list[re.Match[str]]] = []
+    for m in placeholders:
+        if m.group(3) not in URL_FILTERS:
+            continue
+        if runs and runs[-1][-1].end() == m.start():
+            runs[-1].append(m)
+        elif m.start() == 0 or template[m.start() - 1] in _URL_OPENERS:
+            runs.append([m])
+    before = template.split(CONTENT_PLACEHOLDER, 1)[0]
+    code_span = bool(_CODE_SPAN_RE.search(template))
+    return _Template(
+        text=template,
+        lines=lines,
+        content_uses=sum(m.group(1) == "content" for m in placeholders),
+        text_uses=sum(m.group(1) == "text" for m in placeholders),
+        keyed=any(m.group(2) for m in placeholders),
+        lengthens=code_span or any(line.fence is not None for line in lines),
+        attr_outside_fences=any(
+            "{attr" in line and not _TEMPLATE_FENCE_RE.match(line)
+            for line in template.split("\n")
+        ),
+        url_runs=tuple(
+            _UrlRun(
+                tuple(run),
+                image=all(m.group(3) == "image" for m in run),
+                autolink=_forms_autolink(
+                    template, lines, run[0].start(), run[-1].end()
+                ),
+            )
+            for run in runs
+        ),
+        content_in_code=code_span
+        or any(line.in_code and CONTENT_PLACEHOLDER in line.text for line in lines),
+        math_block=bool(_MATH_BLOCK_RE.search(template)),
+        content_in_html=bool(HTML_BLOCK_RE.match(_BLANK_LINE_RE.split(before)[-1])),
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class _PlaceholderValues:
     """Hold a tag's placeholder values, with its attribute parsed once.
 
@@ -2045,10 +2055,11 @@ class _PlaceholderValues:
     parsed: dict[str, str]
 
     @classmethod
-    def read(cls, template: str, text: str, attr: str | None) -> _PlaceholderValues:
+    def read(
+        cls, template: _Template, text: str, attr: str | None
+    ) -> _PlaceholderValues:
         """Read the values, parsing the attribute only if the template has keys."""
-        keyed = any(m.group(2) for m in _TEMPLATE_PLACEHOLDER_RE.finditer(template))
-        parsed = parse_attrs(attr) if keyed and attr is not None else {}
+        parsed = parse_attrs(attr) if template.keyed and attr is not None else {}
         return cls(text, attr if attr is not None else "", parsed)
 
     def of(self, m: re.Match[str]) -> str:
@@ -2069,9 +2080,10 @@ def _without_link(
     ``{text}``, such as an image, gives the text, Markdown-escaped. One that
     shows neither hid the children, so it gives nothing.
     """
-    if _placeholder_uses(template, "content"):
+    parsed = _parse_template(template)
+    if parsed.content_uses:
         return content, text
-    if not _placeholder_uses(template, "text"):
+    if not parsed.text_uses:
         return "", ""
     value = _single_line(text)
     walk.budget.check(encoded_length(value, None))
@@ -2098,28 +2110,22 @@ def _drops_link(template: str, text: str, attr: str | None) -> bool:
     after other template text, as in ``mailto:{attr|url}``, has a fixed
     scheme and is not checked.
     """
-    values = _PlaceholderValues.read(template, text, attr)
-    runs: list[list[re.Match[str]]] = []
-    for m in _TEMPLATE_PLACEHOLDER_RE.finditer(template):
-        if m.group(3) not in URL_FILTERS:
-            continue
-        if runs and runs[-1][-1].end() == m.start():
-            runs[-1].append(m)
-        elif m.start() == 0 or template[m.start() - 1] in _URL_OPENERS:
-            runs.append([m])
-    for run in runs:
-        url = "".join(values.of(m) for m in run)
-        if is_unsafe_url(url, image=all(m.group(3) == "image" for m in run)):
+    parsed = _parse_template(template)
+    if not parsed.url_runs:
+        return False
+    values = _PlaceholderValues.read(parsed, text, attr)
+    for run in parsed.url_runs:
+        url = "".join(values.of(m) for m in run.placeholders)
+        if is_unsafe_url(url, image=run.image):
             return True
-        start, end = run[0].start(), run[-1].end()
-        if _forms_autolink(template, start, end) and not _AUTOLINK_RE.fullmatch(
-            encode_url(url)
-        ):
+        if run.autolink and not _AUTOLINK_RE.fullmatch(encode_url(url)):
             return True
     return False
 
 
-def _forms_autolink(template: str, start: int, end: int) -> bool:
+def _forms_autolink(
+    template: str, lines: Sequence[_TemplateLine], start: int, end: int
+) -> bool:
     """Tell whether ``<…>`` around a run of placeholders is one Markdown reads.
 
     It is not one inside a fenced block or a code span, nor when a
@@ -2133,7 +2139,7 @@ def _forms_autolink(template: str, start: int, end: int) -> bool:
     )
     if backslashes % 2:
         return False
-    line = _template_lines(template)[template.count("\n", 0, start)]
+    line = lines[template.count("\n", 0, start)]
     if line.in_code or line.fence is not None:
         return False
     return not _in_code_span(line.text, start - 1 - line_start)
@@ -2203,9 +2209,7 @@ def _handle_unknown(
     if unknown_tags == "error":
         raise UnknownTagError(node.name, node.position)
 
-    opening = mark(
-        f"[{node.name}]" if node.attr is None else f"[{node.name}={node.attr}]"
-    )
+    opening = mark(open_tag(node))
     if node.self_closing:
         return opening
-    return f"{opening}{content}{mark(f'[/{node.name}]')}"
+    return f"{opening}{content}{mark(close_tag(node))}"

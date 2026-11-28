@@ -52,8 +52,7 @@ fonted
 
 `inline snippet`
 
-> [!info]- Spoiler
-> secret
+text <details><summary>Spoiler</summary>secret</details> more
 
 @JohnDoe
 

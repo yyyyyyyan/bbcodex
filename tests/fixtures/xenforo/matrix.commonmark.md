@@ -55,11 +55,7 @@ fonted
 
 `inline snippet`
 
-<details><summary>Spoiler</summary>
-
-secret
-
-</details>
+text <details><summary>Spoiler</summary>secret</details> more
 
 @JohnDoe
 

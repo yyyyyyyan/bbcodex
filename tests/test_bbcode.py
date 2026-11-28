@@ -8,7 +8,7 @@ import re
 import sys
 from pathlib import Path
 from types import MappingProxyType
-from typing import TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING
 
 import pytest
 
@@ -122,98 +122,66 @@ class TestPublicExports:
 class TestBasicConversion:
     """Test basic BBCode-to-Markdown conversion."""
 
-    def test_bold(self) -> None:
-        """Convert bold tag to Markdown."""
-        assert BBCode().convert("[b]hello[/b]") == "**hello**"
-
-    def test_italic(self) -> None:
-        """Convert italic tag to Markdown."""
-        assert BBCode().convert("[i]hello[/i]") == "*hello*"
-
-    def test_url_with_attr(self) -> None:
-        """Convert URL tag with attribute to Markdown link."""
-        result = BBCode().convert("[url=https://x.com]link[/url]")
-        assert result == "[link](https://x.com)"
-
-    def test_plain_text(self) -> None:
-        """Pass through plain text unchanged."""
-        assert BBCode().convert("plain text") == "plain text"
-
-    def test_nested_tags(self) -> None:
-        """Convert nested formatting tags."""
-        result = BBCode().convert("[b][i]bold italic[/i][/b]")
-        assert result == "***bold italic***"
-
-    def test_url_without_attr(self) -> None:
-        """Convert URL tag without attribute to auto-link."""
-        result = BBCode().convert("[url]https://x.com[/url]")
-        assert result == "<https://x.com>"
-
-    def test_image(self) -> None:
-        """Convert image tag to Markdown image."""
-        result = BBCode().convert("[img]https://example.com/pic.png[/img]")
-        assert result == "![image](https://example.com/pic.png)"
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[b]hello[/b]", "**hello**", id="bold"),
+            pytest.param("[i]hello[/i]", "*hello*", id="italic"),
+            pytest.param(
+                "[url=https://x.com]link[/url]", "[link](https://x.com)", id="url"
+            ),
+            pytest.param("[url]https://x.com[/url]", "<https://x.com>", id="autolink"),
+            pytest.param("plain text", "plain text", id="plain-text"),
+            pytest.param("[b][i]bold italic[/i][/b]", "***bold italic***", id="nested"),
+            pytest.param(
+                "[img]https://example.com/pic.png[/img]",
+                "![image](https://example.com/pic.png)",
+                id="image",
+            ),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Render a basic tag as its Markdown counterpart."""
+        assert BBCode().convert(source) == expected
 
 
-class TestCodeLanguage:
-    """Test code block language info preservation."""
+class TestCodeAndLists:
+    """Test code blocks and lists."""
 
-    def test_code_block_with_language(self) -> None:
-        """Preserve language info on fenced code blocks."""
-        result = BBCode().convert("[code=python]\nx = 1\n[/code]")
-        assert "```python" in result
-
-    def test_code_block_without_language(self) -> None:
-        """Render code block without language when no attr."""
-        result = BBCode().convert("[code]\nx = 1\n[/code]")
-        assert result.startswith("```\n")
-
-    def test_inline_code_unchanged(self) -> None:
-        """Render single-line code as inline backticks."""
-        assert BBCode().convert("[code]x = 1[/code]") == "`x = 1`"
-
-
-class TestOrderedLists:
-    """Test ordered and unordered list conversion."""
-
-    def test_ordered_list(self) -> None:
-        """Convert ordered list items to numbered markers."""
-        result = BBCode().convert("[list=1][*]first[*]second[*]third[/list]")
-        assert "1. first" in result
-        assert "1. second" in result
-        assert "1. third" in result
-
-    def test_unordered_list(self) -> None:
-        """Convert unordered list items to dash markers."""
-        result = BBCode().convert("[list][*]a[*]b[/list]")
-        assert "- a" in result
-        assert "- b" in result
-
-    def test_mixed_lists_in_document(self) -> None:
-        """Handle mixed ordered and unordered lists in same document."""
-        text = "[list][*]bullet[/list]\n[list=1][*]numbered[/list]"
-        result = BBCode().convert(text)
-        assert "- bullet" in result
-        assert "1. numbered" in result
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[code=python]\nx = 1\n[/code]",
+                "```python\nx = 1\n```",
+                id="code-block-with-language",
+            ),
+            pytest.param("[code]\nx = 1\n[/code]", "```\nx = 1\n```", id="code-block"),
+            pytest.param("[code]x = 1[/code]", "`x = 1`", id="inline-code"),
+            pytest.param(
+                "[list=1][*]first[*]second[*]third[/list]",
+                "1. first\n1. second\n1. third",
+                id="ordered-list",
+            ),
+            pytest.param("[list][*]a[*]b[/list]", "- a\n- b", id="unordered-list"),
+            pytest.param(
+                "[list][*]bullet[/list]\n[list=1][*]numbered[/list]",
+                "- bullet\n\n1. numbered",
+                id="mixed-lists",
+            ),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Render code as a span or a fence, and lists with their markers."""
+        assert BBCode().convert(source) == expected
 
 
 class TestDefaults:
     """Test default profile and preset configuration."""
 
     def test_default_profile_is_common(self) -> None:
-        """Verify default instance uses common profile tags."""
-        bb = BBCode()
-        assert "b" in bb.tags
-        assert "i" in bb.tags
-        assert "u" in bb.tags
-        assert "s" in bb.tags
-        assert "url" in bb.tags
-        assert "img" in bb.tags
-        assert "quote" in bb.tags
-        assert "code" in bb.tags
-        assert "spoiler" in bb.tags
-        assert "color" in bb.tags
-        assert "hr" in bb.tags
+        """Define the same tags as the ``common`` profile."""
+        assert BBCode().tags == BBCode(profile="common").tags
 
     def test_default_preset_is_gfm(self) -> None:
         """Verify default instance uses GFM preset for strikethrough."""
@@ -239,42 +207,22 @@ class TestSubclass:
 class TestProfileLoading:
     """Test loading different profiles."""
 
-    def test_gazelle_profile(self) -> None:
-        """Load gazelle profile with its specific tags."""
-        bb = BBCode(profile="gazelle")
-        assert "hide" in bb.tags
-        assert "artist" in bb.tags
-
-    def test_phpbb_profile(self) -> None:
-        """Load phpbb profile with its specific tags."""
-        bb = BBCode(profile="phpbb")
-        assert "email" in bb.tags
-        assert "sub" in bb.tags
-        assert "sup" in bb.tags
-
-    def test_nonexistent_profile(self) -> None:
-        """Raise ProfileNotFoundError for nonexistent profile."""
-        with pytest.raises(ProfileNotFoundError):
-            BBCode(profile="nonexistent")
+    @pytest.mark.parametrize(
+        ("profile", "tags"),
+        [("gazelle", {"hide", "artist"}), ("phpbb", {"email", "sub", "sup"})],
+    )
+    def test_profile_defines_its_tags(self, profile: str, tags: set[str]) -> None:
+        """Define the tags specific to the profile."""
+        assert tags <= BBCode(profile=profile).tags.keys()
 
 
 class TestPresetOverride:
     """Test preset parameter overrides."""
 
-    def test_reddit_spoiler(self) -> None:
-        """Convert spoiler with the reddit preset."""
-        result = BBCode(preset="reddit").convert("[spoiler]text[/spoiler]")
-        assert result == ">!text!<"
-
     def test_gfm_spoiler(self) -> None:
-        """Convert spoiler with gfm preset uses details element."""
+        """Render a spoiler as a ``<details>`` element with the gfm preset."""
         result = BBCode(preset="gfm").convert("[spoiler]text[/spoiler]")
-        assert "<details>" in result
-
-    def test_nonexistent_preset(self) -> None:
-        """Raise PresetNotFoundError for nonexistent preset."""
-        with pytest.raises(PresetNotFoundError):
-            BBCode(preset="nonexistent")
+        assert result == "<details><summary>Spoiler</summary>\n\ntext\n\n</details>"
 
 
 class TestRedditPreset:
@@ -285,52 +233,43 @@ class TestRedditPreset:
         """Build a BBCode with the default profile and the reddit preset."""
         return BBCode(preset="reddit")
 
-    def test_image_with_a_data_url_is_not_linked(self, bb: BBCode) -> None:
-        """Drop the link for a ``data:`` image, which reddit renders as a link."""
-        assert bb.convert("[img]data:image/svg+xml,x[/img]") == "data:image/svg+xml,x"
-
-    def test_underline_stripped(self, bb: BBCode) -> None:
-        """Strip underline tags to plain text."""
-        assert bb.convert("[u]text[/u]") == "text"
-
-    def test_img_to_link(self, bb: BBCode) -> None:
-        """Convert image embed to a plain link."""
-        result = bb.convert("[img]https://example.com/pic.jpg[/img]")
-        assert result == "[image](https://example.com/pic.jpg)"
-
-    def test_spoiler(self, bb: BBCode) -> None:
-        """Convert spoiler to reddit syntax."""
-        assert bb.convert("[spoiler]text[/spoiler]") == ">!text!<"
-
-    def test_subscript_stripped(self, bb: BBCode) -> None:
-        """Strip subscript tags to plain text."""
-        assert bb.convert("[sub]text[/sub]") == "text"
-
-    def test_email_with_attr_stripped(self, bb: BBCode) -> None:
-        """Strip email tag with attribute to plain text."""
-        assert bb.convert("[email=foo@example.com]Email[/email]") == "Email"
-
-    def test_email_without_attr_stripped(self, bb: BBCode) -> None:
-        """Strip email tag without attribute to plain text."""
-        assert bb.convert("[email]foo@example.com[/email]") == "foo@example.com"
-
-    def test_table_degrades(self, bb: BBCode) -> None:
-        """Degrade table to plain text without HTML."""
-        result = bb.convert("[table][tr][td]cell[/td][/tr][/table]")
-        assert "<" not in result
-        assert "cell" in result
-
-    def test_th_bold(self, bb: BBCode) -> None:
-        """Render table header cells as bold text."""
-        assert bb.convert("[th]Header[/th]") == "**Header**"
-
-    def test_strikethrough(self, bb: BBCode) -> None:
-        """Verify strikethrough renders correctly."""
-        assert bb.convert("[s]text[/s]") == "~~text~~"
-
-    def test_superscript(self, bb: BBCode) -> None:
-        """Verify superscript renders correctly."""
-        assert bb.convert("[sup]text[/sup]") == "^(text)"
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[img]data:image/svg+xml,x[/img]",
+                "data:image/svg+xml,x",
+                id="data-url-image-is-not-linked",
+            ),
+            pytest.param("[u]text[/u]", "text", id="underline-stripped"),
+            pytest.param(
+                "[img]https://example.com/pic.jpg[/img]",
+                "[image](https://example.com/pic.jpg)",
+                id="image-to-link",
+            ),
+            pytest.param("[spoiler]text[/spoiler]", ">!text!<", id="spoiler"),
+            pytest.param("[sub]text[/sub]", "text", id="subscript-stripped"),
+            pytest.param(
+                "[email=foo@example.com]Email[/email]", "Email", id="email-with-attr"
+            ),
+            pytest.param(
+                "[email]foo@example.com[/email]", "foo@example.com", id="email-without-attr"
+            ),
+            pytest.param(
+                "[table][tr][td]cell[/td][/tr][/table]", "cell", id="table-degrades"
+            ),
+            pytest.param("[th]Header[/th]", "**Header**", id="th-bold"),
+            pytest.param("[s]text[/s]", "~~text~~", id="strikethrough"),
+            pytest.param("[sup]text[/sup]", "^(text)", id="superscript"),
+            pytest.param(
+                "[spoiler=Plot]twist[/spoiler]", "Plot: >!twist!<", id="titled-spoiler"
+            ),
+            pytest.param("[b]one\ntwo[/b]", "**one**\n\n**two**", id="multiline-bold"),
+        ],
+    )
+    def test_converts(self, bb: BBCode, source: str, expected: str) -> None:
+        """Render each tag in the reddit flavor, or as plain text."""
+        assert bb.convert(source) == expected
 
     @pytest.mark.parametrize("separator", ["\n", "\n\n"])
     def test_multiline_spoiler_wraps_each_paragraph(
@@ -339,14 +278,6 @@ class TestRedditPreset:
         """Wrap every output paragraph in its own spoiler markers."""
         result = bb.convert(f"[spoiler]one{separator}two[/spoiler]")
         assert result == ">!one!<\n\n>!two!<"
-
-    def test_titled_spoiler_keeps_title(self, bb: BBCode) -> None:
-        """Keep a spoiler title as a visible label before the spoiler."""
-        assert bb.convert("[spoiler=Plot]twist[/spoiler]") == "Plot: >!twist!<"
-
-    def test_multiline_bold_wraps_each_paragraph(self, bb: BBCode) -> None:
-        """Wrap every output paragraph of distributed emphasis separately."""
-        assert bb.convert("[b]one\ntwo[/b]") == "**one**\n\n**two**"
 
 
 class TestCustomProfileDirs:
@@ -361,7 +292,6 @@ class TestCustomProfileDirs:
         )
 
         bb = BBCode(profile="custom", profile_dirs=[tmp_path])
-        assert "mytag" in bb.tags
         result = bb.convert("[mytag]hello[/mytag]")
         assert result == "<<hello>>"
 
@@ -374,7 +304,7 @@ class TestCustomProfileDirs:
         )
 
         bb = BBCode(profile="strdir", profile_dirs=[str(tmp_path)])
-        assert "strtag" in bb.tags
+        assert bb.convert("[strtag]x[/strtag]") == "(x)"
 
 
 class TestExtraTags:
@@ -389,12 +319,6 @@ class TestExtraTags:
         """Override an existing tag via extra_tags."""
         bb = BBCode(extra_tags={"b": TagDef(template="__{content}__")})
         assert bb.convert("[b]x[/b]") == "__x__"
-
-    def test_extra_tags_do_not_remove_existing(self) -> None:
-        """Verify extra_tags only adds/overrides, does not remove."""
-        bb = BBCode(extra_tags={"custom": TagDef(template="[{content}]")})
-        assert "b" in bb.tags
-        assert "custom" in bb.tags
 
     def test_self_closing_extra_tag(self) -> None:
         """Add a self-closing tag via ``extra_tags``."""
@@ -430,7 +354,6 @@ class TestWithTags:
         """Add a new tag via with_tags()."""
         base = BBCode()
         custom = base.with_tags(x=TagDef(template="[{content}]"))
-        assert "x" in custom.tags
         assert custom.convert("[x]hello[/x]") == "[hello]"
 
     def test_override_existing_tag(self) -> None:
@@ -443,14 +366,7 @@ class TestWithTags:
         base = BBCode()
         original_tags = dict(base.tags)
         base.with_tags(x=TagDef(template="[{content}]"))
-        assert "x" not in base.tags
         assert dict(base.tags) == original_tags
-
-    def test_returns_new_instance(self) -> None:
-        """Verify with_tags() returns a new instance."""
-        base = BBCode()
-        custom = base.with_tags(x=TagDef(template="[{content}]"))
-        assert base is not custom
 
     def test_preserves_unknown_tags_strategy(self) -> None:
         """Verify with_tags() preserves unknown_tags setting."""
@@ -462,7 +378,6 @@ class TestWithTags:
     def test_dict_with_non_identifier_tag_name(self) -> None:
         """Accept non-identifier tag names via the dict parameter."""
         custom = BBCode().with_tags({"*": TagDef(template="- {content}")})
-        assert "*" in custom.tags
         assert custom.convert("[*]item[/*]") == "- item"
 
     def test_dict_and_kwargs_merged(self) -> None:
@@ -477,7 +392,7 @@ class TestWithTags:
     def test_dict_none_default(self) -> None:
         """Pass tags=None explicitly (same as omitting it)."""
         custom = BBCode().with_tags(None, x=TagDef(template="[{content}]"))
-        assert "x" in custom.tags
+        assert custom.convert("[x]a[/x]") == "[a]"
 
     def test_dict_only(self) -> None:
         """Pass only the dict parameter with no kwargs."""
@@ -493,26 +408,23 @@ class TestValidate:
         assert BBCode().validate("[b]hello[/b]") == []
 
     def test_unclosed_tag(self) -> None:
-        """Detect unclosed tag."""
-        issues = BBCode().validate("[b]unclosed")
-        assert len(issues) == 1
-        assert issues[0].tag == "b"
+        """Report an unclosed tag at its opening tag."""
+        assert BBCode().validate("[b]unclosed") == [
+            ValidationIssue("b", "Unclosed tag", 0)
+        ]
 
     def test_unknown_tag_error_mode(self) -> None:
-        """Detect unknown tag in error mode."""
-        issues = BBCode(unknown_tags="error").validate("[foo]x[/foo]")
-        assert len(issues) >= 1
-        assert any(issue.tag == "foo" for issue in issues)
+        """Report an unknown tag in error mode."""
+        assert BBCode(unknown_tags="error").validate("[foo]x[/foo]") == [
+            ValidationIssue("foo", "Unknown tag", 0)
+        ]
 
-    def test_unknown_tag_passthrough_mode(self) -> None:
-        """Ignore unknown tags in passthrough mode."""
-        issues = BBCode(unknown_tags="passthrough").validate("[foo]x[/foo]")
-        assert all(issue.tag != "foo" for issue in issues)
-
-    def test_strip_maps_to_passthrough(self) -> None:
-        """Verify strip mode maps to passthrough for validation."""
-        issues = BBCode(unknown_tags="strip").validate("[foo]x[/foo]")
-        assert all(issue.tag != "foo" for issue in issues)
+    @pytest.mark.parametrize("strategy", ["passthrough", "strip"])
+    def test_unknown_tag_is_not_reported(
+        self, strategy: Literal["passthrough", "strip"]
+    ) -> None:
+        """Report nothing for an unknown tag when it is kept or stripped."""
+        assert BBCode(unknown_tags=strategy).validate("[foo]x[/foo]") == []
 
     def test_no_false_positives_for_regex_markers(self) -> None:
         """Return no issues for regex-handled list markers."""
@@ -587,14 +499,14 @@ class TestTagsProperty:
             bb.tags["x"] = TagDef(template="nope")  # ty: ignore[invalid-assignment]
 
     def test_reflects_extra_tags(self) -> None:
-        """Verify tags property includes ``extra_tags``."""
+        """Add ``extra_tags`` to the profile's tags, removing none."""
         bb = BBCode(extra_tags={"custom": TagDef(template="[{content}]")})
-        assert "custom" in bb.tags
+        assert bb.tags.keys() == BBCode().tags.keys() | {"custom"}
 
     def test_reflects_with_tags(self) -> None:
-        """Verify tags property includes tags added via ``with_tags()``."""
+        """Add the tags from ``with_tags()`` to the instance's tags, removing none."""
         bb = BBCode().with_tags(x=TagDef(template="[{content}]"))
-        assert "x" in bb.tags
+        assert bb.tags.keys() == BBCode().tags.keys() | {"x"}
 
 
 class TestImmutability:
@@ -606,13 +518,6 @@ class TestImmutability:
         result1 = bb.convert("[b]hello[/b]")
         result2 = bb.convert("[b]hello[/b]")
         assert result1 == result2 == "**hello**"
-
-    def test_with_tags_does_not_mutate_original(self) -> None:
-        """Verify with_tags() does not mutate the original instance."""
-        base = BBCode()
-        base_tag_count = len(base.tags)
-        base.with_tags(newtag=TagDef(template="---"))
-        assert len(base.tags) == base_tag_count
 
 
 class TestUnknownTags:
@@ -642,65 +547,38 @@ class TestUnknownTags:
 class TestGazelleHeadings:
     """Test gazelle heading regex patterns match exact ``=`` counts."""
 
-    @pytest.fixture
-    def bb(self) -> BBCode:
-        """Create a BBCode instance with gazelle profile."""
-        return BBCode(profile="gazelle")
-
-    def test_heading_2(self, bb: BBCode) -> None:
-        """Convert ``==text==`` to h2."""
-        assert bb.convert("==Hello World==") == "## Hello World"
-
-    def test_heading_3(self, bb: BBCode) -> None:
-        """Convert ``===text===`` to h3."""
-        assert (
-            bb.convert("===Adding Release to Collage===")
-            == "### Adding Release to Collage"
-        )
-
-    def test_heading_4(self, bb: BBCode) -> None:
-        """Convert ``====text====`` to h4."""
-        assert bb.convert("====Details====") == "#### Details"
-
-    def test_heading_3_no_stray_equals(self, bb: BBCode) -> None:
-        """Ensure ``===text===`` does not leave stray ``=`` from heading_2."""
-        result = bb.convert("===Adding Release to Collage===")
-        assert "=" not in result
-
-    def test_heading_4_no_stray_equals(self, bb: BBCode) -> None:
-        """Ensure ``====text====`` has no stray ``=`` from other headings."""
-        result = bb.convert("====Details====")
-        assert "=" not in result
-
-    def test_red_heading_3(self) -> None:
-        """Convert heading_3 with red profile."""
-        bb = BBCode(profile="red")
-        assert (
-            bb.convert("===Adding Release to Collage===")
-            == "### Adding Release to Collage"
-        )
+    @pytest.mark.parametrize(
+        ("profile", "source", "expected"),
+        [
+            pytest.param("gazelle", "==Hello World==", "## Hello World", id="h2"),
+            pytest.param(
+                "gazelle",
+                "===Adding Release to Collage===",
+                "### Adding Release to Collage",
+                id="h3",
+            ),
+            pytest.param("gazelle", "====Details====", "#### Details", id="h4"),
+            pytest.param(
+                "red",
+                "===Adding Release to Collage===",
+                "### Adding Release to Collage",
+                id="red-h3",
+            ),
+        ],
+    )
+    def test_heading(self, profile: str, source: str, expected: str) -> None:
+        """Render each run of ``=`` as the heading of its level, no ``=`` left."""
+        assert BBCode(profile=profile).convert(source) == expected
 
 
 class TestDistributeProfilePresetMerge:
     """Test that distribute flag survives profile+preset tag merge."""
 
-    def test_bold_distribute_survives_merge(self) -> None:
-        """Distribute flag must not be lost when profile overrides preset tags."""
-        bb = BBCode()
-        result = bb.convert("[b]para1\n\npara2[/b]")
-        assert result == "**para1**\n\n**para2**"
-
-    def test_italic_distribute_survives_merge(self) -> None:
-        """Distribute flag on italic must survive profile+preset merge."""
-        bb = BBCode()
-        result = bb.convert("[i]para1\n\npara2[/i]")
-        assert result == "*para1*\n\n*para2*"
-
-    def test_strikethrough_distribute_survives_merge(self) -> None:
-        """Distribute flag on strikethrough must survive profile+preset merge."""
-        bb = BBCode()
-        result = bb.convert("[s]para1\n\npara2[/s]")
-        assert result == "~~para1~~\n\n~~para2~~"
+    @pytest.mark.parametrize(("tag", "marker"), [("b", "**"), ("i", "*"), ("s", "~~")])
+    def test_distribute_survives_merge(self, tag: str, marker: str) -> None:
+        """Wrap each paragraph separately when the profile maps the tag to a role."""
+        result = BBCode().convert(f"[{tag}]para1\n\npara2[/{tag}]")
+        assert result == f"{marker}para1{marker}\n\n{marker}para2{marker}"
 
 
 class TestBlankInlineRoles:
@@ -758,23 +636,20 @@ class TestRawTagIntegration:
         assert issues == []
 
     def test_convert_preserves_raw_content(self) -> None:
-        """Convert preserves literal text inside code block."""
+        """Keep BBCode inside a code block as literal text."""
         bb = BBCode(profile="common")
-        result = bb.convert("[code][b]not bold[/b][/code]")
-        assert "[b]not bold[/b]" in result
-        assert "**not bold**" not in result
+        assert bb.convert("[code][b]not bold[/b][/code]") == "`[b]not bold[/b]`"
 
     def test_convert_code_block_with_brackets(self) -> None:
-        """Convert preserves brackets in code block."""
+        """Keep brackets inside a code block as written."""
         bb = BBCode(profile="red")
         result = bb.convert("[php]Ra - To Sirius [MP3 / 320][/php]")
-        assert "[MP3 / 320]" in result
+        assert result == "`Ra - To Sirius [MP3 / 320]`"
 
     def test_fix_raw_tag_round_trip(self) -> None:
-        """Fix preserves content inside raw tags."""
+        """Leave the content of a raw tag alone."""
         bb = BBCode(profile="common")
-        result = bb.fix("[code][b]text[/b][/code]")
-        assert "[b]text[/b]" in result
+        assert bb.fix("[code][b]text[/b][/code]") == "[code][b]text[/b][/code]"
 
 
 class TestRoles:
@@ -918,9 +793,16 @@ class TestDeepNesting:
         result = bb.convert("[b]" * n + "x" + "[/b]" * n)
         assert result == "**" * n + "x" + "**" * n
 
-    def test_convert_past_cap_keeps_excess_as_text(self, bb: BBCode) -> None:
-        """Keep tags past the cap, and their closing tags, as text."""
-        cap, extra = self._CAP, 9_000
+    @pytest.mark.parametrize("extra", [9_000, 99_900], ids=["9k", "100k"])
+    def test_convert_past_cap_keeps_excess_as_text(
+        self, bb: BBCode, extra: int
+    ) -> None:
+        """Keep tags past the cap, and their closing tags, as text.
+
+        A hundred thousand levels also checks that conversion does not
+        exhaust the stack.
+        """
+        cap = self._CAP
         n = cap + extra
         result = bb.convert("[b]" * n + "x" + "[/b]" * n)
         excess = r"\[b\]" * extra + "x" + r"\[/b\]" * extra
@@ -971,7 +853,13 @@ class TestDeepNesting:
         """Report the cap once for many sibling tags past it."""
         cap = self._CAP
         issues = bb.validate("[b]" * cap + "[i][/i]" * 1_000 + "[/b]" * cap)
-        assert len(issues) == 1
+        assert issues == [
+            ValidationIssue(
+                "i",
+                f"Nesting deeper than {cap} levels; tag kept as text",
+                cap * len("[b]"),
+            )
+        ]
 
     def test_deep_quotes_with_large_content_stay_small(self, bb: BBCode) -> None:
         """Bound the output of large content inside quotes nested past the cap.
@@ -1011,7 +899,13 @@ class TestDeepNesting:
         bb = BBCode(unknown_tags="error")
         n = 100_000
         issues = bb.validate("[b]" * n + "x" + "[/b]" * n)
-        assert len(issues) == 1
+        assert issues == [
+            ValidationIssue(
+                "b",
+                f"Nesting deeper than {self._CAP} levels; tag kept as text",
+                self._CAP * len("[b]"),
+            )
+        ]
 
     @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
     @pytest.mark.parametrize(
@@ -1085,10 +979,6 @@ class TestDeepNesting:
         assert_cost_independent_of_depth(
             build, getattr(bb, operation), shallow=10, deep=MAX_NESTING_DEPTH
         )
-
-    def test_convert_100k_nesting_completes(self, bb: BBCode) -> None:
-        """Convert 100,000 nested tags without exhausting the stack."""
-        assert "x" in bb.convert("[b]" * 100_000 + "x" + "[/b]" * 100_000)
 
 
 class TestOutputGrowth:
@@ -1390,7 +1280,9 @@ class TestEscaping:
         result = BBCode().convert(
             "[table][tr][td]a\n[x](javascript:y)[/td][/tr][/table]"
         )
-        assert "\\[x\\](javascript:y)" in result
+        assert result == (
+            "<table>\n\n<tr>\n\n<td>\n\na\n\n\\[x\\](javascript:y)\n\n</td></tr>\n\n</table>"
+        )
 
 
 class TestRegexPrePassSpeed:

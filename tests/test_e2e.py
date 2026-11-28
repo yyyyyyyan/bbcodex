@@ -10,7 +10,6 @@ from typer.testing import CliRunner
 
 from bbcodex import BBCode
 from bbcodex.cli import app
-from bbcodex.exceptions import UnknownTagError
 from bbcodex.transform import TagDef
 from tests.conftest import (
     ALL_PRESETS,
@@ -225,10 +224,6 @@ class TestPresetsRenderEveryProfile:
         result = BBCode(profile=profile, preset=preset).convert(_SAMPLE)
         assert result == _SAMPLE_BY_PRESET[preset]
 
-    def test_flavors_all_differ(self) -> None:
-        """Keep the expected sample output distinct for every preset."""
-        assert len(set(_SAMPLE_BY_PRESET.values())) == len(ALL_PRESETS)
-
     @pytest.mark.parametrize(
         ("profile", "alias", "standard"),
         [
@@ -246,19 +241,6 @@ class TestPresetsRenderEveryProfile:
         bb = BBCode(profile=profile, preset=preset)
         assert bb.convert(alias) == bb.convert(standard)
 
-    def test_inline_spoiler_reddit(self) -> None:
-        """Keep XenForo's inline spoiler inside the sentence on Reddit."""
-        bb = BBCode(profile="xenforo", preset="reddit")
-        result = bb.convert("text [ispoiler]secret[/ispoiler] more")
-        assert result == "text >!secret!< more"
-
-    @pytest.mark.parametrize("preset", ["commonmark", "gfm", "github", "obsidian"])
-    def test_inline_spoiler_stays_in_paragraph(self, preset: str) -> None:
-        """Keep XenForo's inline spoiler within one paragraph."""
-        bb = BBCode(profile="xenforo", preset=preset)
-        result = bb.convert("text [ispoiler]secret[/ispoiler] more")
-        assert "\n" not in result
-
 
 class TestLayerComposition:
     """Verify profile layering and tag inheritance."""
@@ -273,10 +255,8 @@ class TestLayerComposition:
 
     def test_gazelle_has_platform_specific_tags(self) -> None:
         """Verify gazelle includes platform-specific tags not in common."""
-        bb_gazelle = BBCode(profile="gazelle", preset="gfm")
-        gazelle_tags = set(bb_gazelle.tags.keys())
-        for tag in ("hide", "artist", "user", "tex", "heading_2"):
-            assert tag in gazelle_tags
+        tags = BBCode(profile="gazelle", preset="gfm").tags.keys()
+        assert {"hide", "artist", "user", "tex", "heading_2"} <= tags
 
     def test_exclude_tags_removes_inherited_tags(self, tmp_path: Path) -> None:
         """Verify ``exclude_tags`` removes tags from the profile layer.
@@ -292,19 +272,13 @@ class TestLayerComposition:
             encoding="utf-8",
         )
         bb = BBCode(profile="test_profile", preset="gfm", profile_dirs=[tmp_path])
-        # Excluded tags are gone (gazelle-specific, not in presets)
-        for tag in ("hide", "artist", "tex"):
-            assert tag not in bb.tags
-        # Other gazelle tags survive
-        assert "user" in bb.tags
-        assert "heading_2" in bb.tags
+        gazelle = BBCode(profile="gazelle", preset="gfm")
+        assert bb.tags.keys() == gazelle.tags.keys() - {"hide", "artist", "tex"}
 
     def test_ops_excludes_gazelle_tags(self) -> None:
         """Verify ops excludes specific gazelle tags."""
-        bb_ops = BBCode(profile="ops", preset="gfm")
-        ops_tags = set(bb_ops.tags.keys())
-        for tag in ("aud", "audio", "mp3", "headline_1", "headline_2"):
-            assert tag not in ops_tags
+        tags = BBCode(profile="ops", preset="gfm").tags.keys()
+        assert tags.isdisjoint({"aud", "audio", "mp3", "headline_1", "headline_2"})
 
 
 def _raw_tag_pairs() -> list[tuple[str, str]]:
@@ -511,22 +485,20 @@ class TestRoundTrip:
     """Verify the validate-fix-validate cycle resolves fixable issues."""
 
     @pytest.mark.parametrize(
-        "broken_input",
+        ("broken_input", "expected"),
         [
-            "[b]unclosed",
-            "[b][i]nested[/b]",
-            "[b]one [i]two [u]three",
+            ("[b]unclosed", "[b]unclosed[/b]"),
+            ("[b][i]nested[/b]", "[b][i]nested[/i][/b]"),
+            ("[b]one [i]two [u]three", "[b]one [i]two [u]three[/u][/i][/b]"),
         ],
         ids=["unclosed-bold", "unclosed-nested", "multiple-unclosed"],
     )
-    def test_fix_resolves_unclosed_tags(self, broken_input: str) -> None:
-        """Fix unclosed tags and verify second validate returns zero issues."""
+    def test_fix_resolves_unclosed_tags(self, broken_input: str, expected: str) -> None:
+        """Close every tag, so ``validate`` then reports nothing."""
         bb = BBCode(profile="common")
-        issues_before = bb.validate(broken_input)
-        assert len(issues_before) > 0
         fixed = bb.fix(broken_input)
-        issues_after = bb.validate(fixed)
-        assert issues_after == []
+        assert fixed == expected
+        assert bb.validate(fixed) == []
 
     @pytest.mark.parametrize(
         ("profile", "name"),
@@ -544,8 +516,7 @@ class TestRoundTrip:
     def test_orphan_closing_tags_preserved(self) -> None:
         """Verify orphan closing tags are kept as literal text by fix."""
         bb = BBCode(profile="common")
-        fixed = bb.fix("[/b]orphan")
-        assert "[/b]" in fixed
+        assert bb.fix("[/b]orphan") == "[/b]orphan"
 
 
 class TestCLIEndToEnd:
@@ -554,8 +525,7 @@ class TestCLIEndToEnd:
     def test_convert_stdin(self) -> None:
         """Convert BBCode from stdin with default settings."""
         result = runner.invoke(app, ["convert"], input="[b]hello[/b]")
-        assert result.exit_code == 0
-        assert "**hello**" in result.output
+        assert (result.exit_code, result.output) == (0, "**hello**")
 
     def test_convert_file(self, tmp_path: Path) -> None:
         """Convert BBCode from a file argument."""
@@ -563,25 +533,22 @@ class TestCLIEndToEnd:
         bbcode_input = read_fixture("common", "basic", "bbcode")
         src.write_text(bbcode_input, encoding="utf-8")
         result = runner.invoke(app, ["convert", str(src)])
-        assert result.exit_code == 0
         expected = read_fixture("common", "basic", "md")
-        assert expected in result.output
+        assert (result.exit_code, result.output) == (0, expected)
 
     def test_convert_with_profile(self) -> None:
         """Convert with an explicit ``--profile`` flag."""
         result = runner.invoke(
             app, ["convert", "--profile", "gazelle"], input="[b]bold[/b]"
         )
-        assert result.exit_code == 0
-        assert "**bold**" in result.output
+        assert (result.exit_code, result.output) == (0, "**bold**")
 
     def test_convert_with_preset(self) -> None:
         """Convert with an explicit ``--preset`` flag."""
         result = runner.invoke(
             app, ["convert", "--preset", "reddit"], input="[b]bold[/b]"
         )
-        assert result.exit_code == 0
-        assert "**bold**" in result.output
+        assert (result.exit_code, result.output) == (0, "**bold**")
 
     def test_validate_clean_exits_0(self) -> None:
         """Exit 0 for valid BBCode input."""
@@ -596,8 +563,7 @@ class TestCLIEndToEnd:
     def test_fix_output(self) -> None:
         """Fix unclosed tags and write corrected BBCode to stdout."""
         result = runner.invoke(app, ["fix"], input="[b]unclosed")
-        assert result.exit_code == 0
-        assert "[b]unclosed[/b]" in result.output
+        assert (result.exit_code, result.stdout) == (0, "[b]unclosed[/b]")
 
     def test_profiles_list(self) -> None:
         """List all built-in profiles and presets."""
@@ -632,8 +598,10 @@ class TestUserConfig:
         )
         monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path))
         result = runner.invoke(app, ["convert"], input="[hide]secret[/hide]")
-        assert result.exit_code == 0
-        assert "<details>" in result.output
+        assert (result.exit_code, result.output) == (
+            0,
+            "<details><summary>Spoiler</summary>\n\nsecret\n\n</details>",
+        )
 
     def test_cli_flag_overrides_config(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
@@ -654,8 +622,7 @@ class TestUserConfig:
             ["convert", "--profile", "common"],
             input="[hide]secret[/hide]",
         )
-        assert result.exit_code == 0
-        assert r"\[hide\]secret\[/hide\]" in result.output
+        assert (result.exit_code, result.output) == (0, r"\[hide\]secret\[/hide\]")
 
 
 _UNKNOWN_TAG_SOURCES = [
@@ -676,12 +643,6 @@ _UNKNOWN_TAG_IDS = [
 
 class TestUnknownTags:
     """Verify the three ``unknown_tags`` strategies."""
-
-    def test_passthrough_keeps_unknown_tags(self) -> None:
-        """Passthrough mode preserves unknown tags as-is."""
-        bb = BBCode(profile="common", unknown_tags="passthrough")
-        result = bb.convert("[custom]text[/custom]")
-        assert result == r"\[custom\]text\[/custom\]"
 
     @pytest.mark.parametrize("source", _UNKNOWN_TAG_SOURCES, ids=_UNKNOWN_TAG_IDS)
     def test_passthrough_convert_keeps_unknown_tags_as_written(
@@ -727,26 +688,9 @@ class TestUnknownTags:
         assert bb.convert("[YouTube]abc") == r"\[YouTube\]abc"
         assert bb.fix("[YouTube]abc") == "[YouTube]abc"
 
-    def test_strip_removes_tags_keeps_content(self) -> None:
-        """Strip mode removes unknown tag markup but keeps inner text."""
-        bb = BBCode(profile="common", unknown_tags="strip")
-        result = bb.convert("[custom]text[/custom]")
-        assert result == "text"
-
-    def test_error_raises_on_unknown_tag(self) -> None:
-        """Error mode raises ``UnknownTagError`` for unknown tags."""
-        bb = BBCode(profile="common", unknown_tags="error")
-        with pytest.raises(UnknownTagError):
-            bb.convert("[custom]text[/custom]")
-
     def test_empty_input(self) -> None:
         """Convert empty input returns empty string."""
         assert BBCode(profile="common").convert("") == ""
-
-    def test_plain_text_unchanged(self) -> None:
-        """Convert plain text with no tags returns input unchanged."""
-        text = "Just some text with no BBCode tags."
-        assert BBCode(profile="common").convert(text) == text
 
 
 def _char_keyword(pattern: str) -> str:
