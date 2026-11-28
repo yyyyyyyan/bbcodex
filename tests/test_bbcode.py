@@ -253,7 +253,9 @@ class TestRedditPreset:
                 "[email=foo@example.com]Email[/email]", "Email", id="email-with-attr"
             ),
             pytest.param(
-                "[email]foo@example.com[/email]", "foo@example.com", id="email-without-attr"
+                "[email]foo@example.com[/email]",
+                "foo@example.com",
+                id="email-without-attr",
             ),
             pytest.param(
                 "[table][tr][td]cell[/td][/tr][/table]", "cell", id="table-degrades"
