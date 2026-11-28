@@ -19,9 +19,33 @@ template = "{content}"
 [tags.right]
 template = "{content}"
 
-# Media (render as link)
+# Media: [media=SITE]ID[/media] stores the site and the id apart.
+# A known site with a well-formed id becomes an autolink to the media, so
+# adjacent tags stay apart under every preset. The regex entries run
+# before parsing; anything else falls through to [tags.media].
+[tags.media_youtube_start]
+pattern = '''\[(?i:media=["']?youtube["']?)\]\s*([A-Za-z0-9_-]+)[:?&](?:(?:t|start)=)?(\d+)\s*\[(?i:/media)\]'''
+replace = "<https://www.youtube.com/watch?v={1}&t={2}>"
+
+[tags.media_youtube]
+pattern = '''\[(?i:media=["']?youtube["']?)\]\s*([A-Za-z0-9_-]+)\s*\[(?i:/media)\]'''
+replace = "<https://www.youtube.com/watch?v={1}>"
+
+[tags.media_vimeo]
+pattern = '''\[(?i:media=["']?vimeo["']?)\]\s*(\d+)\s*\[(?i:/media)\]'''
+replace = "<https://vimeo.com/{1}>"
+
+[tags.media_dailymotion]
+pattern = '''\[(?i:media=["']?dailymotion["']?)\]\s*([A-Za-z0-9]+)\s*\[(?i:/media)\]'''
+replace = "<https://www.dailymotion.com/video/{1}>"
+
+[tags.media_twitter]
+pattern = '''\[(?i:media=["']?twitter["']?)\]\s*(\d+)\s*\[(?i:/media)\]'''
+replace = "<https://twitter.com/i/status/{1}>"
+
 [tags.media]
-template = "[Media: {attr}]({text|url})"
+template_with_attr = "Media ({attr}): {content}"
+template_no_attr = "{content}"
 
 # Attachments (render as placeholder)
 [tags.attach]

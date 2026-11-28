@@ -47,7 +47,7 @@ repos:
       - id: ty
         name: ty check
         language: system
-        entry: uv run --locked --extra cli ty check bbcodex/ tests/
+        entry: uv run --locked --extra cli ty check bbcodex/ tests/ scripts/
         types: [python]
         pass_filenames: false
         stages: [pre-push]

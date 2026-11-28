@@ -58,6 +58,7 @@ def __getattr__(name: str) -> str:
     if name != "__version__":
         msg = f"module {__name__!r} has no attribute {name!r}"
         raise AttributeError(msg)
+    # Keeps importlib.metadata off the import path; a plain import here needs a noqa.
     return importlib.import_module("importlib.metadata").version("bbcodex")
 
 

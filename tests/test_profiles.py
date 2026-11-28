@@ -37,9 +37,6 @@ def _write_toml(path: Path, content: str) -> Path:
     return path
 
 
-# --- Single profile (no layers) ---
-
-
 class TestSingleProfile:
     """Test profiles without layers."""
 
@@ -122,9 +119,6 @@ template = "**{content}**"
         assert isinstance(profile.self_closing_tags, frozenset)
 
 
-# --- Layer merging ---
-
-
 class TestLayerMerging:
     """Test layer resolution and merging."""
 
@@ -188,9 +182,6 @@ layers = ["base", "override"]
         profile = load_profile("union", [tmp_path])
         assert "x" in profile.tags
         assert "y" in profile.tags
-
-
-# --- Preset + layers + inline ---
 
 
 class TestPresetLayersInline:
@@ -271,9 +262,6 @@ class TestPresetLayersInline:
         assert "u" not in profile.tags
 
 
-# --- exclude_tags ---
-
-
 class TestExcludeTags:
     """Test exclude_tags filtering."""
 
@@ -328,9 +316,6 @@ template = "**{content}**"
         assert "b" in profile.tags
 
 
-# --- Recursive layers ---
-
-
 class TestRecursiveLayers:
     """Test recursive layer resolution."""
 
@@ -363,9 +348,6 @@ class TestRecursiveLayers:
         _write_toml(tmp_path / "main.toml", 'layers = ["c"]\n')
         profile = load_profile("main", [tmp_path])
         assert profile.tags["t"].template == "C"
-
-
-# --- Cycle detection ---
 
 
 class TestCycleDetection:
@@ -401,9 +383,6 @@ class TestCycleDetection:
         with pytest.raises(CircularLayerError) as exc_info:
             load_profile("cyc_root", [tmp_path])
         assert exc_info.value.chain == ("ca", "cb", "cc")
-
-
-# --- _parse_tag_def validation ---
 
 
 class TestParseTagDef:
@@ -545,9 +524,6 @@ class TestParseTagDef:
         assert result.sub_replace == "- {1}\n"
 
 
-# --- self_closing_tags collection ---
-
-
 class TestSelfClosingTags:
     """Test self_closing_tags collection in ResolvedProfile."""
 
@@ -584,9 +560,6 @@ template = "**{content}**"
         )
         profile = load_profile("multi_sc", [tmp_path])
         assert profile.self_closing_tags == frozenset({"hr", "br"})
-
-
-# --- Error cases ---
 
 
 class TestErrorCases:
@@ -643,9 +616,6 @@ class TestErrorCases:
         assert profile.tags["x"].template == "A"
 
 
-# --- ResolvedProfile dataclass ---
-
-
 class TestResolvedProfile:
     """Test ResolvedProfile construction."""
 
@@ -659,9 +629,6 @@ class TestResolvedProfile:
         )
         with pytest.raises(AttributeError):
             rp.unknown_tags = "strip"  # ty: ignore[invalid-assignment]
-
-
-# --- Layer field validation ---
 
 
 class TestLayerFieldValidation:
@@ -725,9 +692,6 @@ class TestLayerFieldValidation:
         assert "x" in profile.tags
 
 
-# --- TOML type validation ---
-
-
 class TestTomlTypeValidation:
     """Test that TOML values with wrong types are rejected."""
 
@@ -775,9 +739,6 @@ class TestTomlTypeValidation:
         )
         with pytest.raises(TypeError, match="'layers' must be a list of strings"):
             load_profile("bad", [tmp_path])
-
-
-# --- Built-in profiles and presets ---
 
 
 class TestBuiltinProfilesAndPresets:
@@ -942,9 +903,6 @@ class TestBuiltinProfilesAndPresets:
         assert excluded.isdisjoint(profile.tags.keys())
 
 
-# --- Obsidian preset ---
-
-
 class TestObsidianPreset:
     """Test Obsidian Flavored Markdown preset conversions."""
 
@@ -982,9 +940,6 @@ class TestObsidianPreset:
         bb = BBCode(preset="obsidian")
         result = bb.convert("[url=https://example.com]link[/url]")
         assert result == "[link](https://example.com)"
-
-
-# --- GitHub preset ---
 
 
 class TestGitHubPreset:
@@ -1067,9 +1022,6 @@ class TestCalloutPresetInteraction:
             "[important]This endpoint is restricted[/important]\n[b]URL:[/b]"
         )
         assert result == "> [!IMPORTANT]\n> This endpoint is restricted\n\n**URL:**"
-
-
-# --- Roles ---
 
 
 class TestRoleTagParsing:
@@ -1202,8 +1154,6 @@ class TestPresetRoles:
         with pytest.raises(ValueError, match="Role 'hr' has no template fields"):
             load_preset("p")
 
-
-# --- Built-in role invariants ---
 
 _ROLE_VOCABULARY = frozenset(
     {

@@ -753,7 +753,6 @@ def profiles_list(
     default_profile = config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
     default_preset = config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
-    # Discover profiles
     profile_search_dirs = [*dirs, _builtin_profiles_path()]
     profiles = _discover_toml_files(profile_search_dirs, "profile")
 
@@ -773,7 +772,6 @@ def profiles_list(
 
     out_console.print()
 
-    # Discover presets
     presets = _discover_toml_files([_builtin_presets_path()], "preset")
 
     out_console.print(Text("PRESETS", style="bold"))

@@ -29,11 +29,6 @@ if TYPE_CHECKING:
 runner = CliRunner()
 
 
-# ===================================================================
-# Golden file profile tests
-# ===================================================================
-
-
 class TestGoldenProfiles:
     """Verify every profile fixture converts to its golden file."""
 
@@ -102,19 +97,36 @@ class TestPreformattedAndMediaOutput:
         assert result == "```\nA\nB\n```"
 
 
-class TestXenforoMediaOutput:
-    """Pin the XenForo ``[media]`` output that is wrong today."""
+class TestXenforoMedia:
+    """Keep a XenForo ``[media]`` tag out of raw tags, ``fix`` and ``validate``."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="XenForo [media] links to the bare video id, not to a video URL",
+    @pytest.mark.parametrize(
+        ("tag", "expected"),
+        [
+            pytest.param("code", "`[media=youtube]abc[/media]`", id="code"),
+            pytest.param("plain", r"\[media=youtube\]abc\[/media\]", id="plain"),
+        ],
     )
-    def test_xenforo_media_links_to_the_video(self) -> None:
-        """Point a XenForo ``[media=youtube]`` link at the video's URL."""
+    def test_media_inside_a_raw_tag_is_shown_as_typed(
+        self, tag: str, expected: str
+    ) -> None:
+        """Show a ``[media]`` example inside a raw tag as the author wrote it."""
         result = BBCode(profile="xenforo", preset="gfm").convert(
-            "[media=youtube]dQw4w9WgXcQ[/media]"
+            f"[{tag}][media=youtube]abc[/media][/{tag}]"
         )
-        assert "https://www.youtube.com/watch?v=dQw4w9WgXcQ" in result
+        assert result == expected
+
+    def test_fix_returns_the_media_tag_as_bbcode(self) -> None:
+        """Return BBCode from ``fix``, with the embed still a ``[media]`` tag."""
+        result = BBCode(profile="xenforo").fix("[b]x[/b] [media=youtube]abc[/media]")
+        assert result == "[b]x[/b] [media=youtube]abc[/media]"
+
+    def test_validate_reports_offsets_in_the_source(self) -> None:
+        """Report an issue at its offset in the text the caller passed."""
+        issues = BBCode(profile="xenforo").validate(
+            "[media=vimeo]\n76979871\n[/media]\n[b]x"
+        )
+        assert [issue.position for issue in issues] == [32]
 
 
 class TestLineEndings:
@@ -157,11 +169,6 @@ class TestTableCellMarkdown:
         )
 
 
-# ===================================================================
-# Preset comparison tests
-# ===================================================================
-
-
 class TestPresetComparison:
     """Verify the same input produces distinct output per preset."""
 
@@ -181,10 +188,6 @@ class TestPresetComparison:
         }
         assert len(set(outputs.values())) == len(ALL_PRESETS)
 
-
-# ===================================================================
-# Presets render every profile
-# ===================================================================
 
 _SAMPLE = (
     "[b]bold[/b] [s]strike[/s] [u]under[/u] [sup]2[/sup] [highlight]hl[/highlight]"
@@ -257,11 +260,6 @@ class TestPresetsRenderEveryProfile:
         assert "\n" not in result
 
 
-# ===================================================================
-# Layer composition tests
-# ===================================================================
-
-
 class TestLayerComposition:
     """Verify profile layering and tag inheritance."""
 
@@ -307,11 +305,6 @@ class TestLayerComposition:
         ops_tags = set(bb_ops.tags.keys())
         for tag in ("aud", "audio", "mp3", "headline_1", "headline_2"):
             assert tag not in ops_tags
-
-
-# ===================================================================
-# Validate -> fix -> validate round-trip
-# ===================================================================
 
 
 def _raw_tag_pairs() -> list[tuple[str, str]]:
@@ -555,11 +548,6 @@ class TestRoundTrip:
         assert "[/b]" in fixed
 
 
-# ===================================================================
-# CLI end-to-end
-# ===================================================================
-
-
 class TestCLIEndToEnd:
     """End-to-end tests of the CLI via ``CliRunner``."""
 
@@ -626,11 +614,6 @@ class TestCLIEndToEnd:
         assert "common" in result.output
 
 
-# ===================================================================
-# User config
-# ===================================================================
-
-
 class TestUserConfig:
     """Verify user ``config.toml`` loading via ``XDG_CONFIG_HOME``."""
 
@@ -673,11 +656,6 @@ class TestUserConfig:
         )
         assert result.exit_code == 0
         assert r"\[hide\]secret\[/hide\]" in result.output
-
-
-# ===================================================================
-# Unknown tag handling
-# ===================================================================
 
 
 _UNKNOWN_TAG_SOURCES = [

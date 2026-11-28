@@ -10,18 +10,18 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-import bbcodex
-
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
     from typing import Any
 
+import bbcodex
 from bbcodex import (
     BBCode,
     BBCodexError,
     CircularLayerError,
     DEFAULT_MAX_OUTPUT_RATIO,
+    InvalidNameError,
     MIN_OUTPUT_LIMIT,
     Node,
     OutputTooLargeError,
@@ -33,7 +33,7 @@ from bbcodex import (
     UnknownTagError,
     ValidationIssue,
 )
-from bbcodex.parser import MAX_NESTING_DEPTH
+from bbcodex.parser import MAX_NESTING_DEPTH, parse
 from tests.conftest import (
     ALL_PRESETS,
     assert_cost_independent_of_depth,
@@ -42,37 +42,72 @@ from tests.conftest import (
 
 _DEPTH_TAGS = 10_000
 
+_PUBLIC_NAMES = [
+    "BBCode",
+    "BBCodexError",
+    "CircularLayerError",
+    "InvalidNameError",
+    "Node",
+    "OutputTooLargeError",
+    "PresetNotFoundError",
+    "ProfileNotFoundError",
+    "TagDef",
+    "TagNode",
+    "TextNode",
+    "UnknownTagError",
+    "ValidationIssue",
+]
 
-class TestReExports:
-    """Verify that public names are importable from ``bbcodex``."""
 
-    def test_all_names_importable(self) -> None:
-        """Verify all __all__ names resolve to non-None objects."""
-        for name in bbcodex.__all__:
-            assert getattr(bbcodex, name) is not None
+class TestPublicExports:
+    """Test the names that ``bbcodex`` exports as its public API."""
 
-    def test_ast_types(self) -> None:
-        """Verify AST types are re-exported."""
-        assert TextNode is not None
-        assert TagNode is not None
-        assert Node is not None
+    def test_all_lists_exactly_the_public_names(self) -> None:
+        """List every public name once and nothing else in ``__all__``."""
+        assert sorted(bbcodex.__all__) == _PUBLIC_NAMES
 
-    def test_exception_types(self) -> None:
-        """Verify exception types are re-exported."""
-        assert issubclass(BBCodexError, Exception)
-        assert issubclass(UnknownTagError, BBCodexError)
-        assert issubclass(ProfileNotFoundError, BBCodexError)
-        assert issubclass(CircularLayerError, BBCodexError)
-        assert issubclass(PresetNotFoundError, BBCodexError)
-        assert issubclass(OutputTooLargeError, BBCodexError)
+    def test_parser_builds_nodes_from_the_root_exports(self) -> None:
+        """Give the parser's tree the same classes as the root exports."""
+        tree = (TagNode("b", None, (TextNode("hi", 3),), position=0),)
+        assert parse("[b]hi[/b]") == tree
 
-    def test_tagdef_type(self) -> None:
-        """Verify TagDef is re-exported."""
-        assert TagDef is not None
+    def test_text_and_tag_nodes_are_nodes(self) -> None:
+        """Accept both node classes where a ``Node`` is expected."""
+        assert all(
+            isinstance(node, Node)
+            for node in (TextNode("x", 0), TagNode("b", None, (), position=0))
+        )
 
-    def test_validation_issue_type(self) -> None:
-        """Verify ValidationIssue is re-exported."""
-        assert ValidationIssue is not None
+    @pytest.mark.parametrize(
+        ("raises", "error"),
+        [
+            (lambda: BBCode(profile="no_such_profile"), ProfileNotFoundError),
+            (lambda: BBCode(preset="no_such_preset"), PresetNotFoundError),
+            (lambda: BBCode(profile="../common"), InvalidNameError),
+            (
+                lambda: BBCode(unknown_tags="error").convert("[zz]x[/zz]"),
+                UnknownTagError,
+            ),
+        ],
+        ids=["profile", "preset", "name", "unknown-tag"],
+    )
+    def test_errors_are_caught_through_the_base_exception(
+        self, raises: Callable[[], object], error: type[BBCodexError]
+    ) -> None:
+        """Catch each error that bbcodex raises as ``BBCodexError``."""
+        with pytest.raises(BBCodexError) as caught:
+            raises()
+        assert type(caught.value) is error
+
+    def test_circular_layers_are_caught_through_the_base_exception(
+        self, tmp_path: Path
+    ) -> None:
+        """Catch a layer cycle as ``BBCodexError``."""
+        (tmp_path / "a.toml").write_text('layers = ["b"]\n', encoding="utf-8")
+        (tmp_path / "b.toml").write_text('layers = ["a"]\n', encoding="utf-8")
+        with pytest.raises(BBCodexError) as caught:
+            BBCode(profile="a", profile_dirs=[tmp_path])
+        assert type(caught.value) is CircularLayerError
 
 
 class TestBasicConversion:
