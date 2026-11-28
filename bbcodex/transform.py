@@ -6,7 +6,7 @@ import bisect
 import functools
 import re
 import sys
-from dataclasses import dataclass, fields, replace
+from dataclasses import dataclass, field, fields, replace
 from functools import partial
 from typing import cast, Literal, TYPE_CHECKING
 
@@ -65,6 +65,9 @@ _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _LINE_MARKERS_RE = re.compile(r"(?:[ ]*(?:>(?!!)[ ]?|[-+*] |\d+[.)] ))+")
 _RULE_RE = re.compile(r"[-*_]{3,}$")
 _STRUCTURE_RE = re.compile(r"^[ \t]*(?:[>+*_<\d-]|\[!)", re.MULTILINE)
+_BLOCK_TEMPLATE_RE = re.compile(
+    r"(?:[`~]{3,}|[-*_]{3,}$|</?(?:table|details)\b)", re.IGNORECASE
+)
 _BLOCK_ONLY_RE = re.compile(
     r"(?:</?(?:details|summary|table|tr|td|th)\b|\[![A-Za-z]+\]|[-*_]{3,}$)"
 )
@@ -72,6 +75,8 @@ _NON_MARKER_RE = re.compile(r"[^>+*\-0-9.) \t]")
 _MARKER_SCAN_LIMIT = 256
 _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
 _BLOCK_SEPARATOR = "\n\n"
+_BLOCK_NEXT = 1
+_BREAK_NEXT = 2
 _CONTENT_MARK = "\x00content\x00"
 _TRAILING_BLANK = " \t" + SPAN_MARKS
 """What a paragraph break drops from the end of a line, marks aside."""
@@ -939,9 +944,10 @@ def transform(
                 rendered, text = result
             if "\n" in rendered:
                 budget.check(_placed_size_bound(parent.parts, rendered))
+                _note_indent(parent, rendered)
                 rendered = _place_block(parent.parts, rendered, budget)
             budget.add(len(rendered))
-            parent.add(rendered, text)
+            budget.add(parent.add(rendered, text))
         elif isinstance(node, TextNode):
             _add_text(frame, node.text, walk)
         else:
@@ -1113,6 +1119,11 @@ class _Frame:
         for the top level.
     :param inline_only: Whether ``tag``, or a tag around it, renders as
         inline markup, such as bold or a link, that cannot hold a block.
+    :param after_block: One item, or none: ``_BLOCK_NEXT`` when the next part
+        added is a block, and ``_BREAK_NEXT`` when the part after that starts
+        a paragraph of its own.
+    :param block_indent: One item, or none: the indent of the block's lines,
+        which the part after the block takes too.
     """
 
     children: Iterator[Node]
@@ -1120,13 +1131,45 @@ class _Frame:
     text_parts: list[str]
     tag: TagNode | None
     inline_only: bool = False
+    after_block: list[int] = field(default_factory=list)
+    block_indent: list[str] = field(default_factory=list)
 
-    def add(self, markdown: str, text: str) -> None:
-        """Append a node's Markdown and text, keeping both lists free of empty parts."""
+    def break_before(self, piece: str) -> tuple[str, str]:
+        """Split a part that follows a block into itself and the break before it.
+
+        The break is a blank line and the block's indent, unless the part
+        starts a line already, and the part loses the spaces that start it.
+        """
+        if self.after_block != [_BREAK_NEXT]:
+            return piece, ""
+        self.after_block.clear()
+        stripped = piece.lstrip(" \t")
+        if stripped.startswith("\n"):
+            return piece, ""
+        indent = self.block_indent[0] if self.block_indent else ""
+        self.block_indent.clear()
+        return stripped, _BLOCK_SEPARATOR + indent
+
+    def add(self, markdown: str, text: str) -> int:
+        """Append a node's Markdown and text, keeping both lists free of empty parts.
+
+        A part that follows a block starts a paragraph of its own, unless it
+        starts a line already.
+
+        :param markdown: The node's Markdown.
+        :param text: The node's text, without markup.
+        :returns: The characters added to the Markdown beyond ``markdown``.
+        """
+        added = 0
         if markdown:
-            self.parts.append(markdown)
+            rest, lead = self.break_before(markdown)
+            added = len(lead)
+            if self.after_block == [_BLOCK_NEXT]:
+                self.after_block[0] = _BREAK_NEXT
+            self.parts.append(lead + rest)
         if text:
             self.text_parts.append(text)
+        return added
 
 
 def _holds_blocks(tag_def: TagDef) -> bool:
@@ -1154,7 +1197,8 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
 
 def _add_text(frame: _Frame, text: str, walk: _Walk) -> None:
     """Add a text node to a level, trimmed in the output after a paragraph break."""
-    shown = walk.mark(_trim_after_break(frame.parts, text, walk.budget))
+    rest, lead = frame.break_before(text)
+    shown = lead + walk.mark(_trim_after_break(frame.parts, rest, walk.budget))
     walk.budget.add(len(shown))
     frame.add(shown, walk.plain(text))
 
@@ -1221,6 +1265,13 @@ def _placement(line: str, rendered: str) -> tuple[str, str] | None:
         return None
     lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
     return "line", " " * len(lead.expandtabs(_TAB_WIDTH))
+
+
+def _note_indent(parent: _Frame, rendered: str) -> None:
+    """Keep the indent that a block gets, for the part that follows it."""
+    if parent.after_block == [_BLOCK_NEXT]:
+        placement = _placement(_placed_line(parent.parts), rendered)
+        parent.block_indent[:] = [placement[1] if placement else ""]
 
 
 def _placed_line(parts: list[str]) -> str:
@@ -1328,16 +1379,19 @@ def _follows_text(parts: list[str]) -> bool:
 
 
 def _block_breaks(
-    tag_def: TagDef, parent: _Frame, *, is_inline: bool
+    tag_def: TagDef, template: str, parent: _Frame, *, is_inline: bool
 ) -> tuple[str, str]:
-    """Return the blank lines a prefixed block needs before and after it.
+    """Return the blank lines a block needs before and after it.
 
-    A block that follows text on its line starts a paragraph of its own, so
-    its prefix is not read as text. One after only a list or quote marker
-    belongs to that item and needs none, and one inside bold, a link or a
-    heading cannot leave that markup, so it is not broken out.
+    A block is a tag with a prefix, such as a quote, or one whose template
+    starts with a code fence, a rule or a table. It starts a paragraph of
+    its own after text on its line, so that its first line is not read as
+    text, and the text that follows it starts another. One after only a
+    list or quote marker belongs to that item and needs none, and one
+    inside bold, a link or a heading cannot leave that markup, so it is
+    not broken out.
     """
-    if tag_def.content_prefix is None:
+    if tag_def.content_prefix is None and not _BLOCK_TEMPLATE_RE.match(template):
         return "", ""
     if not is_inline:
         return "", _BLOCK_SEPARATOR
@@ -1443,7 +1497,10 @@ def _render_template(
         content = _apply_prefix(content.strip("\n"), tag_def.content_prefix)
 
     lengthened = _lengthen_delimiters(template, content, node.attr, text)
-    lead, separator = _block_breaks(tag_def, parent, is_inline=is_inline)
+    lead, separator = _block_breaks(tag_def, template, parent, is_inline=is_inline)
+    if separator and tag_def.content_prefix is None:
+        separator = ""
+        parent.after_block[:] = [_BLOCK_NEXT]
     budget.check(
         _size_bound(lengthened, len(content), text, node.attr)
         + len(lead)

@@ -8,6 +8,7 @@
         - BBCodexError
         - CircularLayerError
         - InvalidNameError
+        - OutputTooLargeError
         - PresetNotFoundError
         - ProfileNotFoundError
         - UnknownTagError

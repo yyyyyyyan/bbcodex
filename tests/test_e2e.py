@@ -472,7 +472,7 @@ class TestUnclosedRawTag:
         bb = BBCode(profile="common")
         source = "[table][tr][td][code]x[/td][/tr][/table] tail [b]t[/b]"
         assert bb.convert(source) == (
-            "<table>\n\n<tr>\n\n<td>\n\n`x`\n\n</td></tr>\n\n</table> tail **t**"
+            "<table>\n\n<tr>\n\n<td>\n\n`x`\n\n</td></tr>\n\n</table>\n\ntail **t**"
         )
         assert bb.fix(source) == (
             "[table][tr][td][code]x[/code][/td][/tr][/table] tail [b]t[/b]"
@@ -861,7 +861,7 @@ class TestRegexTagsLeakIntoRawTags:
             pytest.param(
                 "common",
                 "[hr][code][/hr][list][*]a[/list]",
-                "---`[/hr][list][*]a[/list]`",
+                "---\n\n`[/hr][list][*]a[/list]`",
                 id="after-self-closing-tag",
             ),
             pytest.param(

@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import itertools
 import math
+import re
 import sys
+from pathlib import Path
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -12,7 +14,6 @@ import pytest
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-    from pathlib import Path
     from typing import Any
 
 import bbcodex
@@ -65,6 +66,14 @@ class TestPublicExports:
     def test_all_lists_exactly_the_public_names(self) -> None:
         """List every public name once and nothing else in ``__all__``."""
         assert sorted(bbcodex.__all__) == _PUBLIC_NAMES
+
+    def test_api_reference_documents_every_public_name(self) -> None:
+        """List exactly the names in ``__all__`` as members of ``docs/api.md``."""
+        api = Path(__file__).resolve().parent.parent / "docs" / "api.md"
+        documented = re.findall(
+            r"^\s+- (\w+)$", api.read_text(encoding="utf-8"), re.MULTILINE
+        )
+        assert sorted(documented) == sorted(bbcodex.__all__)
 
     def test_parser_builds_nodes_from_the_root_exports(self) -> None:
         """Give the parser's tree the same classes as the root exports."""

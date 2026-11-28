@@ -198,6 +198,47 @@ y
 > *x*
 > *y*
 
+text
+
+---
+
+more
+
+---
+
+after
+
+text
+
+```
+x
+```
+
+more
+
+```
+x
+y
+```
+
+tail
+
+text
+
+<table>
+
+<tr>
+
+<td>
+
+c
+
+</td></tr>
+
+</table>
+
+more
+
 [first line second line](http://example.com)
 
 [one **two**](http://example.com)

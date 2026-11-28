@@ -210,6 +210,47 @@ y
 
 </details>
 
+text
+
+---
+
+more
+
+---
+
+after
+
+text
+
+```
+x
+```
+
+more
+
+```
+x
+y
+```
+
+tail
+
+text
+
+<table>
+
+<tr>
+
+<td>
+
+c
+
+</td></tr>
+
+</table>
+
+more
+
 [first line second line](http://example.com)
 
 [one **two**](http://example.com)
@@ -249,11 +290,15 @@ text
 
 more
 text <details><summary>Spoiler</summary>x</details> more
-text <details><summary>Title</summary>
+text
+
+<details><summary>Title</summary>
 
 x
 
-</details> more
+</details>
+
+more
 - item
 
   > q

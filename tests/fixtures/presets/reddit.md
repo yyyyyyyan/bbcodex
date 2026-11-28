@@ -152,6 +152,35 @@ y
 
 *>!y!<*
 
+text
+
+---
+
+more
+
+---
+
+after
+
+text
+
+```
+x
+```
+
+more
+
+```
+x
+y
+```
+
+tail
+
+text c
+
+ more
+
 [first line second line](http://example.com)
 
 [one **two**](http://example.com)

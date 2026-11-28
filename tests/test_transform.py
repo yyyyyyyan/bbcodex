@@ -453,12 +453,12 @@ class TestListItemBlock:
     @pytest.mark.parametrize(
         ("before", "expected"),
         [
-            pytest.param("see ", "see \n```\na\nb\n```", id="plain-text"),
+            pytest.param("see ", "see\n\n```\na\nb\n```", id="plain-text"),
             pytest.param(
-                "- text ", "- text \n  ```\n  a\n  b\n  ```", id="after-item-text"
+                "- text ", "- text\n\n  ```\n  a\n  b\n  ```", id="after-item-text"
             ),
             pytest.param(
-                "1. text ", "1. text \n   ```\n   a\n   b\n   ```", id="ordered"
+                "1. text ", "1. text\n\n   ```\n   a\n   b\n   ```", id="ordered"
             ),
             pytest.param(
                 "- a\n    - ",
@@ -468,7 +468,7 @@ class TestListItemBlock:
             pytest.param("-\t", "-\t```\n    a\n    b\n    ```", id="tab-after-marker"),
             pytest.param(
                 "- a\n  b ",
-                "- a\n  b \n  ```\n  a\n  b\n  ```",
+                "- a\n  b\n\n  ```\n  a\n  b\n  ```",
                 id="second-line-of-item",
             ),
         ],
@@ -3078,3 +3078,101 @@ class TestLineHugger:
         """Find the text a template puts around a line, or none when it varies."""
         found = transform_module._line_affixes(template, attr, frozenset())
         assert found == affixes
+
+
+_BLOCK_TAGS = {
+    "hr": TagDef(template="---", self_closing=True),
+    "code": TagDef(template="`{content}`", template_block="```\n{content}\n```"),
+    "table": TagDef(template="<table>\n{content}</table>"),
+}
+
+
+class TestBlockTemplates:
+    """Test a template that starts with a rule, a code fence or a table."""
+
+    @pytest.mark.parametrize(
+        ("before", "after", "expected"),
+        [
+            pytest.param("a ", " b", "a\n\n---\n\nb", id="between-text"),
+            pytest.param("", "text", "---\n\ntext", id="before-text"),
+            pytest.param("text", "", "text\n\n---", id="after-text"),
+            pytest.param("a\n", "\nb", "a\n---\nb", id="on-its-own-lines"),
+        ],
+    )
+    def test_rule(self, before: str, after: str, expected: str) -> None:
+        """Keep a rule on its own paragraph, whatever text touches it."""
+        nodes = tuple(
+            node
+            for node in (
+                TextNode(before, 0) if before else None,
+                TagNode("hr", None, (), position=1, self_closing=True),
+                TextNode(after, 9) if after else None,
+            )
+            if node is not None
+        )
+        assert transform(nodes, _BLOCK_TAGS) == expected
+
+    def test_code_block_after_and_before_text(self) -> None:
+        """Close the fence on its own line, so text after it is not its info."""
+        nodes = (
+            TextNode("a ", 0),
+            TagNode("code", None, (TextNode("x\ny", 9),), position=2),
+            TextNode("tail", 20),
+        )
+        assert transform(nodes, _BLOCK_TAGS) == "a\n\n```\nx\ny\n```\n\ntail"
+
+    def test_inline_form_stays_in_the_line(self) -> None:
+        """Leave a one-line code span, which has no fence, where it is."""
+        nodes = (
+            TextNode("a ", 0),
+            TagNode("code", None, (TextNode("x", 9),), position=2),
+            TextNode(" b", 20),
+        )
+        assert transform(nodes, _BLOCK_TAGS) == "a `x` b"
+
+    def test_table_after_text(self) -> None:
+        """Start a table on its own paragraph."""
+        nodes = (
+            TextNode("a ", 0),
+            TagNode("table", None, (TextNode("r\n", 9),), position=2),
+            TextNode(" b", 20),
+        )
+        assert transform(nodes, _BLOCK_TAGS) == "a\n\n<table>\nr\n</table>\n\nb"
+
+    def test_block_in_a_list_item_keeps_the_item_indent(self) -> None:
+        """Indent a fence, and the text after it, to the list item."""
+        nodes = (
+            TextNode("- item ", 0),
+            TagNode("code", None, (TextNode("x\ny", 9),), position=7),
+            TextNode(" tail", 20),
+        )
+        assert (
+            transform(nodes, _BLOCK_TAGS)
+            == "- item\n\n  ```\n  x\n  y\n  ```\n\n  tail"
+        )
+
+    def test_block_inside_bold_is_not_broken_out(self) -> None:
+        """Leave a rule in the line when a tag around it renders inline markup."""
+        tags = {**_BLOCK_TAGS, "b": TagDef(template="**{content}**")}
+        inner = TagNode("hr", None, (), position=4, self_closing=True)
+        nodes = (
+            TagNode(
+                "b", None, (TextNode("a ", 3), inner, TextNode(" b", 9)), position=0
+            ),
+        )
+        assert transform(nodes, tags) == "**a --- b**"
+
+    @pytest.mark.parametrize(
+        ("indent", "added"),
+        [pytest.param("", 2, id="no-indent"), pytest.param("   ", 5, id="indented")],
+    )
+    def test_the_break_after_a_block_is_reported_to_the_budget(
+        self, indent: str, added: int
+    ) -> None:
+        """Report the blank line and indent that start the part after a block."""
+        frame = transform_module._Frame(iter(()), [], [], None)
+        frame.after_block[:] = [transform_module._BREAK_NEXT]
+        frame.block_indent[:] = [indent]
+        assert frame.add(" tail", "tail") == added
+        assert frame.parts == [f"\n\n{indent}tail"]
+        assert frame.block_indent == []

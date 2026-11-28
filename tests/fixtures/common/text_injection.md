@@ -97,12 +97,16 @@ a
 
 </td></tr>
 
-</table> *y*
+</table>
+
+\*y\*
 
 <details><summary>Spoiler</summary>
 
 x
 
-</details> *y* `&lt;b&gt;x&lt;/b&gt;`
+</details>
+
+\*y\* `<b>x</b>`
 
 **x\\** y
