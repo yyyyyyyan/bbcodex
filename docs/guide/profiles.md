@@ -261,6 +261,8 @@ sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 ```
 
+`validate()` and `fix()` do not check the text that a regex tag matches, because `convert()` rewrites it into Markdown. They hide it, so a `[b]` that opens in a list and closes after it is not paired, and `fix()` returns that text as written, so `fix("[[Page]]")` is `[[Page]]`. A position in a validation issue is still an offset into the source.
+
 This tag definition takes time linear in the length of the input. [Running time of regex tags](#running-time-of-regex-tags) says what keeps a pattern linear.
 
 Both patterns match without regard to case, as the parser does for tag names, so `[LIST]` and `[List]` match `\[list\]`. Text that a group captures keeps its case. Literal text in the pattern, such as the `pound` in `\[char\]pound\[/char\]`, is case-insensitive too. To make part of a pattern case-sensitive, wrap it in `(?-i:...)`. To make the whole pattern case-sensitive, wrap all of it, as in `(?-i:\[list\]...\[/list\])`: Python rejects `(?-i)` at the start of a pattern.

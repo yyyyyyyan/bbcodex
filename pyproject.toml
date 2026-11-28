@@ -169,7 +169,8 @@ check-class-attributes = false
 
 [dependency-groups]
 dev = [
-    "markdown-it-py>=4.0.0",
+    "markdown-it-py>=4.1.0",
+    "mdit-py-plugins>=0.7.0",
     "prek>=0.5.11",
     "pydoclint>=0.8.3",
     "pytest>=9.0.2",

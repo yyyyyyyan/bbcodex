@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import bisect
 import functools
 import re
+import sys
 from dataclasses import dataclass, fields, replace
 from functools import partial
 from typing import cast, Literal, TYPE_CHECKING
@@ -39,7 +41,7 @@ from bbcodex.escape import (
     to_verbatim,
     URL_FILTERS,
 )
-from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
+from bbcodex.exceptions import BBCodexError, OutputTooLargeError, UnknownTagError
 from bbcodex.parser import raw_content_spans
 
 if TYPE_CHECKING:
@@ -569,6 +571,8 @@ def _build_sub_replacer(
 
 
 _SLOT = "\ue000"
+_FILLER_START = ord(_SLOT)
+_FILLER_END = sys.maxunicode + 1
 _SLOT_RE = re.compile(f"{_SLOT}(\\d+){_SLOT}")
 _ESCAPED_SLOT = f"{_SLOT}0{_SLOT}"
 
@@ -594,11 +598,7 @@ def apply_regex_tags(
         escape it.
     :returns: The text after all regex substitutions.
     """
-    regex_defs = [
-        (tag_def.pattern, tag_def.replace, tag_def)
-        for tag_def in tags.values()
-        if tag_def.pattern is not None and tag_def.replace is not None
-    ]
+    regex_defs = _regex_defs(tags)
     if not regex_defs:
         return text
 
@@ -641,6 +641,156 @@ def apply_regex_tags(
             present.clear()
 
     return restore(text) if saved else text
+
+
+def _regex_defs(tags: dict[str, TagDef]) -> list[tuple[str, str, TagDef]]:
+    """Return the pattern, replacement and definition of each regex tag, in order."""
+    return [
+        (tag_def.pattern, tag_def.replace, tag_def)
+        for tag_def in tags.values()
+        if tag_def.pattern is not None and tag_def.replace is not None
+    ]
+
+
+def _unused_fillers(text: str) -> tuple[str, str]:
+    """Return two characters from U+E000 up that the text does not hold.
+
+    :param text: The text that the fillers must not occur in.
+    :returns: The two fillers.
+    :raises BBCodexError: If the text holds every one of them.
+    """
+    used = set(text)
+    unused = (
+        char for char in map(chr, range(_FILLER_START, _FILLER_END)) if char not in used
+    )
+    try:
+        return next(unused), next(unused)
+    except StopIteration:
+        raise BBCodexError(
+            "The text holds every character from U+E000 up, so the text that "
+            "regex tags match cannot be hidden from validate and fix"
+        ) from None
+
+
+def mask_regex_tags(
+    text: str,
+    tags: dict[str, TagDef],
+    raw_tags: set[str],
+    self_closing_tags: set[str],
+) -> tuple[str, list[str], tuple[str, str]]:
+    """Hide every stretch that a regex tag matches, keeping its length.
+
+    A regex tag stands for markup that ``convert`` rewrites into Markdown.
+    Each stretch that one matches, such as ``[list]...[/list]`` or
+    ``[[Page]]``, is replaced by one run of a filler character, so the parser
+    sees plain text there, and a position in the masked text is a position
+    in the source. The matches are found as ``apply_regex_tags`` finds them,
+    in the order of the tags, outside the content of raw tags, and a stretch
+    that a tag has matched is not matched again by a later one, except that
+    its line breaks stay, since a later pattern may end at one.
+
+    A stretch that holds the opening tag of a raw tag with no closing tag
+    runs to the end of the text, since the rewrite leaves that raw content
+    open past the stretch.
+
+    Two fillers alternate from one run to the next, so each run in the
+    masked text, and in a fixed text that holds it, is one stretch.
+
+    :param text: The BBCode source text.
+    :param tags: Tag definitions (only regex-mode tags are masked).
+    :param raw_tags: Tag names whose content is not parsed.
+    :param self_closing_tags: Tag names that have no closing tag.
+    :returns: The masked text, the stretches in order, and the two fillers,
+        for ``restore_regex_tags``.
+    """
+    regex_defs = _regex_defs(tags)
+    if not regex_defs:
+        return text, [], ("", "")
+    fillers = _unused_fillers(text)
+    working = text
+    raw_spans: list[tuple[int, int]] = []
+    if raw_tags:
+        raw_spans = raw_content_spans(text, raw_tags, self_closing_tags)
+        working = _fill_spans(text, raw_spans, [fillers[0]] * len(raw_spans))
+    spans: list[tuple[int, int]] = []
+
+    def hide(m: re.Match[str]) -> str:
+        if m.end() > m.start():
+            spans.append(m.span())
+        return "\n".join(fillers[0] * len(line) for line in m.group().split("\n"))
+
+    present: dict[str, bool] = {}
+    for pattern, _, _ in regex_defs:
+        head = _literal_head(pattern)
+        if head and not _holds(working, head, present):
+            continue
+        matched = len(spans)
+        working = re.compile(pattern, _REGEX_FLAGS).sub(hide, working)
+        if len(spans) > matched:
+            present.clear()
+    stretches = _extend_over_unclosed_raw(
+        text, _merge_spans(spans), raw_spans, raw_tags
+    )
+    runs = [fillers[index % 2] for index in range(len(stretches))]
+    masked = _fill_spans(text, stretches, runs)
+    return masked, [text[start:end] for start, end in stretches], fillers
+
+
+def _extend_over_unclosed_raw(
+    text: str,
+    stretches: list[tuple[int, int]],
+    raw_spans: list[tuple[int, int]],
+    raw_tags: set[str],
+) -> list[tuple[int, int]]:
+    """Run the first stretch that opens an unclosed raw tag to the end of the text."""
+    if not raw_spans:
+        return stretches
+    closing = re.compile(
+        f"\\[/(?:{'|'.join(map(re.escape, raw_tags))})\\]", re.IGNORECASE
+    )
+    unclosed = [start for start, end in raw_spans if not closing.match(text, end)]
+    for index, (start, end) in enumerate(stretches):
+        after = bisect.bisect_right(unclosed, start)
+        if after < len(unclosed) and unclosed[after] <= end:
+            return [*stretches[:index], (start, len(text))]
+    return stretches
+
+
+def _fill_spans(text: str, spans: list[tuple[int, int]], chars: list[str]) -> str:
+    """Replace each span of the text, in one pass, by a run of its character."""
+    pieces: list[str] = []
+    last = 0
+    for (start, end), char in zip(spans, chars, strict=True):
+        pieces.append(text[last:start])
+        pieces.append(char * (end - start))
+        last = end
+    pieces.append(text[last:])
+    return "".join(pieces)
+
+
+def _merge_spans(spans: list[tuple[int, int]]) -> list[tuple[int, int]]:
+    """Sort the spans and join the ones that overlap."""
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if merged and start < merged[-1][1]:
+            merged[-1] = (merged[-1][0], max(end, merged[-1][1]))
+        else:
+            merged.append((start, end))
+    return merged
+
+
+def restore_regex_tags(text: str, saved: list[str], fillers: tuple[str, str]) -> str:
+    """Put the stretches that ``mask_regex_tags`` hid back, in order.
+
+    :param text: The masked text, or a text fixed from it.
+    :param saved: The stretches, as ``mask_regex_tags`` returned them.
+    :param fillers: The fillers, as ``mask_regex_tags`` returned them.
+    :returns: The text with each run of a filler replaced by its stretch.
+    """
+    if not saved:
+        return text
+    runs = iter(saved)
+    return re.sub(f"{fillers[0]}+|{fillers[1]}+", lambda _: next(runs), text)
 
 
 def _holds(text: str, head: str, seen: dict[str, bool]) -> bool:

@@ -16,7 +16,9 @@ from bbcodex.profiles import load_profile
 from bbcodex.transform import (
     _literal_head,
     apply_regex_tags,
+    mask_regex_tags,
     parse_attrs,
+    restore_regex_tags,
     TagDef,
     transform,
 )
@@ -875,6 +877,127 @@ class TestRegexTags:
         assert "[u]Not a list item.[/u]" in result
         assert result.startswith("- First item.\n")
         assert "- Second item.\n" in result
+
+
+_MASK_TAGS = {
+    "list": TagDef(pattern=r"\[list\](.*?)\[/list\]", replace="{1}"),
+    "wiki": TagDef(pattern=r"\[\[([^\]]+)\]\]", replace="{1}"),
+    "b": TagDef(template="**{content}**"),
+}
+
+
+def _mask(text: str, tags: dict[str, TagDef]) -> tuple[str, list[str]]:
+    """Mask the text and return it with the stretches, leaving out the fillers."""
+    masked, saved, _ = mask_regex_tags(text, tags, set(), set())
+    return masked, saved
+
+
+class TestMaskRegexTags:
+    """Test ``mask_regex_tags`` and ``restore_regex_tags``."""
+
+    def test_masked_text_has_the_length_of_the_source(self) -> None:
+        """Keep every position: the masked text is as long as the source."""
+        text = "a [list][*]b[/list] c [[Page]] d"
+        masked, _ = _mask(text, _MASK_TAGS)
+        assert len(masked) == len(text)
+
+    def test_the_text_outside_a_match_is_kept(self) -> None:
+        """Leave the characters around a match as they are."""
+        text = "a [b]x[/b] [[Page]] [b]y"
+        masked, _ = _mask(text, _MASK_TAGS)
+        assert masked.startswith("a [b]x[/b] ")
+        assert masked.endswith(" [b]y")
+
+    def test_a_match_becomes_a_run_of_one_filler(self) -> None:
+        """Replace each match with one run of a filler that the text lacks."""
+        masked, saved = _mask("[[Page]] and [list]x[/list]", _MASK_TAGS)
+        assert saved == ["[[Page]]", "[list]x[/list]"]
+        first, second = masked[: len("[[Page]]")], masked[-len("[list]x[/list]") :]
+        assert len(set(first)) == 1
+        assert len(set(second)) == 1
+        assert first != second
+
+    def test_two_adjacent_matches_are_two_runs(self) -> None:
+        """Give touching matches different fillers, so that they stay two runs."""
+        masked, saved = _mask("[[A]][[B]]", _MASK_TAGS)
+        assert saved == ["[[A]]", "[[B]]"]
+        assert masked[0] != masked[-1]
+
+    def test_fillers_are_not_characters_of_the_text(self) -> None:
+        """Pick fillers that the source does not hold."""
+        text = "\ue000\ue001 [[Page]]"
+        masked, _, fillers = mask_regex_tags(text, _MASK_TAGS, set(), set())
+        assert not set(fillers) & set(text)
+        assert masked.startswith("\ue000\ue001 ")
+
+    def test_a_match_inside_a_raw_tag_is_not_masked(self) -> None:
+        """Leave the content of a raw tag to the parser, as the pre-pass does."""
+        text = "[code][[Page]][/code] [[Page]]"
+        masked, saved, _ = mask_regex_tags(text, _MASK_TAGS, {"code"}, set())
+        assert saved == ["[[Page]]"]
+        assert masked.startswith("[code][[Page]][/code] ")
+
+    def test_a_stretch_that_one_tag_matched_is_not_matched_again(self) -> None:
+        """Mask the stretch once when a later tag also matches inside it."""
+        _, saved = _mask("[list][[Page]][/list]", _MASK_TAGS)
+        assert saved == ["[list][[Page]][/list]"]
+
+    def test_overlapping_matches_are_one_stretch(self) -> None:
+        """Join matches that overlap into one stretch."""
+        tags = {
+            "a": TagDef(pattern=r"\[a\]", replace="x"),
+            "b": TagDef(pattern=r".\[b\]", replace="y"),
+        }
+        _, saved = _mask("[a][b][c]", tags)
+        assert saved == ["[a][b]"]
+
+    def test_a_line_break_in_a_match_still_ends_a_later_match(self) -> None:
+        """Keep the line break of a match, where a later pattern may stop."""
+        tags = {
+            "heading": TagDef(pattern=r"==(.*?)==\n?", replace="{1}"),
+            "item": TagDef(pattern=r"\[\*\](.*?)(?=\n|\Z)", replace="{1}"),
+        }
+        masked, saved = _mask("[*] a ==H==\n[b]x", tags)
+        assert saved == ["[*] a ==H==\n"]
+        assert masked.endswith("[b]x")
+
+    def test_a_stretch_that_opens_an_unclosed_raw_tag_runs_to_the_end(self) -> None:
+        """Hide the rest of the text, which the raw content runs on into."""
+        text = "a [list][*][code]x[/list] tail [b]t"
+        _, saved, _ = mask_regex_tags(text, _MASK_TAGS, {"code"}, set())
+        assert saved == ["[list][*][code]x[/list] tail [b]t"]
+
+    def test_a_stretch_with_a_closed_raw_tag_ends_where_it_did(self) -> None:
+        """Leave the text after a stretch alone when its raw tags are closed."""
+        text = "[list][code]x[/code][/list] tail [b]t"
+        _, saved, _ = mask_regex_tags(text, _MASK_TAGS, {"code"}, set())
+        assert saved == ["[list][code]x[/code][/list]"]
+
+    def test_text_without_regex_tags_is_unchanged(self) -> None:
+        """Return the text itself when the profile has no regex tag."""
+        text = "[b]x[/b] [[Page]]"
+        assert _mask(text, {"b": _MASK_TAGS["b"]}) == (text, [])
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[[A]] x [list]y[/list] [[B]][[C]]",
+            "[list][b]x[/list]",
+            "no match",
+            "",
+        ],
+    )
+    def test_restore_undoes_the_mask(self, text: str) -> None:
+        """Give back the source from the masked text."""
+        masked, saved, fillers = mask_regex_tags(text, _MASK_TAGS, set(), set())
+        assert restore_regex_tags(masked, saved, fillers) == text
+
+    def test_restore_follows_text_that_changed_around_the_runs(self) -> None:
+        """Put each stretch back where its run is, as a fix adds closing tags."""
+        text = "[b][[A]] [[B]]"
+        masked, saved, fillers = mask_regex_tags(text, _MASK_TAGS, set(), set())
+        grown = masked + "[/b]"
+        assert restore_regex_tags(grown, saved, fillers) == "[b][[A]] [[B]][/b]"
 
 
 class TestRegexTagSkip:

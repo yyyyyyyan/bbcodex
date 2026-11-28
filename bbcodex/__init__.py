@@ -30,7 +30,14 @@ from bbcodex.exceptions import (
 from bbcodex.parser import parse, Repair
 from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import load_profile, resolve_preset
-from bbcodex.transform import apply_regex_tags, TagDef, transform, UnknownTagStrategy
+from bbcodex.transform import (
+    apply_regex_tags,
+    mask_regex_tags,
+    restore_regex_tags,
+    TagDef,
+    transform,
+    UnknownTagStrategy,
+)
 from bbcodex.validator import fix as _validator_fix
 from bbcodex.validator import validate as _validator_validate
 from bbcodex.validator import ValidationIssue
@@ -475,10 +482,21 @@ class BBCode:
         at the first tag past the cap, and again only after the nesting
         has dropped below it; see ``convert()``.
 
+        The text that a regex-mode tag matches, such as ``[list]...[/list]``,
+        is not checked, since ``convert()`` rewrites it into Markdown. A tag
+        that opens inside such a stretch and closes outside it, or the
+        reverse, is not paired, so ``[list][b][/list][/b]`` has an orphan
+        closing tag here although ``convert()`` renders it as bold. Every
+        position is an offset into ``text``.
+
+        A text that holds every character from U+E000 up, which takes over a
+        million distinct characters, leaves none to hide a regex tag's match,
+        and raises ``BBCodexError``.
+
         :param text: The BBCode source text.
         :returns: A list of validation issues sorted by position.
         """
-        text = apply_regex_tags(text, self._config.tags_dict)
+        text, _, _ = self._mask_regex_tags(text)
         validator_strategy: Literal["passthrough", "error"] = (
             "passthrough"
             if self._config.unknown_tags in ("passthrough", "strip")
@@ -513,15 +531,33 @@ class BBCode:
         keep, and with ``unknown_tags="strip"`` it closes a tag that exists
         only as a regex pattern, which completes the pattern.
 
+        The result is BBCode. The text that a regex-mode tag matches, such
+        as ``[list]...[/list]`` or ``[[Page]]``, is kept as written, and its
+        tags are not closed or reopened, since ``convert()`` rewrites it
+        into Markdown.
+
+        Like ``validate()``, it raises ``BBCodexError`` for a text that holds
+        every character from U+E000 up.
+
         :param text: The BBCode source text.
         :returns: The fixed BBCode text.
         """
-        text = apply_regex_tags(text, self._config.tags_dict)
-        return _validator_fix(
+        text, saved, fillers = self._mask_regex_tags(text)
+        fixed = _validator_fix(
             text,
             self._config.self_closing_set,
             raw_tags=self._config.raw_set,
             known_tags=self._config.known_set,
+        )
+        return restore_regex_tags(fixed, saved, fillers)
+
+    def _mask_regex_tags(self, text: str) -> tuple[str, list[str], tuple[str, str]]:
+        """Hide the text that regex tags match, for ``validate`` and ``fix``."""
+        return mask_regex_tags(
+            text,
+            self._config.tags_dict,
+            self._config.raw_set,
+            self._config.self_closing_set,
         )
 
     @property

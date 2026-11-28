@@ -389,6 +389,27 @@ class TestFix:
         assert result.exit_code == 0
         assert "Fixed" in result.output
 
+    def test_inplace_keeps_the_regex_markup_of_the_file(self, tmp_path: Path) -> None:
+        """Fix a file with a list in place and leave the list as BBCode."""
+        src = tmp_path / "input.txt"
+        src.write_text("[list]\n[*]a\n[/list]\n[b]x", encoding="utf-8")
+        result = runner.invoke(app, ["fix", str(src), "--inplace"])
+        assert result.exit_code == 0
+        assert "Fixed 1 issue" in result.output
+        assert src.read_text(encoding="utf-8") == "[list]\n[*]a\n[/list]\n[b]x[/b]"
+
+    def test_inplace_leaves_a_file_with_only_an_orphan_as_it_is(
+        self, tmp_path: Path
+    ) -> None:
+        """Report an orphan after a list as not fixable, and keep the file."""
+        src = tmp_path / "input.txt"
+        text = "[list][b][/list][/b]"
+        src.write_text(text, encoding="utf-8")
+        result = runner.invoke(app, ["fix", str(src), "--inplace"])
+        assert result.exit_code == 0
+        assert "1 issue found (not auto-fixable)" in result.output
+        assert src.read_text(encoding="utf-8") == text
+
 
 class TestProfilesList:
     """Test the ``profiles list`` command."""

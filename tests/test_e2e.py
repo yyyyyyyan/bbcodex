@@ -493,7 +493,7 @@ class TestUnclosedRawTag:
         bb = BBCode(profile=profile)
         source = "[list][*][code]x[/list] tail [b]t[/b]"
         assert bb.convert(source) == "- ```\n  x\n   tail [b]t[/b]\n  ```"
-        assert bb.fix(source) == "- [code]x\n tail [b]t[/b][/code]"
+        assert bb.fix(source) == source
 
     def test_the_text_before_a_closing_tag_of_a_closed_tag_stays_raw(self) -> None:
         """Do not end the raw content at the closing tag of a tag that is shut."""
@@ -534,6 +534,19 @@ class TestRoundTrip:
         fixed = bb.fix(broken_input)
         issues_after = bb.validate(fixed)
         assert issues_after == []
+
+    @pytest.mark.parametrize(
+        ("profile", "name"),
+        [*golden_cases(), *((profile, MATRIX_NAME) for profile in ALL_PROFILES)],
+    )
+    def test_fix_of_a_fixture_is_valid_and_stable(
+        self, profile: str, name: str
+    ) -> None:
+        """Fix every fixture into BBCode that validates and fixes to itself."""
+        bb = BBCode(profile=profile)
+        fixed = bb.fix(read_fixture(profile, name, "bbcode"))
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
 
     def test_orphan_closing_tags_preserved(self) -> None:
         """Verify orphan closing tags are kept as literal text by fix."""

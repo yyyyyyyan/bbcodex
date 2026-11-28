@@ -4,12 +4,16 @@ from __future__ import annotations
 
 import functools
 import hashlib
+import re
 import string
 from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
 import pytest
 from markdown_it import MarkdownIt
+from mdit_py_plugins.dollarmath import dollarmath_plugin
+from mdit_py_plugins.footnote import footnote_plugin
+from mdit_py_plugins.gfm import gfm_plugin
 
 from bbcodex import BBCode
 from bbcodex.escape import (
@@ -40,6 +44,8 @@ from tests.conftest import ALL_PRESETS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from markdown_it.token import Token
 
 _SEED = 20261127
 _CASES = 200
@@ -495,16 +501,53 @@ class TestEscapeMarked:
         assert [v for v in corpus if bound(v) < len(escape(v))] == []
 
 
-_READER_RULES = {"tables": "table", "strikethrough": "strikethrough"}
-"""The markdown-it rule that reads each flavor extension the tests check."""
+_READERS: dict[str, Callable[[], MarkdownIt]] = {
+    "commonmark": lambda: MarkdownIt("commonmark"),
+    "gfm": lambda: MarkdownIt("commonmark").use(gfm_plugin),
+    "github": lambda: MarkdownIt("commonmark").use(gfm_plugin, dollarmath=True),
+    "reddit": lambda: MarkdownIt("commonmark").enable(["table", "strikethrough"]),
+    "obsidian": lambda: (
+        MarkdownIt("commonmark", {"tasklists": True})
+        .enable(["table", "strikethrough"])
+        .use(dollarmath_plugin, allow_blank_lines=False)
+        .use(footnote_plugin)
+    ),
+}
+"""A reader for each preset's flavor, from markdown-it-py and its plugins.
+
+``gfm_plugin`` reads tables, single and double tilde strikethrough, task
+lists, alerts, extended autolinks and footnotes, and ``github`` adds dollar
+math. ``obsidian`` reads tables, strikethrough, task lists, dollar math and
+footnotes, and ``reddit`` tables and strikethrough.
+"""
+_PARSED_SYNTAX = {
+    "tables": ("| a | b |\n| --- | --- |", "table_open"),
+    "strikethrough": ("~~a~~", "s_open"),
+    "math": ("$a$", "math_inline"),
+}
+"""Each flavor extension that the readers parse, with a source and its token."""
+_READER_FEATURES: dict[str, tuple[str, Callable[[Token], bool]]] = {
+    "task lists": ("- [ ] task", lambda t: t.attrs.get("class") == "task-list-item"),
+    "alerts": ("> [!NOTE]\n> text", lambda t: t.type == "alert_open"),
+    "footnotes": ("a[^1]\n\n[^1]: note", lambda t: t.type == "footnote_ref"),
+    "autolinks": (
+        "see www.example.com",
+        lambda t: t.type == "link_open" and t.markup == "autolink",
+    ),
+}
+"""Flavor features that no ``syntax`` name covers, each with a source and its token."""
+_PRESET_FEATURES = {
+    "gfm": ("task lists", "alerts", "footnotes", "autolinks"),
+    "github": ("task lists", "alerts", "footnotes", "autolinks"),
+    "obsidian": ("task lists", "footnotes"),
+}
+"""The features of ``_READER_FEATURES`` that each preset's reader parses."""
 
 
 @functools.cache
 def _reader(preset: str) -> MarkdownIt:
-    """Build a CommonMark reader with the tables and strikethrough the preset names."""
-    syntax = resolve_preset(preset).syntax
-    rules = [rule for name, rule in _READER_RULES.items() if name in syntax]
-    return MarkdownIt("commonmark").enable(rules)
+    """Build the reader for the Markdown flavor that a preset writes."""
+    return _READERS[preset]()
 
 
 _TEXT_ALPHABETS = {
@@ -567,8 +610,185 @@ def _shows(
     return types <= allowed and lines == _lines(source)
 
 
+_FLAVOR_SOURCES = (
+    "- [ ] task",
+    "1. [ ] task",
+    "a[^1] b\n[^1]: note",
+    "> [!NOTE]\n> text",
+    "[!NOTE] text",
+    "$x$ and $$y$$",
+    "~x~ and ~~y~~",
+    "| a | b |\n| --- | --- |",
+    "==hi== a ==b==",
+    "%%c%%",
+    "#tag a #b/c #1",
+    "a ^block-id",
+    "x^2 ^(up)",
+    "a >!b!< c",
+)
+"""Text that would form a flavor's syntax if it were not escaped.
+
+Each holds both brackets, which no corpus string does, so the readers also
+see task lists, footnotes and alerts.
+"""
+_UNPARSED_STARTS = {
+    "highlight": re.compile(r"(?P<open>=)(?==)"),
+    "obsidian_comments": re.compile(r"(?P<open>%)(?=%)"),
+    "obsidian_tags": re.compile(
+        r"(?:^|(?<=\s))(?P<open>#)(?=[\w/-]*(?:[^\W\d]|[/-]))", re.MULTILINE
+    ),
+    "obsidian_block_ids": re.compile(
+        r"(?:^|(?<=[ \t]))(?P<open>\^)[A-Za-z0-9-]+[ \t]*$", re.MULTILINE
+    ),
+    "superscript": re.compile(r"(?P<open>\^)"),
+    "reddit_spoiler": re.compile(r"(?P<open>>)(?=!)"),
+    "wikilinks": re.compile(r"(?P<open>\[)(?=\[)"),
+    "callouts": re.compile(r"^(?:[ \t]*>[ \t]?)+(?P<open>\[)!", re.MULTILINE),
+}
+"""Where each syntax that no reader parses opens, at the group ``open``.
+
+Wikilinks and Obsidian callouts are checked under every preset, the rest
+under the presets that name them in ``syntax``.
+"""
+_EVERY_PRESET = frozenset({"wikilinks", "callouts"})
+_QUOTED_CALLOUTS = {
+    "[quote][!NOTE]\ntext[/quote]": ["[!NOTE]", "text"],
+    "[quote][!WARNING] title\ntext[/quote]": ["[!WARNING] title", "text"],
+    "[quote][!note]- folded\ntext[/quote]": ["[!note]- folded", "text"],
+    "[quote][quote][!TIP]\nx[/quote][/quote]": ["[!TIP]", "x"],
+}
+"""A callout marker as the first line of a quote, with the lines a reader shows.
+
+The quote prefix comes from the template, so only escaping the marker
+keeps a GitHub alert or an Obsidian callout from forming.
+"""
+_UNPARSED_EXAMPLES = {
+    "highlight": "==hi==",
+    "obsidian_comments": "%%c%%",
+    "obsidian_tags": "a #tag",
+    "obsidian_block_ids": "a ^block-id",
+    "superscript": "x^2",
+    "reddit_spoiler": ">!b!<",
+    "wikilinks": "[[wiki]]",
+    "callouts": "> [!note]\n> text",
+}
+"""Text that opens each unparsed syntax when it is copied as written."""
+
+
+def _unparsed_checks(preset: str) -> list[str]:
+    """Name the unparsed syntax to check under a preset."""
+    named = resolve_preset(preset).syntax & _UNPARSED_STARTS.keys()
+    return sorted(named | _EVERY_PRESET)
+
+
+def _unescaped_starts(markdown: str, pattern: re.Pattern[str]) -> list[int]:
+    """List where ``pattern`` opens its syntax with a character no backslash escapes."""
+    starts: list[int] = []
+    for m in pattern.finditer(markdown):
+        index = m.start("open")
+        before = markdown[:index]
+        if (len(before) - len(before.rstrip("\\"))) % 2 == 0:
+            starts.append(index)
+    return starts
+
+
 class TestTextRoundTrip:
     """Render punctuation-heavy text through each preset and read it back."""
+
+    @pytest.mark.parametrize(
+        ("preset", "syntax"),
+        [
+            (preset, name)
+            for preset in ALL_PRESETS
+            for name in sorted(resolve_preset(preset).syntax & _PARSED_SYNTAX.keys())
+        ],
+    )
+    def test_reader_parses_the_named_syntax(self, preset: str, syntax: str) -> None:
+        """Parse each flavor extension that the preset names, as its renderer does."""
+        source, token = _PARSED_SYNTAX[syntax]
+        tokens = _reader(preset).parse(source)
+        found = {t.type for t in tokens} | {
+            child.type for t in tokens for child in t.children or ()
+        }
+        assert token in found
+
+    @pytest.mark.parametrize(
+        ("preset", "feature"),
+        [
+            (preset, feature)
+            for preset, features in _PRESET_FEATURES.items()
+            for feature in features
+        ],
+    )
+    def test_reader_parses_the_flavor_feature(self, preset: str, feature: str) -> None:
+        """Parse each flavor feature that the reader is said to read."""
+        source, is_feature = _READER_FEATURES[feature]
+        tokens = _reader(preset).parse(source)
+        children = [child for t in tokens for child in t.children or ()]
+        assert any(is_feature(t) for t in [*tokens, *children])
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_every_named_extension_is_read_or_checked(self, preset: str) -> None:
+        """Leave no flavor extension of the preset both unparsed and unchecked."""
+        syntax = resolve_preset(preset).syntax
+        assert syntax - _PARSED_SYNTAX.keys() - _UNPARSED_STARTS.keys() == set()
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_flavor_text_reads_back_as_written(self, preset: str) -> None:
+        """Show text that would form a flavor's syntax as its literal lines."""
+        bb = BBCode(preset=preset)
+        read = {
+            source: _read_back(bb.convert(source), preset) for source in _FLAVOR_SOURCES
+        }
+        wrong = {s: r for s, r in read.items() if not _shows(r, _QUOTE_TOKENS, s)}
+        assert wrong == {}
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_quoted_callout_reads_back_as_written(self, preset: str) -> None:
+        """Keep a callout marker that a quote starts with as text in the quote."""
+        bb = BBCode(preset=preset)
+        read = {
+            source: _read_back(bb.convert(source), preset)
+            for source in _QUOTED_CALLOUTS
+        }
+        wrong = {
+            source: r
+            for source, r in read.items()
+            if not (r[0] <= _QUOTE_TOKENS and r[1] == _QUOTED_CALLOUTS[source])
+        }
+        assert wrong == {}
+
+    @pytest.mark.parametrize(
+        ("preset", "syntax"),
+        [(preset, name) for preset in ALL_PRESETS for name in _unparsed_checks(preset)],
+    )
+    def test_text_opens_no_unparsed_syntax(self, preset: str, syntax: str) -> None:
+        """Escape the character that would open syntax that no reader parses."""
+        bb = BBCode(preset=preset)
+        pattern = _UNPARSED_STARTS[syntax]
+        sources = [
+            *_FLAVOR_SOURCES,
+            "[[wiki]]",
+            "[quote=Ann][!NOTE]\ntext[/quote]",
+            *_QUOTED_CALLOUTS,
+            *(
+                s
+                for alphabet in _TEXT_ALPHABETS.values()
+                for s in _text_sources(alphabet)
+            ),
+        ]
+        opened = {
+            source: markdown
+            for source in sources
+            if _unescaped_starts(markdown := bb.convert(source), pattern)
+        }
+        assert opened == {}
+
+    @pytest.mark.parametrize("syntax", sorted(_UNPARSED_STARTS))
+    def test_check_finds_unescaped_syntax(self, syntax: str) -> None:
+        """Find the syntax in text that is copied as written, so no check is vacuous."""
+        markdown = BBCode(escape=False).convert(_UNPARSED_EXAMPLES[syntax])
+        assert _unescaped_starts(markdown, _UNPARSED_STARTS[syntax]) != []
 
     @pytest.mark.parametrize("alphabet", _TEXT_ALPHABETS.values(), ids=_TEXT_ALPHABETS)
     @pytest.mark.parametrize("preset", ALL_PRESETS)

@@ -19,8 +19,6 @@ uv run --locked prek install
 
 prek installs the commit and push hooks from `.pre-commit-config.yaml`. One install covers every worktree of the clone.
 
-Never pass `--active` to uv. It makes uv use whatever virtual environment the shell has active instead of `.venv`. If your shell sets `VIRTUAL_ENV` to another environment, run uv and make under `env -u VIRTUAL_ENV`.
-
 | Command | What it runs |
 |---|---|
 | `make lint` | `ruff check` on `bbcodex/`, `tests/` and `scripts/` |

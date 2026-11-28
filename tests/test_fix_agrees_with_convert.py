@@ -151,29 +151,37 @@ class TestFixAgreesWithConvert:
         assert _RULES[rule](bb, source, bb.fix(source))
 
 
-class TestRegexTagsBreakTheRules:
-    """Record where a profile's regex tags make ``fix()`` change the rendering."""
+class TestRegexTagsKeepTheRules:
+    """Check the rules for a profile's regex tags, which ``fix()`` hides."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason="fix() runs the regex pass, and its Markdown ends in a newline",
-    )
-    @pytest.mark.parametrize(
-        ("profile", "source"),
-        [("gazelle", "[*]"), ("common", "[b][list][*]a[/b][/list]")],
-    )
-    def test_convert_of_the_fixed_text_matches(self, profile: str, source: str) -> None:
+    def test_convert_of_the_fixed_text_matches(self) -> None:
         """Render the fixed text as the original, with a regex tag in it."""
-        bb = BBCode(profile=profile)
-        assert bb.convert(source) == bb.convert(bb.fix(source))
+        bb = BBCode(profile="gazelle")
+        assert bb.convert("[*]") == bb.convert(bb.fix("[*]"))
 
-    @pytest.mark.xfail(strict=True, reason=_REGEX_PATTERN_REASON)
     @pytest.mark.parametrize("source", ["[list]", "[list][*]a"])
     def test_strip_mode_fix_is_idempotent_for_a_regex_tag(self, source: str) -> None:
         """Fix a regex tag's name once, and fix the result to itself."""
         bb = BBCode(profile="common", unknown_tags="strip")
         fixed = bb.fix(source)
         assert bb.fix(fixed) == fixed
+
+
+class TestRegexTagsBreakTheRules:
+    """Record where a profile's regex tags make ``fix()`` change the rendering."""
+
+    @pytest.mark.xfail(
+        strict=True,
+        reason=(
+            "a tag that opens inside a regex tag's match and closes after it "
+            "is not paired, so fix() closes it again"
+        ),
+    )
+    def test_convert_of_the_fixed_text_matches(self) -> None:
+        """Render the fixed text as the original, with a tag across a list."""
+        bb = BBCode(profile="common")
+        source = "[b][list][*]a[/b][/list]"
+        assert bb.convert(source) == bb.convert(bb.fix(source))
 
     @pytest.mark.xfail(strict=True, reason=_REGEX_PATTERN_REASON)
     def test_strip_mode_convert_of_the_fixed_text_matches(self) -> None:

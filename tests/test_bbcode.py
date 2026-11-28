@@ -486,15 +486,32 @@ class TestFix:
         """Return valid BBCode unchanged."""
         assert BBCode().fix("[b]text[/b]") == "[b]text[/b]"
 
-    def test_no_mangling_of_regex_markers(self) -> None:
-        """Run regex preprocessing before fixing."""
-        bb = BBCode(profile="common")
-        text = "[list][*]a[*]b[/list]"
-        result = bb.fix(text)
-        assert "[list]" not in result
-        assert "[*]" not in result
-        assert "- a\n" in result
-        assert "- b\n" in result
+    @pytest.mark.parametrize(
+        ("profile", "source"),
+        [
+            ("common", "[list][*]a[*]b[/list]"),
+            ("unit3d", "[list][*]a[*]b[/list]"),
+            ("gazelle", "==Head=="),
+            ("gazelle", "[*] one\n[*] two"),
+            ("gazelle", "[#] one\n[#] two"),
+            ("xenforo", "[media=youtube]abc[/media]"),
+            ("ggn", "[char]heart[/char]"),
+        ],
+        ids=[
+            "common-list",
+            "unit3d-list",
+            "gazelle-heading",
+            "gazelle-star-list",
+            "gazelle-hash-list",
+            "xenforo-media",
+            "ggn-char",
+        ],
+    )
+    def test_regex_mode_markup_is_left_as_bbcode(
+        self, profile: str, source: str
+    ) -> None:
+        """Return well-formed BBCode unchanged, not rewritten into Markdown."""
+        assert BBCode(profile=profile).fix(source) == source
 
 
 class TestTagsProperty:
@@ -1337,6 +1354,13 @@ class TestRegexPrePassSpeed:
                 id="list-nested",
             ),
             pytest.param(
+                "common",
+                lambda n: "[code]x[/code]" * n + "[list][*]a[/list]",
+                2_500,
+                20_000,
+                id="many-raw-tags",
+            ),
+            pytest.param(
                 "phpbb",
                 lambda n: "[list=I]a" * n,
                 1_250,
@@ -1392,3 +1416,163 @@ class TestRegexPrePassSpeed:
     def test_list_items_keep_their_text(self) -> None:
         """Drop whitespace around list items."""
         assert BBCode().convert("[list][*]a  [*]b\n[/list]") == "- a\n- b"
+
+
+_REGEX_STRETCHES = {
+    "common": ("[list][*]a[/list]",),
+    "gazelle": ("[[Page]]", "==Head==\n"),
+    "ggn": ("[youtube=A]", "[vid=Z]t[/vid]"),
+}
+_STRUCTURE_PIECES = ("[b]", "[/b]", "[i]", "x")
+_MAX_PIECES = 4
+
+
+def _regex_documents(profile: str) -> list[str]:
+    """Return every document of up to four pieces, regex stretches among them."""
+    pieces = (*_REGEX_STRETCHES[profile], *_STRUCTURE_PIECES)
+    return [
+        "".join(parts)
+        for length in range(1, _MAX_PIECES + 1)
+        for parts in itertools.product(pieces, repeat=length)
+    ]
+
+
+_ORPHAN = "Orphan closing tag"
+
+
+_FIX_CASES = [
+    pytest.param("gazelle", "[[Page]]", "[[Page]]", id="wiki-link"),
+    pytest.param(
+        "ggn",
+        "[youtube=A] then [b]text[/b]",
+        "[youtube=A] then [b]text[/b]",
+        id="attribute-only-media",
+    ),
+    pytest.param(
+        "ggn",
+        "[vid=Z]text[/vid] [b]x",
+        "[vid=Z]text[/vid] [b]x[/b]",
+        id="paired-media",
+    ),
+    pytest.param(
+        "gazelle",
+        "==Head==\n[b]x",
+        "==Head==\n[b]x[/b]",
+        id="heading",
+    ),
+    pytest.param(
+        "common",
+        "[list]\n[*]a\n[*]b\n[/list]\n[b]x",
+        "[list]\n[*]a\n[*]b\n[/list]\n[b]x[/b]",
+        id="list",
+    ),
+    pytest.param(
+        "common",
+        "[list][b][/list][/b]",
+        "[list][b][/list][/b]",
+        id="tags-across-a-list",
+    ),
+    pytest.param(
+        "gazelle",
+        "[*] a ==H==\n[b]x",
+        "[*] a ==H==\n[b]x[/b]",
+        id="line-break-ends-a-later-match",
+    ),
+    pytest.param(
+        "common",
+        "[list][*][code]x[/list] tail [b]t",
+        "[list][*][code]x[/list] tail [b]t",
+        id="raw-tag-opens-inside-a-list",
+    ),
+]
+
+
+class TestRegexTagsInValidateAndFix:
+    """Test that ``validate`` and ``fix`` leave the text that regex tags match alone."""
+
+    @pytest.mark.parametrize(("profile", "source", "fixed"), _FIX_CASES)
+    def test_fix_keeps_the_regex_markup(
+        self, profile: str, source: str, fixed: str
+    ) -> None:
+        """Return BBCode with the regex markup as written."""
+        assert BBCode(profile=profile).fix(source) == fixed
+
+    @pytest.mark.parametrize(("profile", "source", "fixed"), _FIX_CASES)
+    def test_fixed_text_converts_as_the_source(
+        self, profile: str, source: str, fixed: str
+    ) -> None:
+        """Render the fixed text as the source."""
+        bb = BBCode(profile=profile)
+        assert bb.convert(fixed) == bb.convert(source)
+
+    def test_a_text_that_holds_every_filler_is_an_error(self) -> None:
+        """Raise ``BBCodexError`` when no character is left to hide a match."""
+        text = "".join(map(chr, range(0xE000, sys.maxunicode + 1))) + "[[P]]"
+        with pytest.raises(BBCodexError, match="cannot be hidden"):
+            BBCode(profile="gazelle").validate(text)
+
+    @pytest.mark.parametrize(
+        ("profile", "source", "tag"),
+        [
+            pytest.param(
+                "common", "[list]\n[*]a\n[*]b\n[/list]\n\n[b]x", "[b]", id="list"
+            ),
+            pytest.param("gazelle", "==Head==\n[[Page]] [b]x", "[b]", id="gazelle"),
+            pytest.param("ggn", "[youtube=A] [vid=Z]t[/vid] [i]x", "[i]", id="ggn"),
+            pytest.param("common", "[list][*]a[/list][/b]", "[/b]", id="orphan"),
+        ],
+    )
+    def test_validate_positions_index_the_source(
+        self, profile: str, source: str, tag: str
+    ) -> None:
+        """Report each position as an offset into the text that was passed in."""
+        (issue,) = BBCode(profile=profile).validate(source)
+        assert issue.position == source.index(tag)
+
+    @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
+    def test_every_stretch_survives_fix(self, profile: str) -> None:
+        """Keep each stretch that a regex tag matches, as written."""
+        bb = BBCode(profile=profile)
+        lost = [
+            source
+            for source in _regex_documents(profile)
+            for stretch in _REGEX_STRETCHES[profile]
+            if bb.fix(source).count(stretch) != source.count(stretch)
+        ]
+        assert lost == []
+
+    @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
+    def test_fix_leaves_nothing_but_orphans(self, profile: str) -> None:
+        """Leave only orphan closing tags, which ``fix`` keeps as written."""
+        bb = BBCode(profile=profile)
+        left = [
+            source
+            for source in _regex_documents(profile)
+            if {i.message for i in bb.validate(bb.fix(source))} - {_ORPHAN}
+        ]
+        assert left == []
+
+    @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
+    def test_fix_is_idempotent(self, profile: str) -> None:
+        """Change nothing when fixing the fixed text."""
+        bb = BBCode(profile=profile)
+        changed = [
+            source
+            for source in _regex_documents(profile)
+            if bb.fix(bb.fix(source)) != bb.fix(source)
+        ]
+        assert changed == []
+
+    @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
+    def test_every_position_indexes_a_tag_of_the_source(self, profile: str) -> None:
+        """Point each issue at the opening or closing tag it names."""
+        bb = BBCode(profile=profile)
+        misplaced = [
+            (source, issue)
+            for source in _regex_documents(profile)
+            for issue in bb.validate(source)
+            if not source[issue.position :]
+            .lower()
+            .startswith((f"[{issue.tag}", f"[/{issue.tag}"))
+        ]
+        assert misplaced == []
