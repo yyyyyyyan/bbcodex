@@ -150,9 +150,6 @@ testpaths = ["tests"]
 addopts = ["--import-mode=importlib"]
 pythonpath = ["."]
 
-[tool.coverage.run]
-omit = ["**/__init__.py"]
-
 [tool.coverage.report]
 fail_under = 99
 precision = 1

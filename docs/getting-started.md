@@ -86,12 +86,16 @@ print(fixed)
 
 ```mermaid
 graph LR
-    A[BBCode text] --> B[Tokenizer]
+    A[BBCode text] --> R[Regex tags]
+    R --> B[Tokenizer]
     B --> C[Parser]
     C --> D[AST]
     D --> E[Transformer]
-    E --> F[Markdown text]
+    E --> P[Block spacing]
+    P --> F[Markdown text]
 ```
+
+Regex tags rewrite the raw text before it is parsed, and the block-spacing pass puts the blank lines that Markdown needs between blocks.
 
 ## Advanced usage
 

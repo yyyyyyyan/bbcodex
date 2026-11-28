@@ -5,102 +5,137 @@
 [![License](https://img.shields.io/github/license/yyyyyyyan/bbcodex?style=flat-square)](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING)
 [![CI](https://img.shields.io/github/actions/workflow/status/yyyyyyyan/bbcodex/ci.yml?style=flat-square&label=CI)](https://github.com/yyyyyyyan/bbcodex/actions/workflows/ci.yml)
 
-BBCode to Markdown converter for Python.
+bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It is a Python library with no runtime dependencies, and a command-line tool.
 
-Convert BBCode markup to Markdown with support for multiple BBCode dialects
-and Markdown flavors. Use as a Python library or a command-line tool.
-
-## Features
-
-- **Profile system** --- built-in profiles for common BBCode platforms, plus
-  custom profiles via TOML
-- **Markdown presets** --- target GFM, CommonMark, Reddit, Obsidian, and more
-- **Validation and fixing** --- detect and auto-fix structural BBCode issues
-- **Library and CLI** --- zero runtime deps for the library; Typer + Rich for
-  the CLI
-- **Extensible** --- add custom tags via `with_tags()` or TOML profiles
-
-## Quick start
+## Install
 
 ```bash
-pip install bbcodex        # library only
-pip install bbcodex[cli]   # library + CLI
+pip install bbcodex
+pip install "bbcodex[cli]"
 ```
 
-### Python
+The first command installs the library. The second also installs the `bbcodex` command, which uses Typer and Rich.
+
+## Convert BBCode
 
 ```python
 from bbcodex import BBCode
 
-converter = BBCode(profile="phpbb")
-print(converter.convert("[b]Hello[/b] [url=https://example.com]world[/url]"))
-# **Hello** [world](https://example.com)
+bb = BBCode(profile="phpbb")
+print(bb.convert("[b]Hello[/b] [url=https://example.com]world[/url]"))
 ```
 
-### CLI
+```text
+**Hello** [world](https://example.com)
+```
+
+Text that Markdown would read as syntax is escaped, so it shows as written:
+
+```python
+print(bb.convert("Use 2*3*4, not <b>, and [b]bold[/b]."))
+```
+
+```text
+Use 2\*3\*4, not &lt;b>, and **bold**.
+```
+
+## Markdown output
+
+A preset sets the Markdown flavor that bbcodex writes. Pass its name as `preset`. The default is `gfm`.
+
+| Preset | Flavor | What it writes |
+|---|---|---|
+| `commonmark` | CommonMark | HTML where CommonMark has no syntax, such as `<del>`, `<u>`, and `<details>` for a spoiler |
+| `gfm` | GitHub Flavored Markdown | `~~strikethrough~~`, and HTML elsewhere as `commonmark` does |
+| `github` | GitHub | What `gfm` writes, with `<ins>` for underline, and alerts: `[note]` becomes `> [!NOTE]` |
+| `reddit` | Reddit | `>!spoiler!<`, `^(superscript)`, and plain text where Reddit has no syntax, such as underline. Its roles write no HTML, though a profile's own template can |
+| `obsidian` | Obsidian | Callouts such as `> [!note]`, `==highlight==`, and a folded callout for a spoiler on its own line |
+
+The same note under three presets:
+
+```python
+notes = [BBCode(preset=p).convert("[note]Back up first.[/note]") for p in ("gfm", "github", "obsidian")]
+print("\n\n".join(notes))
+```
+
+```text
+> **Note:**
+> Back up first.
+
+> [!NOTE]
+> Back up first.
+
+> [!note]
+> Back up first.
+```
+
+The [presets guide](https://yyyyyyyan.github.io/bbcodex/guide/presets/) shows how each preset renders every tag.
+
+## BBCode input
+
+A profile lists the tags of one platform and what each becomes. Pass its name as `profile`. The default is `common`.
+
+| Profile | Engine |
+|---|---|
+| `common` | Any: the tags that most platforms share |
+| `bbcode_org` | Any: the tags of the bbcode.org reference |
+| `phpbb` | phpBB |
+| `xenforo` | XenForo |
+| `vbulletin` | vBulletin |
+| `gazelle` | Gazelle |
+| `ops` | Gazelle |
+| `red` | Gazelle |
+| `ggn` | Gazelle |
+| `unit3d` | UNIT3D |
+
+`with_tags()` returns a converter with tags added or replaced:
+
+```python
+from bbcodex import BBCode, TagDef
+
+bb = BBCode().with_tags(kbd=TagDef(template="<kbd>{content}</kbd>"))
+print(bb.convert("Press [kbd]Ctrl[/kbd]+[kbd]C[/kbd]."))
+```
+
+```text
+Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.
+```
+
+The [profiles guide](https://yyyyyyyan.github.io/bbcodex/guide/profiles/) shows how to write a profile for a platform in TOML.
+
+## Command line
 
 ```bash
-# Convert a file
-bbcodex convert input.bbcode -o output.md
-
-# Convert from stdin
-echo "[b]Hello[/b]" | bbcodex convert
-
-# Validate
-bbcodex validate input.bbcode
-
-# Fix in place
-bbcodex fix input.bbcode --inplace
+echo '[b]Hello[/b] [i]world' | bbcodex convert
 ```
 
-## Built-in profiles
-
-| Profile | Description |
-|---------|-------------|
-| `common` | Universal BBCode tags shared by all platforms |
-| `bbcode_org` | Tags defined by the bbcode.org specification |
-| `phpbb` | phpBB forum software |
-| `xenforo` | XenForo forum software |
-| `vbulletin` | vBulletin forum software |
-| `gazelle` | Gazelle-based music trackers |
-| `ops` | OPS music tracker |
-| `red` | RED music tracker |
-| `ggn` | GGn gaming tracker |
-| `unit3d` | UNIT3D-based torrent trackers |
-
-## Built-in presets
-
-| Preset | Description |
-|--------|-------------|
-| `commonmark` | Strict CommonMark |
-| `gfm` | GitHub Flavored Markdown (default) |
-| `github` | GitHub Markdown with Alerts |
-| `reddit` | Reddit Markdown |
-| `obsidian` | Obsidian Markdown |
-
-## Configuration
-
-Set defaults in `~/.config/bbcodex/config.toml`:
-
-```toml
-default_profile = "common"
-default_preset = "gfm"
-unknown_tags = "passthrough"
+```text
+**Hello** *world*
 ```
 
-See the [documentation](https://yyyyyyyan.github.io/bbcodex) for the full
-configuration reference.
+`bbcodex validate` reports structural issues, such as a tag that is never closed, and `bbcodex fix` fixes them:
+
+```bash
+printf '[quote]See [b]this[/b]\n' > post.bbcode
+bbcodex validate post.bbcode
+bbcodex fix post.bbcode --inplace
+cat post.bbcode
+```
+
+```text
+✗ post.bbcode:1  Unclosed tag
+
+1 issue found
+✓ Fixed 1 issue
+[quote]See [b]this[/b][/quote]
+```
+
+The [CLI reference](https://yyyyyyyan.github.io/bbcodex/cli/) lists every option. A [configuration file](https://yyyyyyyan.github.io/bbcodex/guide/configuration/) sets the defaults that the CLI uses.
 
 ## Documentation
 
-Full documentation is available at
-[yyyyyyyan.github.io/bbcodex](https://yyyyyyyan.github.io/bbcodex).
-
-## Contributing
-
-See [CONTRIBUTING.md](https://github.com/yyyyyyyan/bbcodex/blob/main/CONTRIBUTING.md) for development setup, code style, and
-PR workflow.
+The documentation is at [yyyyyyyan.github.io/bbcodex](https://yyyyyyyan.github.io/bbcodex/). [CONTRIBUTING.md](https://github.com/yyyyyyyan/bbcodex/blob/main/CONTRIBUTING.md) says how to set up a development copy and open a pull request. [SECURITY.md](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says what bbcodex defends against when its input is untrusted, and how to report a problem.
 
 ## License
 
-GPL-3.0 --- see [COPYING](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING) for details.
+bbcodex is licensed under the GPL-3.0-only license. The full text is in [COPYING](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING).

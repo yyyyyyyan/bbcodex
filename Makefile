@@ -30,7 +30,7 @@ changelog:
 docs:
 	uv run --locked --group docs mkdocs build --strict
 
-DOCS_LINT_PATHS = SECURITY.md docs/writing-standard.md docs/releasing.md docs/adr/0009-profiles-map-tags-to-roles.md
+DOCS_LINT_PATHS = README.md CONTRIBUTING.md docs/guide/profiles.md docs/guide/presets.md docs/cli.md SECURITY.md docs/writing-standard.md docs/releasing.md docs/adr/0009-profiles-map-tags-to-roles.md
 VALE = .vale/bin/vale
 
 $(VALE): scripts/install_vale.sh

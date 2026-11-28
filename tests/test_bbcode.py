@@ -1270,6 +1270,24 @@ class TestOutputLimit:
         with pytest.raises(OutputTooLargeError):
             BBCode(extra_tags={"r": tag}).convert(source)
 
+    def test_block_spacing_is_counted(self) -> None:
+        """Stop output that block spacing takes past the limit.
+
+        The tags render to exactly the limit, with the escaped ``#`` line one
+        newline after the text. Block spacing then adds a blank line between
+        them, one character past the limit.
+        """
+        source = "a" * (MIN_OUTPUT_LIMIT - len("\n\n\\# h") + 1) + "\n# h"
+        with pytest.raises(OutputTooLargeError) as info:
+            BBCode(max_output_ratio=0.5).convert(source)
+        assert info.value.limit == MIN_OUTPUT_LIMIT
+
+    def test_block_spacing_may_reach_the_limit(self) -> None:
+        """Convert output that block spacing brings exactly to the limit."""
+        text = "a" * (MIN_OUTPUT_LIMIT - len("\n\n\\# h"))
+        result = BBCode(max_output_ratio=0.5).convert(text + "\n# h")
+        assert result == text + "\n\n\\# h"
+
     @pytest.mark.parametrize(
         "source",
         [

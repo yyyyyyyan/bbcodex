@@ -1,19 +1,20 @@
-# CLI Reference
+# CLI reference
 
-The bbcodex CLI requires the `cli` extra:
+The `bbcodex` command needs the `cli` extra:
 
 ```bash
-pip install bbcodex[cli]
+pip install "bbcodex[cli]"
 ```
 
-All commands support `-h` / `--help` for usage information. Run
-`bbcodex --version` to print the installed version.
+Every command takes `-h` or `--help`, and `bbcodex --version` prints the installed version. The examples on this page use this file:
+
+```bash
+printf '[b]Hello[/b] [s]old[/s] *not bold*\n' > post.bbcode
+```
 
 ## `bbcodex convert`
 
 Convert BBCode to Markdown.
-
-Tags nested more than 100 levels deep are kept as written, together with their closing tags. `validate` reports the first such tag, and `fix` closes any of them left open.
 
 ```bash
 bbcodex convert [FILE] [OPTIONS]
@@ -21,23 +22,28 @@ bbcodex convert [FILE] [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file (reads stdin if omitted) |
-| `-o`, `--output FILE` | Output file (writes stdout if omitted) |
+| `FILE` | Input file. Without one, `convert` reads stdin |
+| `-o`, `--output FILE` | Output file. Without one, `convert` writes stdout |
 | `--profile NAME` | BBCode profile name |
 | `--preset NAME` | Markdown preset name |
-| `--unknown-tags VALUE` | Unknown tag handling: `passthrough`, `strip`, `error` |
+| `--unknown-tags VALUE` | Unknown tag handling: `passthrough`, `strip` or `error` |
 | `--profile-dir DIR` | Extra directory to search for profiles |
+| `--escape`, `--no-escape` | Escape plain text that Markdown would read as syntax. The default is the configuration file's `escape`, else on |
 
-When `--preset` or `--unknown-tags` is omitted, the profile's own setting
-applies, then the configuration file, then the built-in default. See
-[Configuration](guide/configuration.md#available-settings).
+When `--preset` or `--unknown-tags` is omitted, the profile's own setting applies, then the configuration file, then the built-in default. See [Configuration](guide/configuration.md#available-settings).
+
+Tags nested more than 100 levels deep are kept as written, together with their closing tags. `validate` reports the first such tag, and `fix` closes any of them left open.
 
 ### Examples
 
-Convert a file:
+Convert a file to stdout:
 
 ```bash
-bbcodex convert input.bbcode -o output.md
+bbcodex convert post.bbcode
+```
+
+```text
+**Hello** ~~old~~ \*not bold\*
 ```
 
 Convert from stdin:
@@ -46,10 +52,30 @@ Convert from stdin:
 echo "[b]Hello[/b]" | bbcodex convert
 ```
 
-Use a specific profile and preset:
+```text
+**Hello**
+```
+
+Write a file, with a profile and a preset:
 
 ```bash
-bbcodex convert --profile phpbb --preset reddit input.bbcode
+bbcodex convert --profile phpbb --preset reddit post.bbcode -o post.md
+cat post.md
+```
+
+```text
+✓ Wrote post.md
+**Hello** ~~old~~ \*not bold\*
+```
+
+Copy text that is Markdown already as it is:
+
+```bash
+bbcodex convert --no-escape post.bbcode
+```
+
+```text
+**Hello** ~~old~~ *not bold*
 ```
 
 ## `bbcodex validate`
@@ -62,35 +88,35 @@ bbcodex validate [FILE] [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file (reads stdin if omitted) |
+| `FILE` | Input file. Without one, `validate` reads stdin |
 | `--profile NAME` | BBCode profile name |
-| `--unknown-tags VALUE` | `error` reports unknown tags as issues; `passthrough` and `strip` ignore them |
+| `--unknown-tags VALUE` | `error` reports unknown tags as issues. `passthrough` and `strip` ignore them |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `-v`, `--verbose` | Show the source line for each issue |
 
-Unknown tags are resolved the same way as for `convert`: the flag, then the
-profile's own setting, then the configuration file, then `passthrough` (see
-[Configuration](guide/configuration.md#available-settings)).
+`validate` settles unknown tags as `convert` does: the flag, then the profile's own setting, then the configuration file, then `passthrough`. See [Configuration](guide/configuration.md#available-settings).
 
-Exits with code 1 if issues are found.
+`validate` exits with code 1 when it finds an issue.
 
 ### Examples
 
-Validate a file:
-
 ```bash
-bbcodex validate input.bbcode
+printf '[quote]See [b]this\n' > broken.bbcode
+bbcodex validate -v broken.bbcode
 ```
 
-Validate with verbose output:
+```text
+✗ broken.bbcode:1  Unclosed tag
+  [quote]See [b]this
+✗ broken.bbcode:1  Unclosed tag
+  [quote]See [b]this
 
-```bash
-bbcodex validate -v input.bbcode
+2 issues found
 ```
 
 ## `bbcodex fix`
 
-Fix structural issues in BBCode (unclosed tags, misnested tags).
+Fix structural issues in BBCode, such as unclosed and misnested tags.
 
 ```bash
 bbcodex fix [FILE] [OPTIONS]
@@ -98,39 +124,37 @@ bbcodex fix [FILE] [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file (reads stdin if omitted) |
-| `-o`, `--output FILE` | Output file (writes stdout if omitted) |
-| `-i`, `--inplace` | Fix file in place |
+| `FILE` | Input file. Without one, `fix` reads stdin |
+| `-o`, `--output FILE` | Output file. Without one, `fix` writes stdout |
+| `-i`, `--inplace` | Fix the file in place |
 | `--profile NAME` | BBCode profile name |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 
-!!! note
-    `--inplace` and `--output` are mutually exclusive. `--inplace` requires
-    a `FILE` argument.
+`--inplace` and `--output` can't be used together, and `--inplace` needs a `FILE` argument.
 
 ### Examples
 
-Fix and write to stdout:
+Fix a file and write the result to stdout:
 
 ```bash
-bbcodex fix input.bbcode
+bbcodex fix broken.bbcode
 ```
 
-Fix a file in place:
-
-```bash
-bbcodex fix input.bbcode --inplace
+```text
+✓ Fixed 2 issues
+[quote]See [b]this[/b][/quote]
 ```
 
-Fix and write to a new file:
+Fix it in place, or write the result to a new file:
 
 ```bash
-bbcodex fix input.bbcode -o fixed.bbcode
+bbcodex fix broken.bbcode -o fixed.bbcode
+bbcodex fix broken.bbcode --inplace
 ```
 
 ## `bbcodex profiles list`
 
-List all available profiles and presets, showing which are set as defaults.
+List the available profiles and presets, and show which are the defaults.
 
 ```bash
 bbcodex profiles list [OPTIONS]
@@ -142,7 +166,7 @@ bbcodex profiles list [OPTIONS]
 
 ## `bbcodex profiles show`
 
-Show details of a profile or preset: its metadata, then each tag of a profile (with its role and the template it renders with) or each role of a preset.
+Show a profile or a preset. A profile shows its metadata and each of its tags, with the tag's role and the template it renders with. A preset shows its metadata and each of its roles.
 
 ```bash
 bbcodex profiles show NAME [OPTIONS]
@@ -155,14 +179,7 @@ bbcodex profiles show NAME [OPTIONS]
 
 ### Examples
 
-Show a profile:
-
 ```bash
 bbcodex profiles show phpbb
-```
-
-Show a preset:
-
-```bash
 bbcodex profiles show commonmark
 ```

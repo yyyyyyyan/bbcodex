@@ -83,4 +83,4 @@ The first match wins.
 | Variable | Description |
 |----------|-------------|
 | `XDG_CONFIG_HOME` | Override the default config directory (`~/.config`) |
-| `NO_COLOR` | Disable colored CLI output (any value) |
+| `NO_COLOR` | Disable colored CLI output (any non-empty value) |

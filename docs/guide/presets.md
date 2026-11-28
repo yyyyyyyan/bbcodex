@@ -9,7 +9,7 @@ A preset defines how each role renders in one Markdown flavor. A role is a const
 | `commonmark` | (none) | Strict CommonMark. Constructs that CommonMark lacks render as HTML. |
 | `gfm` | `commonmark` | GitHub Flavored Markdown (default) |
 | `github` | `gfm` | GitHub Markdown with Alerts |
-| `reddit` | `commonmark` | Reddit Markdown, with no HTML |
+| `reddit` | `commonmark` | Reddit Markdown. Its roles write no HTML, though a profile's own template can |
 | `obsidian` | `commonmark` | Obsidian Markdown, with callouts and highlights |
 
 Pass a preset to the library:
@@ -17,14 +17,20 @@ Pass a preset to the library:
 ```python
 from bbcodex import BBCode
 
-BBCode(preset="reddit").convert("[s]old[/s] [spoiler]twist[/spoiler]")
-# '~~old~~ >!twist!<'
+print(BBCode(preset="reddit").convert("[s]old[/s] [spoiler]twist[/spoiler]"))
+```
+
+```text
+~~old~~ >!twist!<
 ```
 
 Or to the CLI:
 
-```console
-$ printf '[s]old[/s] [spoiler]twist[/spoiler]\n' | bbcodex convert --preset reddit
+```bash
+printf '[s]old[/s] [spoiler]twist[/spoiler]\n' | bbcodex convert --preset reddit
+```
+
+```text
 ~~old~~ >!twist!<
 ```
 
@@ -62,7 +68,7 @@ The CLI uses the first of these that is set:
 
 ## Roles
 
-Every built-in preset defines these 24 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`; `bbcodex profiles show` previews only each role's main template.
+Every built-in preset defines these 24 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` previews only each role's main template.
 
 | Role | Tags in `common` | `commonmark` template |
 |---|---|---|
@@ -91,9 +97,9 @@ Every built-in preset defines these 24 roles. The table shows the tags of the `c
 | `table_header` | `[th]` | `<th>\n\n{content}\n\n</th>` |
 | `table_cell` | `[td]` | `<td>\n\n{content}\n\n</td>` |
 
-A table cell and a table header have a blank line before and after their content, because an HTML block ends at a blank line, and Markdown inside a cell, such as `**bold**` or a link, is read only after one.
+A table cell and a table header have a blank line before and after their content. An HTML block ends at a blank line, and Markdown inside a cell, such as `**bold**` or a link, is read only after one.
 
-The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well, so a one-line callout in the middle of a line is bold (`**{content}**`) and a one-line spoiler without a title is an inline `<details>` element (a spoiler with a title keeps its block form); the `reddit` spoiler is `>!{content}!<` in both places.
+The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well. So a one-line callout in the middle of a line is bold (`**{content}**`), and a one-line spoiler without a title is an inline `<details>` element. A spoiler with a title keeps its block form. The `reddit` spoiler is `>!{content}!<` in both places.
 
 The other presets change these roles. A role that a preset doesn't list keeps the definition from the preset's layer.
 
@@ -116,8 +122,8 @@ The other presets change these roles. A role that a preset doesn't list keeps th
 | `reddit` | `spoiler` | `>!{content}!<` |
 | `reddit` | `table` | `{content}` |
 | `reddit` | `table_row` | `{content}\n` |
-| `reddit` | `table_header` | `**{content}** ` |
-| `reddit` | `table_cell` | `{content} ` |
+| `reddit` | `table_header` | `**{content}**` and a space |
+| `reddit` | `table_cell` | `{content}` and a space |
 | `obsidian` | `strikethrough` | `~~{content}~~` |
 | `obsidian` | `highlight` | `=={content}==` |
 | `obsidian` | `spoiler` | `> [!info]- Spoiler\n{content}` |
@@ -132,8 +138,11 @@ A platform profile can map its own tags to these roles. The `gazelle` profile ma
 ```python
 from bbcodex import BBCode
 
-BBCode(profile="gazelle", preset="reddit").convert("[hide]twist[/hide]")
-# '>!twist!<'
+print(BBCode(profile="gazelle", preset="reddit").convert("[hide]twist[/hide]"))
+```
+
+```text
+>!twist!<
 ```
 
 ## Preset files
@@ -155,7 +164,7 @@ A role definition uses the template fields of a [tag definition](profiles.md#tag
 
 ## Flavor syntax
 
-`convert` escapes plain text, so that the Markdown shows it as the forum did. It adds a backslash, or an entity for `<` and `&`, only where the Markdown would read a character as syntax. The CommonMark rules apply to every preset. An indent at the start of a line of text that would make a code block becomes three spaces, except in code. A preset's `syntax` list names the flavor's extra syntax, which is escaped too. The lists add up through `layers`, so `github` has the `strikethrough` and `tables` of `gfm` and its own `math`.
+`convert` escapes plain text, so that the Markdown shows it as the platform did. It adds a backslash, or an entity for `<` and `&`, only where the Markdown would read a character as syntax. The CommonMark rules apply to every preset. An indent at the start of a line of text that would make a code block becomes three spaces, except in code. A preset's `syntax` list names the flavor's extra syntax, which is escaped too. The lists add up through `layers`, so `github` has the `strikethrough` and `tables` of `gfm` and its own `math`.
 
 | Extension | What it escapes | Built-in presets |
 |---|---|---|
@@ -172,12 +181,14 @@ A role definition uses the template fields of a [tag definition](profiles.md#tag
 ```python
 from bbcodex import BBCode
 
-BBCode(preset="gfm").convert("~5 x^2 $5 ==hi==")
-# '\\~5 x^2 $5 ==hi=='
-BBCode(preset="reddit").convert("~5 x^2 $5 ==hi==")
-# '\\~5 x\\^2 $5 ==hi=='
-BBCode(preset="obsidian").convert("~5 x^2 $5 ==hi==")
-# '\\~5 x^2 \\$5 \\==hi\\=='
+for preset in ("gfm", "reddit", "obsidian"):
+    print(BBCode(preset=preset).convert("~5 x^2 $5 ==hi=="))
+```
+
+```text
+\~5 x^2 $5 ==hi==
+\~5 x\^2 $5 ==hi==
+\~5 x^2 \$5 \==hi\==
 ```
 
 An unknown name in `syntax` raises `ValueError`. Text that is Markdown already, as on boards that allow Markdown in posts, converts with `escape=False`, or `--no-escape` on the command line:
@@ -185,10 +196,13 @@ An unknown name in `syntax` raises `ValueError`. Text that is Markdown already, 
 ```python
 from bbcodex import BBCode
 
-BBCode().convert("1. *step* [b]x[/b]")
-# '1\\. \\*step\\* **x**'
-BBCode(escape=False).convert("1. *step* [b]x[/b]")
-# '1. *step* **x**'
+print(BBCode().convert("1. *step* [b]x[/b]"))
+print(BBCode(escape=False).convert("1. *step* [b]x[/b]"))
+```
+
+```text
+1\. \*step\* **x**
+1. *step* **x**
 ```
 
 Some flavor syntax can't be escaped. GitHub turns `@name` into a mention and `#123` into a reference whatever comes before them. On GFM flavors, a URL that starts with `www.`, `http://` or `https://` still becomes a link, and so does an email address. Its scheme is one of those, so it can't run code.
@@ -208,8 +222,11 @@ Any profile works with any preset. Here phpBB tags render as Reddit Markdown:
 ```python
 from bbcodex import BBCode
 
-BBCode(profile="phpbb", preset="reddit").convert("[s]old[/s] [sup]2[/sup]")
-# '~~old~~ ^(2)'
+print(BBCode(profile="phpbb", preset="reddit").convert("[s]old[/s] [sup]2[/sup]"))
+```
+
+```text
+~~old~~ ^(2)
 ```
 
 A profile tag with a `template` renders as written under every preset. Use it for a tag that no role describes. The `common` profile gives `[color]` the template `{content}`:
@@ -217,16 +234,22 @@ A profile tag with a `template` renders as written under every preset. Use it fo
 ```python
 from bbcodex import BBCode
 
-BBCode(preset="reddit").convert("[color=red]warm[/color]")
-# 'warm'
+print(BBCode(preset="reddit").convert("[color=red]warm[/color]"))
+```
+
+```text
+warm
 ```
 
 ## Inspecting presets
 
 `bbcodex profiles show` lists a preset's roles:
 
-```console
-$ bbcodex profiles show gfm | head -n 12
+```bash
+bbcodex profiles show gfm | head -n 12
+```
+
+```text
 gfm
 GitHub Flavored Markdown
 
