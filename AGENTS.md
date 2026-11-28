@@ -125,7 +125,7 @@ Don't add a suppression without the maintainer's approval. A suppression is a `#
 - Tests use no network, clock or randomness. The one exception is a check that running time stays linear: it uses `assert_scales_linearly` or `assert_cost_independent_of_depth` from `tests/conftest.py`, which compare CPU time at two sizes instead of timing against a fixed bound.
 - A test's docstring says what the test proves. Don't repeat the test's name.
 
-A `refactor:` pull request doesn't change output. Render every fixture under every profile and preset through `convert`, `validate` and `fix`, once on `main` and once on the branch. Show in the pull request that the two renders are identical byte for byte. For a CLI change, also compare the command output and exit codes.
+A `refactor:` pull request doesn't change output, so it changes no golden file. Render every fixture under every profile and preset through `convert`, `validate` and `fix`, once on `main` and once on the branch. Show in the pull request that the two renders are identical byte for byte. For a CLI change, also compare the command output and exit codes.
 
 ## Documentation
 

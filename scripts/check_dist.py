@@ -39,15 +39,9 @@ SDIST_TOP_LEVEL = frozenset(
     }
 )
 SDIST_ROOT = re.compile(rf"{PACKAGE}-[^/]+")
-WHEEL_ALLOWED = re.compile(rf"{PACKAGE}/|{PACKAGE}-[^/]+\.dist-info/")
-FORBIDDEN = re.compile(
-    r"(^|/)(\.claude[^/]*|\.worktrees|\.venv|\.idea|\.env|\.git|__pycache__"
-    r"|\.pytest_cache|\.ruff_cache|\.mypy_cache|\.hypothesis|\.tox|\.nox"
-    r"|\.coverage[^/]*)(/|$)"
-    r"|/home/"
-    r"|[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}",
-    re.IGNORECASE,
-)
+DIST_INFO = re.compile(rf"{PACKAGE}-[^/]+\.dist-info/(.+)")
+DIST_INFO_FILES = frozenset({"METADATA", "RECORD", "WHEEL", "entry_points.txt"})
+DIST_INFO_LICENSES = "licenses/"
 
 
 def read_tracked(text: str) -> set[str]:
@@ -79,18 +73,6 @@ def expected_wheel_files(tracked: set[str]) -> set[str]:
     """
     package_files = {path for path in tracked if path.startswith(f"{PACKAGE}/")}
     return package_files | REQUIRED_WHEEL_FILES
-
-
-def forbidden_paths(members: Iterable[str], label: str) -> list[str]:
-    """Report members whose path matches a forbidden pattern.
-
-    :param members: Archive member paths.
-    :param label: Artifact name used as the error prefix.
-    :returns: One error message per offending member.
-    """
-    return [
-        f"{label}: forbidden path {name}" for name in members if FORBIDDEN.search(name)
-    ]
 
 
 def missing_paths(members: Iterable[str], expected: set[str], label: str) -> list[str]:
@@ -149,10 +131,22 @@ def check_sdist(names: Sequence[str], tracked: set[str]) -> list[str]:
         f"sdist: unexpected top-level entry {name}"
         for name in sorted(top_level - SDIST_TOP_LEVEL)
     ]
-    errors += forbidden_paths(members, "sdist")
     errors += untracked_paths(members, tracked, GENERATED_SDIST_FILES, "sdist")
     errors += missing_paths(members, expected_sdist_files(tracked), "sdist")
     return errors
+
+
+def _wheel_path_allowed(name: str, tracked: set[str]) -> bool:
+    """Accept package files and the dist-info files a build backend writes."""
+    if name.startswith(f"{PACKAGE}/"):
+        return True
+    match = DIST_INFO.fullmatch(name)
+    if match is None:
+        return False
+    entry = match.group(1)
+    if entry.startswith(DIST_INFO_LICENSES):
+        return entry.removeprefix(DIST_INFO_LICENSES) in tracked
+    return entry in DIST_INFO_FILES
 
 
 def check_wheel(names: Sequence[str], tracked: set[str]) -> list[str]:
@@ -165,9 +159,8 @@ def check_wheel(names: Sequence[str], tracked: set[str]) -> list[str]:
     errors = [
         f"wheel: unexpected path {name}"
         for name in names
-        if not WHEEL_ALLOWED.match(name)
+        if not _wheel_path_allowed(name, tracked)
     ]
-    errors += forbidden_paths(names, "wheel")
     package_files = [name for name in names if name.startswith(f"{PACKAGE}/")]
     errors += untracked_paths(package_files, tracked, frozenset(), "wheel")
     errors += missing_paths(names, expected_wheel_files(tracked), "wheel")

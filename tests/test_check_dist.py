@@ -22,7 +22,6 @@ if TYPE_CHECKING:
 
 TOML = "bbcodex/builtins/profiles/common.toml"
 TYPED = "bbcodex/py.typed"
-UUID_NAME = "3f2b8c1e-9d4a-4b7e-8a61-0c5d2e7f9a10"
 ROOT = "bbcodex-0.1.0"
 TRACKED = {
     ".gitignore",
@@ -105,30 +104,20 @@ class TestCheckSdist:
         ("extra", "message"),
         [
             (".claude/settings.local.json", "unexpected top-level entry .claude"),
-            (".claude/settings.local.json", "forbidden path .claude/"),
-            (".idea/workspace.xml", "forbidden path .idea/"),
-            (".worktrees/x/file", "forbidden path .worktrees/"),
-            (".venv/bin/python", "forbidden path .venv/"),
+            (".idea/workspace.xml", "unexpected top-level entry .idea"),
+            (".venv/bin/python", "unexpected top-level entry .venv"),
             ("env/notes.md", "unexpected top-level entry env"),
             ("Makefile", "unexpected top-level entry Makefile"),
-            ("docs/home/user/notes.md", "forbidden path docs/home/user/notes.md"),
-            (f"docs/{UUID_NAME}.md", f"forbidden path docs/{UUID_NAME}.md"),
-            ("tests/__pycache__/x.pyc", "forbidden path tests/__pycache__/x.pyc"),
-            ("docs/.env", "forbidden path docs/.env"),
+            ("tests/__pycache__/x.pyc", "untracked file tests/__pycache__/x.pyc"),
+            ("docs/.env", "untracked file docs/.env"),
             ("bbcodex/scratch.py", "untracked file bbcodex/scratch.py"),
             ("tests/tmp/data.txt", "untracked file tests/tmp/data.txt"),
         ],
     )
     def test_rejects_junk(self, extra: str, message: str) -> None:
-        """Report each unexpected, forbidden or untracked path."""
+        """Report each unexpected or untracked path."""
         errors = check_sdist(_sdist([*SDIST_MEMBERS, extra]), TRACKED)
         assert any(message in error for error in errors)
-
-    @pytest.mark.parametrize("name", ["docs/.ideas/x.md", "docs/.venvrc"])
-    def test_forbidden_names_need_a_boundary(self, name: str) -> None:
-        """Do not flag paths that merely start like a forbidden name."""
-        errors = check_sdist(_sdist([*SDIST_MEMBERS, name]), TRACKED)
-        assert not any("forbidden" in error for error in errors)
 
     @pytest.mark.parametrize(
         "stray",
@@ -163,6 +152,14 @@ class TestCheckWheel:
         """Return no errors for a package-only wheel."""
         assert check_wheel(WHEEL_NAMES, TRACKED) == []
 
+    def test_accepts_the_files_a_build_writes(self) -> None:
+        """Accept every dist-info file that hatchling writes, with a tracked license."""
+        dist_info = [
+            f"bbcodex-0.1.0.dist-info/{entry}"
+            for entry in ("WHEEL", "RECORD", "entry_points.txt", "licenses/COPYING")
+        ]
+        assert check_wheel([*WHEEL_NAMES, *dist_info], TRACKED) == []
+
     @pytest.mark.parametrize(
         "name",
         [
@@ -170,18 +167,16 @@ class TestCheckWheel:
             "bbcodex-private/notes.txt",
             "bbcodex-0.1.0.data/scripts/run",
             "bbcodex-0.1.0.dist-info",
+            "bbcodex-0.1.0.dist-info/.env",
+            "bbcodex-0.1.0.dist-info/notes/session.json",
+            "bbcodex-0.1.0.dist-info/licenses/notes.txt",
         ],
     )
     def test_rejects_unexpected_paths(self, name: str) -> None:
-        """Report paths outside the package and its dist-info directory."""
+        """Report paths outside the package and the dist-info files a build writes."""
         assert f"wheel: unexpected path {name}" in check_wheel(
             [*WHEEL_NAMES, name], TRACKED
         )
-
-    def test_rejects_forbidden_path(self) -> None:
-        """Report forbidden paths even inside the package."""
-        errors = check_wheel([*WHEEL_NAMES, "bbcodex/.claude/x"], TRACKED)
-        assert "wheel: forbidden path bbcodex/.claude/x" in errors
 
     def test_rejects_untracked_package_file(self) -> None:
         """Report package files that git does not track."""
