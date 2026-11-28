@@ -1456,6 +1456,19 @@ _FIX_CASES = [
 ]
 
 
+class TestBuiltinProfileIgnoresUserLayers:
+    """Test that the user's profile directory does not change a built-in profile."""
+
+    def test_user_common_does_not_change_the_output(self, tmp_path: Path) -> None:
+        """Convert with ``xenforo`` as if the user had no ``common.toml``."""
+        (tmp_path / "common.toml").write_text(
+            '[tags.b]\ntemplate = "USER {content}"\n', encoding="utf-8"
+        )
+        text = "[b]x[/b] [size=5]y[/size]"
+        plain = BBCode(profile="xenforo").convert(text)
+        assert BBCode(profile="xenforo", profile_dirs=[tmp_path]).convert(text) == plain
+
+
 class TestRegexTagsInValidateAndFix:
     """Test that ``validate`` and ``fix`` leave the text that regex tags match alone."""
 

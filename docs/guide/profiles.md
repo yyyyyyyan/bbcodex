@@ -48,6 +48,8 @@ raw = true
 
 A layer can have layers of its own, and bbcodex resolves them all. When two layers define the same tag, the last layer in the list wins.
 
+The layers of a built-in profile are always built-in profiles, also when your own profile builds on it. A `common.toml` in your profile directory does not change `xenforo`. To change what a built-in profile does, write a profile of your own that layers on it and overrides the tags.
+
 A layer file may contain only `description`, `layers` and `tags`. The profile-level keys `exclude_tags`, `markdown_preset` and `unknown_tags` belong in the profile that uses the layer, and a layer that sets one of them raises `ValueError`.
 
 ## Excluding tags

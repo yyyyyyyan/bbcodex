@@ -80,22 +80,26 @@ def load_profile(
     """Load and resolve a profile by name.
 
     Search ``profile_dirs`` in order, with built-in profiles as the last
-    fallback. The first match wins for file location; layer resolution then
-    searches all dirs. A profile name or layer name that is not a plain
-    name raises ``InvalidNameError``. With no ``profile_dirs``, only
-    built-in files are read, so each built-in profile is parsed once per
+    fallback. The first match wins for file location. The layers of a
+    profile from ``profile_dirs`` are searched in ``profile_dirs`` first,
+    then among the built-in profiles. The layers of a built-in profile are
+    built-in profiles only, also when a profile from ``profile_dirs`` builds
+    on it, so a ``common.toml`` in ``profile_dirs`` does not change
+    ``xenforo``. A profile name or layer name that is not a plain name
+    raises ``InvalidNameError``. A built-in profile is parsed once per
     process.
 
     :param name: Profile name (without ``.toml`` extension).
     :param profile_dirs: Directories to search, in priority order.
     :returns: The fully resolved profile.
     """
-    if not profile_dirs:
-        return _load_builtin_profile(_builtin_profiles_path(), name)
-    path = _find_profile_file(name, profile_dirs)
-    with path.open("rb") as f:
-        profile_data = tomllib.load(f)
-    return resolve_profile(profile_data, profile_dirs)
+    if profile_dirs:
+        path = _find_profile_file(name, profile_dirs)
+        if path.parent != _builtin_profiles_path():
+            with path.open("rb") as f:
+                profile_data = tomllib.load(f)
+            return resolve_profile(profile_data, profile_dirs)
+    return _load_builtin_profile(_builtin_profiles_path(), name)
 
 
 def load_preset(name: str) -> dict[str, TagDef]:
@@ -315,17 +319,21 @@ def _resolve_layers(
     profile_data: dict[str, Any],
     search_dirs: list[Path],
     builtin_fallback: Path | None,
-    path: tuple[str, ...],
+    path: tuple[Path, ...],
     section: str,
     syntax: set[str] | None = None,
 ) -> dict[str, TagDef]:
     """Recursively resolve layers, merging definitions with last-writer-wins.
 
+    The layers of a layer that is a built-in file are looked up among the
+    built-ins only.
+
     :param profile_data: Parsed TOML content of a profile, preset, or layer.
     :param search_dirs: Directories to search for layers.
     :param builtin_fallback: Optional built-in directory to search last.
-    :param path: Ordered layer names already in the resolution chain, for
-        cycle detection and deterministic error messages.
+    :param path: Ordered layer files already in the resolution chain, for
+        cycle detection and deterministic error messages. Files, not names:
+        a user's ``common.toml`` and the built-in one are different layers.
     :param section: Table holding the definitions: ``tags`` for profiles,
         ``roles`` for presets.
     :param syntax: For presets, the set that each layer's ``syntax`` list is
@@ -337,10 +345,10 @@ def _resolve_layers(
     accumulated: dict[str, TagDef] = {}
 
     for layer_name in layers:
-        if layer_name in path:
-            raise CircularLayerError(layer_name, path)
-
         layer_path = _find_toml_file(layer_name, search_dirs, builtin_fallback, "layer")
+        if layer_path in path:
+            raise CircularLayerError(layer_name, tuple(p.stem for p in path))
+
         with layer_path.open("rb") as f:
             layer_data = tomllib.load(f)
 
@@ -348,10 +356,10 @@ def _resolve_layers(
         if syntax is not None:
             syntax |= _syntax_of(layer_name, layer_data)
 
-        new_path = (*path, layer_name)
+        new_path = (*path, layer_path)
         inner = _resolve_layers(
             layer_data,
-            search_dirs,
+            [] if layer_path.parent == builtin_fallback else search_dirs,
             builtin_fallback,
             new_path,
             section,

@@ -186,6 +186,80 @@ layers = ["base", "override"]
         assert "y" in profile.tags
 
 
+class TestBuiltinProfileLayers:
+    """Test that a built-in profile builds on built-in profiles only."""
+
+    @pytest.mark.parametrize(
+        ("layer", "profile", "tag"),
+        [
+            pytest.param("common", "xenforo", "b", id="common-b"),
+            pytest.param("common", "xenforo", "size", id="common-size"),
+            pytest.param("gazelle", "ggn", "spoiler", id="gazelle"),
+        ],
+    )
+    def test_user_layer_does_not_change_a_builtin_profile(
+        self, tmp_path: Path, layer: str, profile: str, tag: str
+    ) -> None:
+        """Keep a built-in profile as it is, with a user file named like its layer."""
+        _write_toml(
+            tmp_path / f"{layer}.toml",
+            f'[tags.{tag}]\ntemplate = "USER {{content}}"\n',
+        )
+        assert load_profile(profile, [tmp_path]) == load_profile(profile, [])
+
+    def test_user_profile_layers_on_the_users_own_files_first(
+        self, tmp_path: Path
+    ) -> None:
+        """Let a profile of the user's find its layers in the user's directory first."""
+        _write_toml(tmp_path / "common.toml", '[tags.b]\ntemplate = "USER {content}"\n')
+        _write_toml(tmp_path / "mine.toml", 'layers = ["common"]\n')
+        profile = load_profile("mine", [tmp_path])
+        assert profile.tags["b"].template == "USER {content}"
+
+    def test_user_profile_can_layer_on_a_builtin_profile(self, tmp_path: Path) -> None:
+        """Let a profile of the user's build on ``xenforo`` and change one tag."""
+        _write_toml(
+            tmp_path / "mine.toml",
+            'layers = ["xenforo"]\n[tags.b]\ntemplate = "MINE {content}"\n',
+        )
+        profile = load_profile("mine", [tmp_path])
+        builtin = load_profile("xenforo", [])
+        assert profile.tags["b"].template == "MINE {content}"
+        assert profile.tags["i"] == builtin.tags["i"]
+
+    def test_user_common_does_not_change_a_builtin_layer_of_a_user_profile(
+        self, tmp_path: Path
+    ) -> None:
+        """Keep the layers of ``xenforo`` built-in when a user profile builds on it."""
+        _write_toml(tmp_path / "common.toml", '[tags.i]\ntemplate = "USER {content}"\n')
+        _write_toml(tmp_path / "mine.toml", 'layers = ["xenforo"]\n')
+        builtin = load_profile("xenforo", [])
+        assert load_profile("mine", [tmp_path]).tags == builtin.tags
+
+    def test_user_common_over_a_builtin_profile_over_the_builtin_common(
+        self, tmp_path: Path
+    ) -> None:
+        """Accept a user ``common`` on ``xenforo``, which has the built-in one."""
+        _write_toml(
+            tmp_path / "common.toml",
+            'layers = ["xenforo"]\n[tags.mark]\ntemplate = "MARK {content}"\n',
+        )
+        _write_toml(tmp_path / "mine.toml", 'layers = ["common"]\n')
+        builtin = load_profile("xenforo", [])
+        tags = load_profile("mine", [tmp_path]).tags
+        assert tags["mark"].template == "MARK {content}"
+        assert {name: tag for name, tag in tags.items() if name != "mark"} == (
+            dict(builtin.tags)
+        )
+
+    def test_user_copy_of_a_builtin_name_is_the_users_profile(
+        self, tmp_path: Path
+    ) -> None:
+        """Take ``xenforo.toml`` from the user's directory over the built-in one."""
+        _write_toml(tmp_path / "xenforo.toml", '[tags.x]\ntemplate = "X"\n')
+        assert list(load_profile("xenforo", [tmp_path]).tags) == ["x"]
+
+
 class TestPresetLayersInline:
     """Test resolution order: layers -> inline, with no preset tags."""
 
