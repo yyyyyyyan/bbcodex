@@ -30,7 +30,7 @@ bbcodex convert [FILE] [OPTIONS]
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `--escape`, `--no-escape` | Escape plain text that Markdown would read as syntax. The default is the configuration file's `escape`, else on |
 
-When `--preset` or `--unknown-tags` is omitted, the profile's own setting applies, then the configuration file, then the built-in default. See [Configuration](guide/configuration.md#available-settings).
+When `--preset` or `--unknown-tags` is omitted, the profile's own setting applies, then the configuration file, then the built-in default. See [Configuration](guide/configuration.md#which-setting-applies).
 
 Tags nested more than 100 levels deep are kept as written, together with their closing tags. `validate` reports the first such tag, and `fix` closes any of them left open.
 
@@ -94,7 +94,7 @@ bbcodex validate [FILE] [OPTIONS]
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `-v`, `--verbose` | Show the source line for each issue |
 
-`validate` settles unknown tags as `convert` does: the flag, then the profile's own setting, then the configuration file, then `passthrough`. See [Configuration](guide/configuration.md#available-settings).
+`validate` settles unknown tags as `convert` does: the flag, then the profile's own setting, then the configuration file, then `passthrough`. See [Configuration](guide/configuration.md#which-setting-applies).
 
 `validate` exits with code 1 when it finds an issue.
 

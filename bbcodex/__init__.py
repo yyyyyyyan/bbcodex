@@ -226,7 +226,8 @@ class BBCode:
 
     All configuration is provided at construction time. Use ``with_tags()``
     to derive a new instance with additional or overridden tags --- the
-    original instance is never mutated.
+    original instance is never mutated. Every parameter after ``preset``
+    is keyword-only.
 
     :param profile: Profile name to load (default: ``"common"``, used only
         when this is ``None``). A name that is not a plain name, such as an
@@ -262,11 +263,11 @@ class BBCode:
         self,
         profile: str | None = None,
         preset: str | None = None,
+        *,
         profile_dirs: Sequence[str | Path] | None = None,
         unknown_tags: UnknownTagStrategy | None = None,
         extra_tags: dict[str, TagDef] | None = None,
         max_output_ratio: float = DEFAULT_MAX_OUTPUT_RATIO,
-        *,
         escape: bool = True,
     ) -> None:
         _check_output_ratio(max_output_ratio)

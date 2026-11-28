@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import inspect
 import itertools
 import math
 import re
@@ -187,6 +188,33 @@ class TestDefaults:
         """Verify default instance uses GFM preset for strikethrough."""
         bb = BBCode()
         assert bb.convert("[s]struck[/s]") == "~~struck~~"
+
+
+class TestConstructor:
+    """Test how ``BBCode`` takes its parameters."""
+
+    def test_profile_and_preset_are_positional(self) -> None:
+        """Accept the profile and the preset as the first two arguments."""
+        assert (
+            BBCode("phpbb", "reddit").tags
+            == BBCode(profile="phpbb", preset="reddit").tags
+        )
+
+    def test_options_after_preset_are_keyword_only(self) -> None:
+        """Take every parameter after the preset by keyword only."""
+        kinds = {
+            name: param.kind
+            for name, param in inspect.signature(BBCode).parameters.items()
+        }
+        assert kinds == {
+            "profile": inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            "preset": inspect.Parameter.POSITIONAL_OR_KEYWORD,
+            "profile_dirs": inspect.Parameter.KEYWORD_ONLY,
+            "unknown_tags": inspect.Parameter.KEYWORD_ONLY,
+            "extra_tags": inspect.Parameter.KEYWORD_ONLY,
+            "max_output_ratio": inspect.Parameter.KEYWORD_ONLY,
+            "escape": inspect.Parameter.KEYWORD_ONLY,
+        }
 
 
 class TestSubclass:

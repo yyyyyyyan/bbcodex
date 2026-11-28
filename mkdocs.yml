@@ -43,13 +43,13 @@ plugins:
 
 nav:
   - Home: index.md
-  - Getting Started: getting-started.md
-  - User Guide:
+  - Getting started: getting-started.md
+  - User guide:
       - Profiles: guide/profiles.md
       - Presets: guide/presets.md
       - Configuration: guide/configuration.md
-  - CLI Reference: cli.md
-  - API Reference: api.md
+  - CLI reference: cli.md
+  - API reference: api.md
   - Contributing:
       - Contributor guide: contributing.md
       - Writing standard: writing-standard.md

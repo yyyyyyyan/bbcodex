@@ -1,211 +1,144 @@
-# Getting Started
+# Getting started
 
-## Installation
+bbcodex needs Python 3.11 or later. This tutorial uses the library and the `bbcodex` command, so install bbcodex with the `cli` extra:
 
-bbcodex requires Python 3.11 or later.
+```bash
+pip install "bbcodex[cli]"
+```
 
-=== "Library only"
+## Convert a post
 
-    ```bash
-    pip install bbcodex
-    ```
-
-=== "Library + CLI"
-
-    ```bash
-    pip install bbcodex[cli]
-    ```
-
-=== "With uv"
-
-    ```bash
-    uv add bbcodex        # library only
-    uv add bbcodex[cli]   # library + CLI
-    ```
-
-## Python library
-
-The `BBCode` class is the single entry point for all operations:
+`BBCode().convert()` takes BBCode and returns Markdown:
 
 ```python
 from bbcodex import BBCode
 
-# Create a converter with the default profile ("common") and preset ("gfm")
-converter = BBCode()
+post = """[quote=alice]Has anyone tried version 2?[/quote]
+Yes. [b]Back up first[/b], then follow the [url=https://example.com/upgrade]upgrade guide[/url].
+[spoiler]It took me ten minutes.[/spoiler]"""
 
-# Convert BBCode to Markdown
-text = "[b]Bold[/b] and [i]italic[/i]"
-print(converter.convert(text))
-# **Bold** and *italic*
+print(BBCode().convert(post))
 ```
 
-### Choose a profile
+```text
+**alice:**
 
-Profiles define which BBCode tags are recognized and how they behave.
-Use the `profile` parameter to target a specific platform:
+> Has anyone tried version 2?
+
+Yes. **Back up first**, then follow the [upgrade guide](https://example.com/upgrade).
+
+<details><summary>Spoiler</summary>
+
+It took me ten minutes.
+
+</details>
+```
+
+`BBCode()` reads the tags of the `common` profile and writes the Markdown of the `gfm` preset, GitHub Flavored Markdown. GFM has no syntax for a spoiler, so the `gfm` preset writes an HTML `<details>` element.
+
+## Choose the platform and the flavor
+
+A profile lists the tags of one platform, and a preset sets the Markdown flavor that bbcodex writes. Convert the same post from a phpBB forum for Reddit:
 
 ```python
-converter = BBCode(profile="phpbb")
+bb = BBCode(profile="phpbb", preset="reddit")
+print(bb.convert(post))
 ```
 
-See [Profiles](guide/profiles.md) for the full list of built-in profiles.
+```text
+**alice:**
 
-### Choose a preset
+> Has anyone tried version 2?
 
-Presets control how tags are rendered in Markdown. The default is `gfm`
-(GitHub Flavored Markdown):
+Yes. **Back up first**, then follow the [upgrade guide](https://example.com/upgrade).
+
+>!It took me ten minutes.!<
+```
+
+The spoiler is now in Reddit's syntax. The [profiles guide](guide/profiles.md) lists the built-in profiles, and the [presets guide](guide/presets.md) lists the presets.
+
+## Check a post
+
+`validate()` returns the structural issues in a post, such as a tag that is never closed:
 
 ```python
-converter = BBCode(preset="reddit")
+for issue in bb.validate("[quote]See [b]this[/b]"):
+    print(issue.position, issue.tag, issue.message)
 ```
 
-See [Presets](guide/presets.md) for the full list of built-in presets.
+```text
+0 quote Unclosed tag
+```
 
-### Validate BBCode
+`position` is the offset of the tag in the text.
 
-Check for structural issues like unclosed or misnested tags:
+## Fix a post
+
+`fix()` returns the post with its structural issues fixed, still as BBCode:
 
 ```python
-issues = converter.validate("[b]unclosed")
-for issue in issues:
-    print(f"Position {issue.position}: {issue.message} (tag: {issue.tag})")
-# Position 0: Unclosed tag (tag: b)
+print(bb.fix("[quote]See [b]this[/b]"))
 ```
 
-### Fix BBCode
+```text
+[quote]See [b]this[/b][/quote]
+```
 
-Automatically fix structural issues:
+## Add a tag
+
+The `phpbb` profile has no `[kbd]` tag, so bbcodex escapes it and the brackets show as written. `with_tags()` returns a new converter with the tag added, and leaves `bb` as it was:
 
 ```python
-fixed = converter.fix("[b][i]crossed[/b][/i]")
-print(fixed)
-# [b][i]crossed[/i][/b]
+from bbcodex import TagDef
+
+with_kbd = bb.with_tags(kbd=TagDef(template="<kbd>{content}</kbd>"))
+print(bb.convert("Press [kbd]C[/kbd]."))
+print(with_kbd.convert("Press [kbd]C[/kbd]."))
 ```
 
-### How it works
-
-```mermaid
-graph LR
-    A[BBCode text] --> R[Regex tags]
-    R --> B[Tokenizer]
-    B --> C[Parser]
-    C --> D[AST]
-    D --> E[Transformer]
-    E --> P[Block spacing]
-    P --> F[Markdown text]
+```text
+Press \[kbd\]C\[/kbd\].
+Press <kbd>C</kbd>.
 ```
 
-Regex tags rewrite the raw text before it is parsed, and the block-spacing pass puts the blank lines that Markdown needs between blocks.
+`BBCode(extra_tags=...)` takes the same mapping of names to tag definitions. The [API reference](api.md#bbcodex.TagDef) lists the fields of `TagDef`.
 
-## Advanced usage
+## Handle errors
 
-### Add custom tags
-
-Add or override tags without creating a profile file:
+`convert()` recovers from an unclosed or misnested tag, and `validate()` reports it, so neither raises for one. A name that bbcodex can't find, or an unknown tag with `unknown_tags="error"`, raises a subclass of `BBCodexError` that carries the value:
 
 ```python
-from bbcodex import BBCode, TagDef
-
-converter = BBCode(extra_tags={
-    "spoiler": TagDef(template="<details><summary>Spoiler</summary>{content}</details>"),
-})
-```
-
-See [TagDef](api.md#bbcodex.TagDef) for all available fields.
-
-### Derive a converter variant
-
-Create a new converter with additional tags without mutating the original:
-
-```python
-base = BBCode(profile="phpbb")
-custom = base.with_tags(highlight=TagDef(template="=={content}=="))
-
-# base is unchanged; custom has the extra tag
-```
-
-### Inspect resolved tags
-
-```python
-converter = BBCode(profile="phpbb")
-print(list(converter.tags.keys()))  # all recognized tag names
-```
-
-### Handling errors
-
-bbcodex raises specific exceptions for common failure modes:
-
-```python
-from bbcodex import BBCode, ProfileNotFoundError, UnknownTagError
+from bbcodex import ProfileNotFoundError, UnknownTagError
 
 try:
-    converter = BBCode(profile="nonexistent")
+    BBCode(profile="phbb")
 except ProfileNotFoundError as e:
-    print(f"Profile not found: {e.name}")
+    print(e.name)
 
 try:
-    converter = BBCode(unknown_tags="error")
-    converter.convert("[custom]text[/custom]")
+    BBCode(profile="phpbb", unknown_tags="error").convert("Press [kbd]C[/kbd].")
 except UnknownTagError as e:
-    print(f"Unknown tag [{e.tag}] at position {e.position}")
+    print(e.tag, e.position)
 ```
 
-See [API Reference](api.md) for all exception types.
-
-### Limit the output size
-
-`convert` refuses to produce more than `max_output_ratio` characters of Markdown for each character of input. The default ratio is 250, and the limit is never below 1,000,000 characters. Real posts stay far below it. Past the limit, `convert` raises `OutputTooLargeError` before it builds the output. Raise the ratio if your input legitimately needs more:
-
-```python
-from bbcodex import BBCode, OutputTooLargeError
-
-post = "[spoiler=" + "a" * 1000 + "]" + "x\n" * 10_000 + "[/spoiler]"
-try:
-    BBCode(preset="reddit").convert(post)
-except OutputTooLargeError as e:
-    print(f"Refused: more than {e.limit:,} characters")
-# Refused: more than 5,255,000 characters
-
-markdown = BBCode(preset="reddit", max_output_ratio=1_000).convert(post)
-print(len(markdown))
-# 10089998
+```text
+phbb
+kbd 6
 ```
 
-The ratio must be a positive, finite number, so the limit can be raised but not switched off.
+## Convert from the command line
 
-## Command-line interface
-
-The CLI requires the `cli` extra (`pip install bbcodex[cli]`).
-
-### Convert a file
+The `bbcodex` command reads a file or stdin and takes the same profile and preset names:
 
 ```bash
-bbcodex convert input.bbcode -o output.md
+printf '[b]Back up first[/b]\n[spoiler]It took me ten minutes.[/spoiler]\n' > post.bbcode
+bbcodex convert --profile phpbb --preset reddit post.bbcode
 ```
 
-### Convert from stdin
+```text
+**Back up first**
 
-```bash
-echo "[b]Hello[/b]" | bbcodex convert
-# **Hello**
+>!It took me ten minutes.!<
 ```
 
-### Validate a file
-
-```bash
-bbcodex validate input.bbcode
-```
-
-### Fix a file in place
-
-```bash
-bbcodex fix input.bbcode --inplace
-```
-
-### List available profiles and presets
-
-```bash
-bbcodex profiles list
-```
-
-See [CLI Reference](cli.md) for the full command reference.
+The [CLI reference](cli.md) lists every command and option.

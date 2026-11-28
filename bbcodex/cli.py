@@ -20,7 +20,7 @@ try:
     from rich.text import Text
 except ImportError:
     raise SystemExit(
-        "CLI requires extra dependencies.\nInstall with: pip install bbcodex[cli]"
+        'CLI requires extra dependencies.\nInstall with: pip install "bbcodex[cli]"'
     ) from None
 
 import bbcodex
