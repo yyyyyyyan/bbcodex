@@ -672,9 +672,9 @@ def profiles_show(
         else:
             tag_type = "role" if tag_name in roles else "template"
             preview = tag_def.template or tag_def.template_with_attr or ""
+        cells = [tag_name, tag_type, preview]
         if roles:
-            table.add_row(tag_name, tag_type, roles.get(tag_name, ""), preview)
-        else:
-            table.add_row(tag_name, tag_type, preview)
+            cells.insert(2, roles.get(tag_name, ""))
+        table.add_row(*(Text(cell) for cell in cells))
 
     out_console.print(table)

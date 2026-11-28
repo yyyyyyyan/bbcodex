@@ -386,6 +386,19 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
     if "role" in config:
         return _parse_role_tag(name, config)
 
+    unknown = sorted(config.keys() - _TAG_DEF_FIELDS)
+    if unknown:
+        valid = (
+            _TAG_DEF_FIELDS - _ROLE_FORBIDDEN_FIELDS
+            if label == "Role"
+            else _TAG_DEF_FIELDS
+        )
+        msg = (
+            f"{label} '{name}' has unknown keys {unknown}; "
+            f"valid keys are {sorted(valid)}"
+        )
+        raise ValueError(msg)
+
     has_template = bool(config.keys() & TEMPLATE_FIELDS)
     has_regex = bool(config.keys() & REGEX_FIELDS)
 
@@ -400,9 +413,8 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
         msg = f"{label} '{name}' has no template or regex fields"
         raise ValueError(msg)
 
-    kwargs = {key: value for key, value in config.items() if key in _TAG_DEF_FIELDS}
     try:
-        return TagDef(**kwargs)
+        return TagDef(**config)
     except ValueError as exc:
         msg = f"{label} '{name}': {exc}"
         raise ValueError(msg) from exc

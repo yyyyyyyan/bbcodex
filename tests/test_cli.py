@@ -653,6 +653,29 @@ class TestProfilesShow:
             "^({content})",
         ]
 
+    def test_prints_templates_and_patterns_literally(self, tmp_path: Path) -> None:
+        """Print brackets in a template and a pattern as written, not as markup."""
+        (tmp_path / "mine.toml").write_text(
+            '[tags.pic]\ntemplate = "![image]({content})"\n\n'
+            "[tags.item]\n"
+            "pattern = '\\[i\\](.*)'\n"
+            'replace = "- \\\\1"\n',
+            encoding="utf-8",
+        )
+        result = runner.invoke(
+            app, ["profiles", "show", "mine", "--profile-dir", str(tmp_path)]
+        )
+        assert result.exit_code == 0, result.output
+        assert _row(result.output, "pic") == ["pic", "template", "![image]({content})"]
+        assert _row(result.output, "item") == [
+            "item",
+            "regex",
+            "/\\[i\\](.*)/",
+            "→",
+            "-",
+            "\\1",
+        ]
+
 
 class TestConfig:
     """Test user configuration handling."""

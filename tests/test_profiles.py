@@ -31,6 +31,7 @@ from tests.conftest import ALL_PRESETS, ALL_PROFILES, assert_scales_linearly
 if TYPE_CHECKING:
     from collections.abc import Callable
     from pathlib import Path
+    from typing import Any
 
 
 def _write_toml(path: Path, content: str) -> Path:
@@ -577,6 +578,51 @@ class TestParseTagDef:
         """Reject a non-string ``role``."""
         with pytest.raises(TypeError, match="'role' must be a string"):
             _parse_tag_def("s", {"role": 1})
+
+    @pytest.mark.parametrize(
+        ("parse", "label", "valid_keys"),
+        [
+            (
+                _parse_tag_def,
+                "Tag",
+                "['content_prefix', 'distribute', 'pattern', 'raw', 'replace', "
+                "'role', 'self_closing', 'single_line', 'skip_blank', "
+                "'sub_pattern', 'sub_replace', 'template', 'template_block', "
+                "'template_inline', 'template_no_attr', 'template_with_attr']",
+            ),
+            (
+                _parse_role_def,
+                "Role",
+                "['content_prefix', 'distribute', 'self_closing', "
+                "'single_line', 'skip_blank', 'template', 'template_block', "
+                "'template_inline', 'template_no_attr', 'template_with_attr']",
+            ),
+        ],
+        ids=["tag", "role"],
+    )
+    def test_unknown_key_names_the_key_and_lists_the_valid_ones(
+        self,
+        parse: Callable[[str, dict[str, Any]], TagDef],
+        label: str,
+        valid_keys: str,
+    ) -> None:
+        """List only the keys the definition accepts, so not ``raw`` for a role."""
+        message = (
+            f"{label} 'b' has unknown keys ['skipblank']; valid keys are {valid_keys}"
+        )
+        with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
+            parse("b", {"template": "**{content}**", "skipblank": True})
+
+    def test_unknown_key_in_a_profile_file_raises(self, tmp_path: Path) -> None:
+        """Reject a profile whose ``[tags.x]`` table has a misspelled key."""
+        _write_toml(
+            tmp_path / "typo.toml",
+            '[tags.b]\ntemplate = "**{content}**"\nskipblank = true\n',
+        )
+        with pytest.raises(
+            ValueError, match=r"Tag 'b' has unknown keys \['skipblank'\]"
+        ):
+            load_profile("typo", [tmp_path])
 
     def test_repeated_content_error_names_the_role(self) -> None:
         """Call a preset role a role when its template repeats ``{content}``."""
