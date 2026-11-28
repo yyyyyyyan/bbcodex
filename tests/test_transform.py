@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import itertools
 import re
 import sys
 from typing import Any, cast, TYPE_CHECKING
@@ -3176,3 +3177,83 @@ class TestBlockTemplates:
         assert frame.add(" tail", "tail") == added
         assert frame.parts == [f"\n\n{indent}tail"]
         assert frame.block_indent == []
+
+
+class TestPlainRuns:
+    """Check the shortcut for lines that start no marker, rule or block tag."""
+
+    @pytest.mark.parametrize(
+        ("run", "plain"),
+        [
+            pytest.param("x", True, id="text"),
+            pytest.param("**x**\n__y__\n_z_", True, id="emphasis"),
+            pytest.param("****x****", True, id="nested-bold"),
+            pytest.param("-x\n+y\n*z", True, id="sign-without-space"),
+            pytest.param("<u>x</u>", True, id="inline-html"),
+            pytest.param("a - b\nc > d\ne 1. f", True, id="marker-inside-a-line"),
+            pytest.param("> q", False, id="quote"),
+            pytest.param("x\n  > q", False, id="indented-quote"),
+            pytest.param("- a", False, id="dash"),
+            pytest.param("x\n* a", False, id="star"),
+            pytest.param("+ a", False, id="plus"),
+            pytest.param("1. a", False, id="ordered"),
+            pytest.param("1) a", False, id="ordered-paren"),
+            pytest.param("---", False, id="rule"),
+            pytest.param("x\n***", False, id="star-rule"),
+            pytest.param("**", False, id="two-stars"),
+            pytest.param("_", False, id="underscore"),
+            pytest.param("<details>", False, id="details"),
+            pytest.param("</td>", False, id="cell"),
+            pytest.param("[!note]", False, id="callout"),
+            pytest.param("x\n-", False, id="bare-dash"),
+            pytest.param("__ \nx", False, id="rule-with-a-space"),
+            pytest.param("__\u00a0\nx", False, id="rule-with-a-non-breaking-space"),
+            pytest.param("x\n\u00a0-\u00a0", False, id="dash-between-spaces"),
+        ],
+    )
+    def test_which_runs_are_plain(self, run: str, *, plain: bool) -> None:
+        """Take the shortcut only when no line can start a marker, a rule or a tag."""
+        assert transform_module._plain(run) is plain
+
+    @pytest.mark.parametrize(
+        "run",
+        [
+            "x",
+            "x\ny\n\nz",
+            "**x**\n__y__",
+            "****x****\n****y****",
+            "-x\n+y\n*z",
+            "a - b\nc > d",
+            "  x  \n y",
+            "<u>x</u>\n<s>y</s>",
+        ],
+    )
+    @pytest.mark.parametrize("template", ["**{content}**", "<u>{content}</u>"])
+    def test_plain_runs_give_what_the_full_path_gives(
+        self, run: str, template: str
+    ) -> None:
+        """Wrap each line of a plain run as the marker and rule checks would."""
+        assert transform_module._plain(run)
+        hug, _ = transform_module._line_hugger(template, None, frozenset())
+        blocks = run.split("\n\n")
+        assert [transform_module._hug_plain_paragraph(hug, b) for b in blocks] == [
+            transform_module._hug_paragraph(hug, b) for b in blocks
+        ]
+
+    @pytest.mark.parametrize("template", ["**{content}**", "~~{content}~~"])
+    def test_every_short_run_takes_the_same_path_as_the_full_one(
+        self, template: str
+    ) -> None:
+        """Wrap the lines of every short plain run as the full path wraps them."""
+        hug, _ = transform_module._line_hugger(template, None, frozenset())
+        alphabet = [" ", "\u00a0", "\t", "-", "*", "_", "a", "\n"]
+        runs = [
+            "".join(chars)
+            for size in range(1, 6)
+            for chars in itertools.product(alphabet, repeat=size)
+        ]
+        plain = [run for run in runs if transform_module._plain(run)]
+        assert plain
+        assert [transform_module._hug_plain_paragraph(hug, r) for r in plain] == [
+            transform_module._hug_paragraph(hug, r) for r in plain
+        ]

@@ -64,7 +64,13 @@ _GROUP_FILL_RE = re.compile(r"(?:\{[1-9][0-9]*\|url\})+|\{([1-9][0-9]*)\}")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _LINE_MARKERS_RE = re.compile(r"(?:[ ]*(?:>(?!!)[ ]?|[-+*] |\d+[.)] ))+")
 _RULE_RE = re.compile(r"[-*_]{3,}$")
-_STRUCTURE_RE = re.compile(r"^[ \t]*(?:[>+*_<\d-]|\[!)", re.MULTILINE)
+_EDGE = f"[{EDGE_WHITESPACE}]"
+_STRUCTURE = (
+    rf"{_EDGE}*(?:[>\d]|[-+*](?:{_EDGE}|(?=\n|\Z))|[-*_]+{_EDGE}*(?=\n|\Z)"
+    r"|</?(?:details|summary|table|tr|td|th)\b|\[!)"
+)
+_FIRST_STRUCTURE_RE = re.compile(_STRUCTURE)
+_NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
 _BLOCK_TEMPLATE_RE = re.compile(
     r"(?:[`~]{3,}|[-*_]{3,}$|</?(?:table|details)\b)", re.IGNORECASE
 )
@@ -1566,7 +1572,7 @@ def _render_distributed(
 ) -> tuple[str, str]:
     """Apply a ``distribute`` template to each line, after checking the bound."""
     walk.budget.check(_distributed_size_bound(base, content, attr))
-    if _LIST_ITEM_RE.search(content):
+    if ("- " in content or ". " in content) and _LIST_ITEM_RE.search(content):
         rendered = _distribute_across_lines(base, content, attr, walk.syntax)
     else:
         rendered = _distribute_across_paragraphs(base, content, attr, walk.syntax)
@@ -1756,7 +1762,7 @@ def _line_affixes(
 
 def _split_code(content: str) -> list[tuple[bool, str]]:
     """Split content into runs of code-fence lines and runs of the other lines."""
-    if _FENCE_RUN_RE.search(content) is None:
+    if "`" * MIN_FENCE_LENGTH not in content and "~" * MIN_FENCE_LENGTH not in content:
         return [(False, content)]
     runs: list[tuple[bool, list[str]]] = []
     for line in _template_lines(content):
@@ -1851,7 +1857,7 @@ def _distribute_across_paragraphs(
 
 def _plain(run: str) -> bool:
     """Tell whether no line of a run can start a marker, a rule or a block tag."""
-    return _STRUCTURE_RE.search(run) is None
+    return not _FIRST_STRUCTURE_RE.match(run) and not _NEXT_STRUCTURE_RE.search(run)
 
 
 def _hug_plain_paragraph(hug: Callable[[str], str], block: str) -> list[str]:

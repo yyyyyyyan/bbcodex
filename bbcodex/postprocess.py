@@ -6,7 +6,6 @@ import re
 
 from bbcodex.transform import LIST_MARKER_PATTERN, MIN_FENCE_LENGTH
 
-_HEADING_RE = re.compile(r"^#{1,6} ")
 _FENCED_RE = re.compile(rf"^(`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})")
 _FENCE_OPENER_RE = re.compile(
     rf"^(?P<lead>{LIST_MARKER_PATTERN}|[ ]*)"
@@ -14,58 +13,21 @@ _FENCE_OPENER_RE = re.compile(
 )
 _LIST_PREFIX_RE = re.compile(rf"^{LIST_MARKER_PATTERN}")
 _BLOCKQUOTE_RE = re.compile(r"^>( |$)")
-_HTML_BLOCK_RE = re.compile(r"^</?(?:details|summary)\b")  # converter-emitted only
-_UNORDERED_LIST_RE = re.compile(r"^- ")
-_ORDERED_LIST_RE = re.compile(r"^\d+\. ")
+_LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
 
 # CommonMark allows up to 3 spaces of indentation before a closing fence.
 _MAX_FENCE_INDENT = 3
 
-# Maximum consecutive blank lines allowed in output.
 _MAX_CONSECUTIVE_BLANKS = 1
 
 
 def _is_list_item(line: str) -> bool:
-    """Check whether a line starts a Markdown list item.
-
-    :param line: The line to check.
-    :returns: Whether the line is a list item.
-    """
-    return bool(_UNORDERED_LIST_RE.match(line) or _ORDERED_LIST_RE.match(line))
-
-
-def _is_blockquote(line: str) -> bool:
-    """Check whether a line starts a blockquote.
-
-    :param line: The line to check.
-    :returns: Whether the line is a blockquote.
-    """
-    return bool(_BLOCKQUOTE_RE.match(line))
-
-
-def _is_block_continuation(current: str, previous: str) -> bool:
-    """Check whether two consecutive lines belong to the same block context.
-
-    Consecutive list items and consecutive blockquote lines are
-    continuations and should not be separated by blank lines.
-
-    :param current: The current stripped line.
-    :param previous: The previous stripped line.
-    :returns: Whether the current line continues the previous block.
-    """
-    if _is_list_item(current) and _is_list_item(previous):
-        return True
-    previous_body = _LIST_PREFIX_RE.sub("", previous)
-    return bool(_is_blockquote(current) and _is_blockquote(previous_body))
+    """Report whether a line starts a Markdown list item."""
+    return bool(_LIST_ITEM_RE.match(line))
 
 
 def _append_blank(result: list[str], blank_count: int) -> int:
-    """Append a blank line if under the collapse threshold.
-
-    :param result: The result list to append to.
-    :param blank_count: Current consecutive blank line count.
-    :returns: Updated blank count.
-    """
+    """Count a blank line and append it to ``result`` while the run is short enough."""
     blank_count += 1
     if blank_count <= _MAX_CONSECUTIVE_BLANKS:
         result.append("")
@@ -105,35 +67,30 @@ def _ensure_blank_before(
 ) -> int:
     """Insert a blank line between consecutive non-blank lines.
 
-    In BBCode, single newlines are paragraph breaks. This function
-    ensures every line transition gets a blank line, except between
-    consecutive list items or consecutive blockquote lines.
-
-    :param stripped: The stripped line to check.
-    :param result: The result list built so far.
-    :param blank_count: Current consecutive blank line count.
-    :returns: Updated blank count.
+    In BBCode, single newlines are paragraph breaks, so every line
+    transition gets a blank line. Consecutive list items and consecutive
+    blockquote lines stay together.
     """
     if not result or blank_count > 0:
         return blank_count
 
-    prev = result[-1].lstrip()
-
-    if _is_block_continuation(stripped, prev):
+    previous = result[-1].lstrip()
+    both_list_items = _is_list_item(stripped) and _is_list_item(previous)
+    both_blockquotes = bool(
+        _BLOCKQUOTE_RE.match(stripped)
+        and _BLOCKQUOTE_RE.match(_LIST_PREFIX_RE.sub("", previous))
+    )
+    if both_list_items or both_blockquotes:
         return blank_count
 
     return _append_blank(result, blank_count)
 
 
 def _is_code_span(opener: re.Match[str], line: str) -> bool:
-    """Check whether a line that starts with backticks is a code span.
+    """Report whether a line that starts with backticks opens a code span.
 
     CommonMark does not let the info string of a backtick fence hold a
     backtick, so such a line starts an inline code span.
-
-    :param opener: The match of the fence opener on the line.
-    :param line: The line that was matched.
-    :returns: Whether the line opens a code span, not a fence.
     """
     return bool(opener.group("fence")[0] == "`" and "`" in line[opener.end() :])
 
@@ -142,38 +99,36 @@ def _process_line(
     line: str,
     result: list[str],
     blank_count: int,
-    fence_marker: str,
 ) -> tuple[int, str, int]:
-    """Process a single non-fenced line and update state.
+    """Add one line outside a fence to ``result`` with the spacing it needs.
 
-    :param line: The right-stripped line content.
-    :param result: The result list built so far.
-    :param blank_count: Current consecutive blank line count.
-    :param fence_marker: Current fence marker (empty if not in fence).
-    :returns: Tuple of (blank_count, fence_marker, fence_indent), where
-        ``fence_indent`` is the column of the new fence's container content,
-        or ``-1`` when the line does not open a fence.
+    Return the new blank count, the marker of the fence that the line opens
+    (empty when it opens none), and the column where that fence's container
+    starts its content.
     """
     lstripped = line.lstrip()
 
     opener = _FENCE_OPENER_RE.match(line)
     if opener and not _is_code_span(opener, line):
-        new_marker = str(opener.group("fence"))
         lead = opener.group("lead")
         if lead.strip():
             blank_count = _ensure_blank_before(lstripped, result, blank_count)
         elif result and blank_count == 0:
             blank_count = _append_blank(result, blank_count)
         result.append(line)
-        return 0, new_marker, len(lead.expandtabs(4)) if lead.strip() else 0
+        return (
+            0,
+            str(opener.group("fence")),
+            len(lead.expandtabs(4)) if lead.strip() else 0,
+        )
 
     if not line:
-        return _append_blank(result, blank_count), fence_marker, -1
+        return _append_blank(result, blank_count), "", 0
 
     blank_count = _ensure_blank_before(lstripped, result, blank_count)
     result.append(line)
 
-    return 0, fence_marker, -1
+    return 0, "", 0
 
 
 def normalize_block_spacing(
@@ -195,17 +150,15 @@ def normalize_block_spacing(
     """
     lines = text.split("\n")
     result: list[str] = []
-    in_fence = False
     fence_marker = ""
     fence_indent = 0
     blank_count = 0
 
     for index, line in enumerate(lines):
-        if in_fence:
+        if fence_marker:
             blank_count = 0
             result.append(line)
             if _is_closing_fence(line, fence_marker, fence_indent):
-                in_fence = False
                 fence_marker = ""
                 following = lines[index + 1 : index + 2]
                 if fence_indent and following and _is_list_item(following[0].lstrip()):
@@ -214,18 +167,10 @@ def normalize_block_spacing(
                     blank_count = _append_blank(result, blank_count)
             continue
 
-        stripped = line.rstrip()
-        blank_count, fence_marker, opened_indent = _process_line(
-            stripped,
-            result,
-            blank_count,
-            fence_marker,
+        blank_count, fence_marker, fence_indent = _process_line(
+            line.rstrip(), result, blank_count
         )
-        if opened_indent >= 0:
-            in_fence = True
-            fence_indent = opened_indent
 
-    # Strip trailing blank lines
     while result and result[-1] == "":
         result.pop()
 

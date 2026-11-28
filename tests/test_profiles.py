@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 import types
 from typing import TYPE_CHECKING
 
@@ -24,10 +25,11 @@ from bbcodex.profiles import (
     resolve_profile,
     ResolvedProfile,
 )
-from bbcodex.transform import TagDef
-from tests.conftest import ALL_PRESETS, ALL_PROFILES
+from bbcodex.transform import apply_regex_tags, TagDef
+from tests.conftest import ALL_PRESETS, ALL_PROFILES, assert_scales_linearly
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
 
@@ -1315,3 +1317,94 @@ class TestBuiltinLoadedOnce:
     def test_preset_roles_are_shared(self) -> None:
         """Share each role definition between loads, so a preset is parsed once."""
         assert load_preset("gfm")["bold"] is load_preset("gfm")["bold"]
+
+
+_LITERAL_PREFIX_RE = re.compile(r"(?:\\[^\w\s]|[\w=/:#])*")
+_CLOSING_TAG_RE = re.compile(r"\\\[/(\w+)\\\]")
+_SHAPES: dict[str, Callable[[str, str, int], str]] = {
+    "prefix-repeated": lambda p, _c, n: p * (n // len(p)),
+    "prefix-and-x-repeated": lambda p, _c, n: (p + "x") * (n // (len(p) + 1)),
+    "opener-repeated": lambda p, _c, n: (p + "x]") * (n // (len(p) + 2)),
+    "opener-and-text-repeated": lambda p, _c, n: (p + "x]a") * (n // (len(p) + 3)),
+    "prefix-then-spaces": lambda p, _c, n: p + " " * n,
+    "prefix-then-newlines": lambda p, _c, n: p + "\n" * n,
+    "prefix-then-text": lambda p, _c, n: p + "x" * n,
+    "prefix-url-then-text": lambda p, _c, n: p + "http://" + "x" * n,
+    "prefix-url-then-spaces": lambda p, _c, n: p + "http://x" + " " * n,
+    "prefix-text-spaces-text": lambda p, _c, n: p + "a" + " " * n + "x",
+    "prefix-text-newlines-text": lambda p, _c, n: p + "a" + "\n" * n + "x",
+    "prefix-and-spaces-repeated": lambda p, _c, n: (
+        (p + " " * 32) * (n // (len(p) + 32))
+    ),
+    "brackets": lambda _p, _c, n: "[" * n,
+    "equals": lambda _p, _c, n: "=" * n,
+    "equals-pairs": lambda _p, _c, n: "==x" * (n // 3),
+    "item-then-spaces": lambda _p, _c, n: "[*]" + " " * n,
+    "items-and-spaces-repeated": lambda _p, _c, n: ("[*]" + " " * 16) * (n // 19),
+    "prefixes-then-closing": lambda p, c, n: p * (n // len(p)) + c,
+    "closed-repeated": lambda p, c, n: (p + "x" + c) * (n // (len(p) + len(c) + 1)),
+}
+"""Inputs that make a backtracking pattern scan again from many starts.
+
+Each builds about ``n`` characters from the pattern's literal prefix and
+closing tag: unclosed openers, openers completed with ``x]`` as an
+attribute opener such as ``[youtube=x]`` is, long runs of whitespace or
+text after one, and the runs of ``[``, ``=`` and ``[*]`` that the built-in
+patterns start with.
+"""
+_SMALL_INPUT = 4000
+_LARGE_INPUT = 16000
+
+
+def _builtin_patterns() -> dict[str, str]:
+    """Map each distinct pattern of the built-in profiles to where it first appears."""
+    found: dict[str, str] = {}
+    for name in ALL_PROFILES:
+        for tag, tag_def in load_profile(name, []).tags.items():
+            for field in ("pattern", "sub_pattern"):
+                pattern = getattr(tag_def, field)
+                if pattern is not None:
+                    found.setdefault(pattern, f"{name}.{tag}.{field}")
+    return found
+
+
+def _literal_prefix(pattern: str) -> str:
+    """Return the text a pattern's match starts with, or ``==`` if it has none.
+
+    The prefix pattern matches the empty string, so its first match is at
+    the start of every pattern.
+    """
+    literal = next(_LITERAL_PREFIX_RE.finditer(pattern)).group()
+    return re.sub(r"\\(.)", r"\1", literal) or "=="
+
+
+def _closing_tag(pattern: str) -> str:
+    """Return the first closing tag that a pattern names, or ``""``."""
+    m = _CLOSING_TAG_RE.search(pattern)
+    return f"[/{m.group(1)}]" if m else ""
+
+
+_BUILTIN_PATTERNS = _builtin_patterns()
+
+
+class TestBuiltinPatternsScaleLinearly:
+    """Test that every built-in regex pattern takes time linear in its input."""
+
+    @pytest.mark.parametrize(
+        ("pattern", "shape"),
+        [
+            pytest.param(pattern, shape, id=f"{where}-{shape}")
+            for pattern, where in _BUILTIN_PATTERNS.items()
+            for shape in _SHAPES
+        ],
+    )
+    def test_pattern_scales_linearly(self, pattern: str, shape: str) -> None:
+        """Take about four times as long on four times the input, not sixteen."""
+        tags = {"t": TagDef(pattern=pattern, replace="")}
+        prefix, closing = _literal_prefix(pattern), _closing_tag(pattern) or "[/x]"
+        assert_scales_linearly(
+            lambda n: _SHAPES[shape](prefix, closing, n),
+            lambda text: apply_regex_tags(text, tags),
+            small=_SMALL_INPUT,
+            large=_LARGE_INPUT,
+        )
