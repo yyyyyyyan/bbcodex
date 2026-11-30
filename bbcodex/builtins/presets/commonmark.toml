@@ -23,7 +23,7 @@ skip_blank = true
 
 # Links and images
 [roles.link]
-template = "[{content}]({attr|url})"
+template = "[{content}]({attr.0|url})"
 template_no_attr = "<{text|url}>"
 single_line = true
 
@@ -107,7 +107,7 @@ content_prefix = "> "
 
 # Email
 [roles.email]
-template = "[{content}](mailto:{attr|url})"
+template = "[{content}](mailto:{attr.0|url})"
 template_no_attr = "[{content}](mailto:{text|url})"
 single_line = true
 

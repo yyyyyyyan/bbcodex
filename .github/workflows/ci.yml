@@ -8,6 +8,9 @@ on:
 
 permissions: {}
 
+env:
+  COVERAGE_PYTHON: "3.15"
+
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -81,7 +84,12 @@ jobs:
           version: "0.13.10"
           python-version: ${{ matrix.python-version }}
       - run: uv sync --locked --dev --extra cli
-      - run: make test
+      - name: Test with coverage
+        if: ${{ matrix.python-version == env.COVERAGE_PYTHON }}
+        run: make test
+      - name: Test
+        if: ${{ matrix.python-version != env.COVERAGE_PYTHON }}
+        run: uv run --locked --extra cli pytest -r a
 
   ci-success:
     if: ${{ !cancelled() }}

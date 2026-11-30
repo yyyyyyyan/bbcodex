@@ -1427,6 +1427,14 @@ class TestParseAttrs:
             pytest.param('alt="unclosed', {"alt": "unclosed"}, id="unterminated-named"),
             pytest.param("1foo=bar", {"0": "1foo=bar"}, id="digit-leading-key"),
             pytest.param("123=bar", {"0": "123=bar"}, id="digit-only-key"),
+            pytest.param("a\tb  c", {"0": "a\tb  c"}, id="spacing-kept"),
+            pytest.param("a  b k=v", {"0": "a  b", "k": "v"}, id="spacing-before-pair"),
+            pytest.param("x p=1 y", {"0": "x y", "p": "1"}, id="pair-between-values"),
+            pytest.param(
+                "https://a.com/s?q=foo bar=baz",
+                {"0": "https://a.com/s?q=foo", "bar": "baz"},
+                id="url-then-pair",
+            ),
             pytest.param("'John Doe'", {"0": "John Doe"}, id="single-quoted"),
             pytest.param(
                 "'Mr. Writer' post_id=123",
@@ -1481,6 +1489,87 @@ class TestParseAttrs:
             small=2000,
             large=8000,
         )
+
+
+class TestAttrWithoutValue:
+    """Test a tag whose attribute holds no value that its template reads."""
+
+    @pytest.mark.parametrize(
+        ("template", "source", "expected"),
+        [
+            pytest.param("A:{attr.0} C:{content}", "[x k=v]t[/x]", "C:t", id="keyed"),
+            pytest.param("A:{attr.0} C:{content}", "[x=]t[/x]", "C:t", id="empty"),
+            pytest.param(
+                "A:{attr.0} C:{content}", '[x=""]t[/x]', "C:t", id="empty-pair"
+            ),
+            pytest.param(
+                "A:{attr.0} C:{content}", '[x=" "]t[/x]', "C:t", id="blank-pair"
+            ),
+            pytest.param(
+                "A:{attr.0} C:{content}", "[x=v k=w]t[/x]", "A:v C:t", id="first"
+            ),
+            pytest.param(
+                "A:{attr} C:{content}", "[x k=v]t[/x]", "A:k=v C:t", id="whole"
+            ),
+            pytest.param(
+                "A:{attr.k} C:{content}", "[x k=v]t[/x]", "A:v C:t", id="named"
+            ),
+            pytest.param(
+                "A:{attr.0}{attr.k} C:{content}", "[x k=v]t[/x]", "A:v C:t", id="both"
+            ),
+        ],
+    )
+    def test_attr_with_no_positional_value(
+        self, template: str, source: str, expected: str
+    ) -> None:
+        """Drop the attribute only when its template reads just ``{attr.0}``."""
+        converter = BBCode(
+            profile="common",
+            extra_tags={"x": TagDef(template=template, template_no_attr="C:{content}")},
+        )
+        assert converter.convert(source).strip() == expected
+
+    @pytest.mark.parametrize(
+        ("template", "block", "source", "expected"),
+        [
+            pytest.param(
+                "A:{attr.0} C:{content}",
+                "{attr}|{content}",
+                "[x k=v]a\nb[/x]",
+                "k=v|a\n\nb",
+                id="block-reads-the-whole-attribute",
+            ),
+            pytest.param(
+                "{attr}|{content}",
+                "A:{attr.0} C:{content}",
+                "[x k=v]a\nb[/x]",
+                "A: C:a\n\nb",
+                id="block-reads-only-the-first-value",
+            ),
+            pytest.param(
+                "{attr}|{content}",
+                "A:{attr.0} C:{content}",
+                "[x k=v]a[/x]",
+                "k=v|a",
+                id="inline-content-uses-the-template",
+            ),
+        ],
+    )
+    def test_chosen_template_decides(
+        self, template: str, block: str, source: str, expected: str
+    ) -> None:
+        """Test the template that renders, which may be ``template_block``."""
+        converter = BBCode(
+            profile="common",
+            extra_tags={
+                "x": TagDef(
+                    template=template,
+                    template_block=block,
+                    template_no_attr="C:{content}",
+                )
+            },
+        )
+        assert converter.convert(source).strip() == expected
 
 
 class TestUnquoteAttr:

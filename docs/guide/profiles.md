@@ -203,7 +203,7 @@ A template-mode tag renders as its template says, under every preset. Use it for
 | `{content}` | The tag's inner content, rendered as Markdown |
 | `{text}` | The tag's inner content as text on one line, without Markdown |
 | `{attr}` | The tag's attribute value, as in `[url=https://...]`. One pair of `"` or `'` that wraps the whole value, as in `[url="https://..."]`, is removed |
-| `{attr.0}` | A positional attribute |
+| `{attr.0}` | The first value of the attribute: the part that is not a `key=value` pair. In `[url=https://a.com title=t]`, it is `https://a.com` |
 | `{attr.KEY}` | A named attribute |
 
 A template may use `{content}` only once. A template that repeats it would double the output at every level of nesting, so bbcodex raises `ValueError` for it. Use `{text}` for the other places, and wherever Markdown can't go, such as a link target:
@@ -239,7 +239,7 @@ A tag picks one of these template fields:
 | Field | Used when |
 |-------|-----------|
 | `template` | No other field applies |
-| `template_no_attr` | The tag has no attribute |
+| `template_no_attr` | The tag has no attribute, or its attribute holds no value for a template that reads only `{attr.0}`, as `[quote=""]` and `[URL unfurl="true"]` do |
 | `template_with_attr` | The tag has an attribute |
 | `template_block` | The content holds a line break |
 | `template_inline` | The tag follows text on its line and its content holds no line break. A tag with an attribute and a `template_with_attr` uses that template instead |

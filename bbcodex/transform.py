@@ -59,6 +59,7 @@ TEXT_PLACEHOLDER = "{text}"
 DISTRIBUTE_FIELDS = ("template", "template_no_attr", "template_with_attr")
 
 _REGEX_FLAGS = re.DOTALL | re.IGNORECASE
+_POSITIONAL_KEY = "0"
 _QUOTES = frozenset("\"'")
 _NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
@@ -410,33 +411,39 @@ def parse_attrs(raw: str) -> dict[str, str]:
       named pair; a single quote that nothing closes is plain text.
     - A token matching ``identifier=value`` (where identifier is
       ``[a-zA-Z_][a-zA-Z0-9_]*``) is a named pair.
-    - All other tokens are concatenated (space-joined) as the positional value,
-      stored under key ``"0"``, which no named pair can use.
+    - All other tokens make the positional value, stored under key ``"0"``,
+      which no named pair can use. Tokens that follow each other keep the
+      whitespace between them, and the others are joined by one space.
 
     :param raw: Raw attribute string from ``TagNode.attr``.
     :returns: Dict mapping ``"0"`` to positional value and key names to their values.
     """
     result: dict[str, str] = {}
-    positional_parts: list[str] = []
+    positional = ""
+    follows_positional = False
+    previous_end = 0
 
-    for token in _tokenize_attrs(raw):
+    for start, end, token in _tokenize_attrs(raw):
         match = _NAMED_PAIR_RE.match(token)
         if match:
-            key = match.group(1)
-            value = match.group(2)
-            result[key] = value
+            result[match.group(1)] = match.group(2)
+            follows_positional = False
         else:
-            positional_parts.append(token)
+            if positional:
+                positional += raw[previous_end:start] if follows_positional else " "
+            positional += token
+            follows_positional = True
+        previous_end = end
 
-    if positional_parts:
-        result["0"] = " ".join(positional_parts)
+    if positional:
+        result[_POSITIONAL_KEY] = positional
 
     return result
 
 
-def _tokenize_attrs(raw: str) -> list[str]:
-    """Split a raw attribute string into tokens, unquoting quoted values."""
-    tokens: list[str] = []
+def _tokenize_attrs(raw: str) -> list[tuple[int, int, str]]:
+    """Split a raw attribute string into ``(start, end, token)``, quotes stripped."""
+    tokens: list[tuple[int, int, str]] = []
     i = 0
     length = len(raw)
     marks = _single_quote_marks(raw)
@@ -446,11 +453,12 @@ def _tokenize_attrs(raw: str) -> list[str]:
             i += 1
             continue
 
+        start = i
         if raw[i] in _QUOTES:
             quoted = _read_quoted(raw, i, marks)
             if quoted is not None:
                 value, i = quoted
-                tokens.append(value)
+                tokens.append((start, i, value))
                 continue
 
         eq_before_quote = _find_eq_in_token(raw, i)
@@ -465,13 +473,13 @@ def _tokenize_attrs(raw: str) -> list[str]:
             )
             if quoted is not None:
                 value, i = quoted
-                tokens.append(f"{key_part}={value}")
+                tokens.append((start, i, f"{key_part}={value}"))
                 continue
 
         end = i
         while end < length and not raw[end].isspace():
             end += 1
-        tokens.append(raw[i:end])
+        tokens.append((start, end, raw[i:end]))
         i = end
 
     return tokens
@@ -1776,21 +1784,21 @@ def _render_template(
         return None
     is_inline = _last_char(parent.parts) not in ("", "\n")
     content = _join_lines(tag_def, content)
-    chosen = _choose_template(tag_def, node.attr, content, is_inline=is_inline)
+    chosen = _choose_with_attr(tag_def, node.attr, content, is_inline=is_inline)
     if chosen is None:
         return None
-    template, mode = chosen
+    template, mode, attr = chosen
     budget, syntax = walk.budget, walk.syntax
     content = walk.resolve(template, content, is_inline=is_inline)
-    if _drops_link(template, text, node.attr):
+    if _drops_link(template, text, attr):
         return _without_link(template, content, text, walk, is_inline=is_inline)
     if mode == "distribute":
-        return _render_distributed(template, content, text, node.attr, walk)
+        return _render_distributed(template, content, text, attr, walk)
     if mode == "inline":
-        lengthened = _lengthen_delimiters(template, content, node.attr, text)
-        budget.check(_size_bound(lengthened, len(content), text, node.attr))
+        lengthened = _lengthen_delimiters(template, content, attr, text)
+        budget.check(_size_bound(lengthened, len(content), text, attr))
         return _with_text(
-            template, _substitute(lengthened, content, text, node.attr, syntax), text
+            template, _substitute(lengthened, content, text, attr, syntax), text
         )
 
     if tag_def.raw and "\n{content}\n" in template:
@@ -1801,23 +1809,39 @@ def _render_template(
         budget.check(len(content) + lines * len(tag_def.content_prefix))
         content = _apply_prefix(content.strip("\n"), tag_def.content_prefix)
 
-    lengthened = _lengthen_delimiters(template, content, node.attr, text)
+    lengthened = _lengthen_delimiters(template, content, attr, text)
     lead, separator = _block_breaks(tag_def, template, parent, is_inline=is_inline)
     if separator and tag_def.content_prefix is None:
         separator = ""
         parent.after_block[:] = [_BLOCK_NEXT]
     budget.check(
-        _size_bound(lengthened, len(content), text, node.attr)
-        + len(lead)
-        + len(separator)
+        _size_bound(lengthened, len(content), text, attr) + len(lead) + len(separator)
     )
-    rendered = (
-        lead + _substitute(lengthened, content, text, node.attr, syntax) + separator
-    )
+    rendered = lead + _substitute(lengthened, content, text, attr, syntax) + separator
     return _with_text(template, rendered, text)
 
 
 _RenderMode = Literal["inline", "distribute", "block"]
+
+
+def _choose_with_attr(
+    tag_def: TagDef, attr: str | None, content: str, *, is_inline: bool
+) -> tuple[str, _RenderMode, str | None] | None:
+    """Pick the template and the attribute that render a tag, if a template applies.
+
+    A tag whose chosen template reads only ``{attr.0}``, and whose attribute
+    holds no such value, renders as a tag with no attribute.
+    """
+    chosen = _choose_template(tag_def, attr, content, is_inline=is_inline)
+    if (
+        chosen is not None
+        and attr is not None
+        and _parse_template(chosen[0]).attr_keys == {_POSITIONAL_KEY}
+        and not parse_attrs(attr).get(_POSITIONAL_KEY, "").strip()
+    ):
+        attr = None
+        chosen = _choose_template(tag_def, attr, content, is_inline=is_inline)
+    return None if chosen is None else (*chosen, attr)
 
 
 def _choose_template(
@@ -2322,6 +2346,8 @@ class _Template:
         grow.
     :param attr_outside_fences: Whether a line that is not a fence line has
         ``{attr``.
+    :param attr_keys: The keys that its ``{attr…}`` placeholders read; ``None``
+        stands for the whole attribute, as in ``{attr}``.
     :param url_runs: The runs of URL-filtered placeholders that start a URL.
     :param content_in_code: Whether ``{content}`` lands in code.
     :param math_block: Whether it holds a ``$$`` block around ``{content}``.
@@ -2335,6 +2361,7 @@ class _Template:
     keyed: bool
     lengthens: bool
     attr_outside_fences: bool
+    attr_keys: frozenset[str | None]
     url_runs: tuple[_UrlRun, ...]
     content_in_code: bool
     math_block: bool
@@ -2376,6 +2403,9 @@ def _build_template(template: str) -> _Template:
         attr_outside_fences=any(
             "{attr" in line and not _TEMPLATE_FENCE_RE.match(line)
             for line in template.split("\n")
+        ),
+        attr_keys=frozenset(
+            m.group(2) for m in placeholders if m.group(1).startswith("attr")
         ),
         url_runs=tuple(
             _UrlRun(
