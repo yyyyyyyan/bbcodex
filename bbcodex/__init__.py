@@ -193,8 +193,9 @@ def _bind_roles(
 ) -> dict[str, TagDef]:
     """Replace each role-mode tag with the preset's definition of its role.
 
-    The bound definition keeps the tag's own ``raw``, ``item_of`` and
-    ``line_item``, and is self-closing if either the tag or the role is.
+    The bound definition keeps the tag's own ``raw``, ``item_of``,
+    ``line_item`` and ``attr_pattern``, and is self-closing if either the
+    tag or the role is.
 
     :param tags: Tag definitions, some of which may name a ``role``.
     :param roles: Role definitions of the active preset.
@@ -220,6 +221,7 @@ def _bind_roles(
             self_closing=tag_def.self_closing or role_def.self_closing,
             item_of=tag_def.item_of,
             line_item=tag_def.line_item,
+            attr_pattern=tag_def.attr_pattern,
         )
     return bound
 

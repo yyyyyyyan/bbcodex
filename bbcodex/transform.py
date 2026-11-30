@@ -157,8 +157,8 @@ class TagDef:
 
     A tag uses exactly one of three modes: role, template, or regex.
     Role mode names a semantic construct (``role``) that the active
-    preset renders; only ``raw`` and ``self_closing`` may be set
-    alongside it.
+    preset renders; only ``raw``, ``self_closing`` and ``attr_pattern``
+    may be set alongside it.
     Template mode uses ``{content}``, ``{text}`` and ``{attr}`` placeholders.
     ``{content}`` is the rendered Markdown of the tag's children and may
     appear at most once in a template, because a template that repeats it
@@ -263,6 +263,17 @@ class TagDef:
         template inside its container too, instead of the container's
         ``template_item``, as Gazelle's ``[#]`` stays numbered in a
         ``[list]``.
+    :param attr_pattern: Regex that picks the part of the tag's attribute
+        that the template or role sees. It is matched at the start of the
+        attribute's first value, the one ``{attr.0}`` writes, without its
+        quotes or any named pair after it, and group 1 replaces the whole
+        attribute. It ignores case and ``.`` matches a line break, as in a
+        regex tag. A tag whose attribute does not match, or matches with an
+        empty group 1, keeps its attribute, and ``validate`` and ``fix``
+        never read it. Use it for an attribute that packs several values,
+        such as ``[quote=bob|123]``. It applies to a role or a template tag
+        that uses ``{attr}``, not to a regex tag, and a preset's role may
+        not set it.
     :raises ValueError: If ``role`` is set together with a rendering field,
         if a template field is set together with a regex field, if a
         template uses ``{content}`` more than once, if a ``distribute``
@@ -272,10 +283,12 @@ class TagDef:
         not one of its three parts, if ``item_of`` is set on a raw,
         self-closing or regex tag, if ``line_item`` is set without
         ``item_of``, if ``template_item`` has no ``{content}`` or the tag
-        has no template of its own beside it, or if a variant sets a field
-        that is not a rendering field.
-    :raises TypeError: If ``item_of`` is not a string or ``line_item`` is
-        not a bool.
+        has no template of its own beside it, if a variant sets a field
+        that is not a rendering field, or if ``attr_pattern`` is not a
+        regular expression with a group, is set on a regex tag, or is set
+        on a template tag that never uses ``{attr}``.
+    :raises TypeError: If ``item_of`` is not a string, ``line_item`` is not
+        a bool, or ``attr_pattern`` is not a string.
     """
 
     template: str | None = None
@@ -302,6 +315,8 @@ class TagDef:
     variants: Mapping[str, TagDef] | None = field(default=None, hash=False)
     own_template: bool = False
 
+    attr_pattern: str | None = None
+
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
 
@@ -321,9 +336,12 @@ class TagDef:
             ``pipe_table`` is not one of its three parts, if ``item_of`` is
             set on a raw, self-closing or regex tag, if ``line_item`` is set
             without ``item_of``, if ``template_item`` has no ``{content}``
-            or the tag has no template of its own beside it, or if a variant
-            sets a field that is not a rendering field. ``_check_item``
-            raises ``TypeError`` for an item field of the wrong type.
+            or the tag has no template of its own beside it, if a variant
+            sets a field that is not a rendering field, or if
+            ``attr_pattern`` is not a regular expression with a group, or is
+            set on a regex tag or on a tag that never uses ``{attr}``.
+            ``_check_item`` raises ``TypeError`` for an item field of the
+            wrong type.
         """
         _check_item(self)
         _freeze_variants(self)
@@ -365,6 +383,74 @@ class TagDef:
                 "line break; a prefix must fit on one line"
             )
             raise ValueError(msg)
+        _check_attr_pattern(self, regex)
+
+
+@functools.cache
+def _compile_attr_pattern(pattern: str) -> re.Pattern[str]:
+    """Compile an ``attr_pattern`` with the flags of a regex tag, once."""
+    return re.compile(pattern, _REGEX_FLAGS)
+
+
+def _check_attr_pattern(tag_def: TagDef, regex: list[str]) -> None:
+    """Reject an ``attr_pattern`` that is unusable or sits on a tag that ignores it.
+
+    :param tag_def: The definition to check.
+    :param regex: The regex fields that the definition sets.
+    :raises TypeError: If the pattern is not a string.
+    :raises ValueError: If the pattern is not a regular expression, has no
+        group for the part of the attribute to keep, or is set on a regex tag
+        or on a template tag that never uses ``{attr}``.
+    """
+    pattern = tag_def.attr_pattern
+    if pattern is None:
+        return
+    if not isinstance(pattern, str):
+        msg = f"TagDef attr_pattern must be a string, got {type(pattern).__name__}"
+        raise TypeError(msg)
+    try:
+        compiled = _compile_attr_pattern(pattern)
+    except re.error as exc:
+        msg = f"TagDef attr_pattern {pattern!r} is not a regular expression: {exc}"
+        raise ValueError(msg) from exc
+    if compiled.groups < 1:
+        msg = (
+            f"TagDef attr_pattern {pattern!r} has no group; put the part of "
+            "the attribute to keep in parentheses"
+        )
+        raise ValueError(msg)
+    if regex:
+        msg = (
+            "TagDef attr_pattern does nothing in regex mode, which sets "
+            f"{', '.join(map(repr, regex))}; remove it"
+        )
+        raise ValueError(msg)
+    templates = [getattr(tag_def, name) for name in TEMPLATE_FIELDS]
+    if tag_def.role is None and not any("{attr" in t for t in templates if t):
+        msg = (
+            "TagDef attr_pattern has no effect: no template uses {attr}; "
+            "remove it or use the attribute in a template"
+        )
+        raise ValueError(msg)
+
+
+def _pick_attr(attr: str | None, tag_def: TagDef) -> str | None:
+    """Return the part of an attribute that ``attr_pattern`` picks.
+
+    The pattern is matched against the first value of the attribute, the one
+    that ``{attr.0}`` writes, so the quotes around it and a named pair after
+    it, as in ``"bob|1" title=t``, are not part of the text. An attribute
+    with only named pairs is matched without the quotes that wrap it whole.
+    The attribute stays as written when the tag has no pattern, the pattern
+    does not match at its start, or group 1 is empty.
+    """
+    if tag_def.attr_pattern is None or attr is None:
+        return attr
+    pattern = _compile_attr_pattern(tag_def.attr_pattern)
+    first = parse_attrs(attr).get(_POSITIONAL_KEY)
+    match = pattern.match(_unquote_attr(attr) if first is None else first)
+    picked = str(match.group(1)) if match else ""
+    return picked or attr
 
 
 TEMPLATE_FIELDS = tuple(f.name for f in fields(TagDef) if f.name.startswith("template"))
@@ -447,7 +533,7 @@ def _check_filters(field: str, template: str) -> None:
 
 
 ROLE_COMPATIBLE_FIELDS = frozenset(
-    {"role", "raw", "self_closing", "item_of", "line_item"}
+    {"role", "raw", "self_closing", "item_of", "line_item", "attr_pattern"}
 )
 
 
@@ -1942,9 +2028,11 @@ def _render_tag(
     """
     tag_def = _definition(walk.tags, node)
     if tag_def is not None and tag_def.item_of is not None:
-        return _render_item(tag_def, node.attr, content, text, walk, parent=parent)
+        attr = _pick_attr(node.attr, tag_def)
+        return _render_item(tag_def, attr, content, text, walk, parent=parent)
     if tag_def is not None and tag_def.template_item is not None:
-        return _render_container(tag_def, node.attr, content, text, walk, parent)
+        attr = _pick_attr(node.attr, tag_def)
+        return _render_container(tag_def, attr, content, text, walk, parent)
     if tag_def is not None and tag_def.skip_blank and not content.strip(_BLANK_OR_MARK):
         return content, text
     if (
@@ -1997,6 +2085,7 @@ def _render_template(
     if chosen is None:
         return None
     template, mode, attr = chosen
+    attr = _pick_attr(attr, tag_def)
     budget, syntax = walk.budget, walk.syntax
     content = walk.resolve(template, content, is_inline=is_inline)
     if _drops_link(template, text, attr):

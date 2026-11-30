@@ -441,6 +441,35 @@ class TestPresetLayersInline:
         assert profile.default_preset == "test_preset"
 
 
+class TestBuiltinAttrPatterns:
+    """Test the ``attr_pattern`` of every built-in profile."""
+
+    _UNITS = ("a", '"', "'", ", post: ", "|", ";", " ", "=", "[")
+
+    def test_each_pattern_scales_linearly(self) -> None:
+        """Take time linear in the attribute, whatever its characters repeat."""
+        tags = [
+            (profile, name)
+            for profile in ALL_PROFILES
+            for name, tag in load_profile(profile, []).tags.items()
+            if tag.attr_pattern is not None
+        ]
+        for profile, name in tags:
+            bb = BBCode(profile=profile)
+            for unit in self._UNITS:
+                assert_scales_linearly(
+                    lambda n, unit=unit, name=name: f"[{name}={unit * n}]x[/{name}]",
+                    bb.convert,
+                    small=1_000,
+                    large=4_000,
+                )
+
+    def test_a_preset_role_may_not_set_it(self) -> None:
+        """Keep the picking of an attribute in the profile, which does the parsing."""
+        with pytest.raises(ValueError, match=r"Role 'quote' sets \['attr_pattern'\]"):
+            _parse_role_def("quote", {"template": "{content}", "attr_pattern": "(a)"})
+
+
 class TestParseTagDef:
     """Test tag definition parsing and validation."""
 
@@ -585,9 +614,9 @@ class TestParseTagDef:
             (
                 _parse_tag_def,
                 "Tag",
-                "['content_prefix', 'distribute', 'item_of', 'line_item', "
-                "'own_template', 'pattern', 'pipe_table', 'raw', 'replace', "
-                "'role', 'self_closing', 'single_line', 'skip_blank', "
+                "['attr_pattern', 'content_prefix', 'distribute', 'item_of', "
+                "'line_item', 'own_template', 'pattern', 'pipe_table', 'raw', "
+                "'replace', 'role', 'self_closing', 'single_line', 'skip_blank', "
                 "'sub_pattern', 'sub_replace', 'template', 'template_block', "
                 "'template_inline', 'template_item', 'template_no_attr', "
                 "'template_with_attr', 'variants']",

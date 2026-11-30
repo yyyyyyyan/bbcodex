@@ -290,6 +290,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `distribute` | bool | Apply the template to each line of the content separately, since every line becomes its own paragraph in the output. Whitespace at the start or end of the content, or of a line, moves outside the template as one space. `**` does not open or close next to whitespace. This holds for every `distribute` template, with or without delimiters, and not for a `raw` tag or one with `content_prefix`. A code fence and what it holds, a callout title, a block HTML tag and a rule are left as they are. A quote or list marker stays at the start of its line, so `[b]` around a quote or a code block marks up only the text |
 | `skip_blank` | bool | Render the content alone, without the template, when it is empty or only whitespace. Bold, italic, underline, strikethrough, subscript, superscript and highlight set it in every built-in preset, so `[b][/b]` renders nothing, not `****`, which is a thematic break |
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
+| `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
 | `item_of` | string | The tag that holds this one as an item, as `list` holds `*`. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. |
 | An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |  |  |
@@ -298,7 +299,29 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The value is matched as written, without its edge whitespace, so `a` and `A` are two variants. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of` and `line_item` apply. The preset sets the other options for the role.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item` and `attr_pattern` apply. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern`.
+
+#### Pick a part of the attribute
+
+Some forums pack several values into one attribute, as in `[quote=bob|123]`, where `123` is the post. `attr_pattern` is a regular expression that is matched at the start of the attribute's first value, the one that `{attr.0}` writes. Group 1 replaces the attribute, so a template, or the role of a preset, sees only that part. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute does not match, or matches with an empty group 1, keeps its attribute, and a tag that no template renders keeps it too, so `[q=bob|123]` stays as written in the output of an unknown tag. The pattern never sees the quotes around the first value or a named pair after it: for `[quote="bob|123" title=t]` it sees `bob|123`. An attribute with only named pairs, such as `[quote=a=b]`, is matched as written, without quotes that wrap it whole.
+
+A regex tag may not set `attr_pattern`, and neither may a template tag that never uses `{attr}`: bbcodex raises `ValueError` for both.
+
+```python
+from bbcodex import BBCode, TagDef
+
+quote = TagDef(role="quote", attr_pattern=r"""["']?([^"'|]++)""")
+bb = BBCode(extra_tags={"quote": quote})
+print(bb.convert("[quote=bob|123]hi[/quote]"))
+```
+
+```text
+**bob:**
+
+> hi
+```
+
+`validate()` and `fix()` don't read the attribute, so they report and keep it as written. Write the pattern to take time linear in the length of the attribute: bbcodex matches it once for each tag.
 
 ### Lists
 

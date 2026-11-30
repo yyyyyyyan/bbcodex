@@ -38,6 +38,7 @@ transform_module = sys.modules["bbcodex.transform"]
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from pathlib import Path
 
     from bbcodex.ast import Node
     from bbcodex.transform import UnknownTagStrategy
@@ -2405,6 +2406,238 @@ class TestTagDefModes:
     def test_regex_fields_alone_are_accepted(self) -> None:
         """Accept a regex-mode definition with its parsing flags."""
         assert TagDef(pattern="x", replace="y", self_closing=True).pattern == "x"
+
+
+class TestAttrPattern:
+    """Test ``attr_pattern``, which picks the part of an attribute that renders."""
+
+    _QUOTE = TagDef(role="quote", attr_pattern=r"""["']?([^"'|]++)""")
+
+    @pytest.mark.parametrize(
+        ("attr", "expected"),
+        [
+            pytest.param("bob|123", "bob", id="group-one"),
+            pytest.param('"a b|1"', "a b", id="double-quoted"),
+            pytest.param("'a b|1'", "a b", id="single-quoted"),
+            pytest.param("bob", "bob", id="no-separator"),
+            pytest.param("|1", "|1", id="no-match-keeps-the-attribute"),
+        ],
+    )
+    def test_group_one_replaces_the_attribute(self, attr: str, expected: str) -> None:
+        """Show group 1 of the pattern where the template writes ``{attr}``."""
+        tags = {"q": TagDef(template="<{attr}>", attr_pattern=r"""["']?([^"'|]++)""")}
+        nodes = (TagNode("q", attr, (TextNode("x", 0),), position=0),)
+        assert transform(nodes, tags, escape=False) == f"<{expected}>"
+
+    @pytest.mark.parametrize(
+        "attr",
+        [
+            pytest.param('"a b|1"', id="double-quoted"),
+            pytest.param("'a b|1'", id="single-quoted"),
+            pytest.param(' "a b|1" ', id="spaces-around-the-quotes"),
+        ],
+    )
+    def test_the_pattern_is_matched_after_the_quotes_are_stripped(
+        self, attr: str
+    ) -> None:
+        """Match the value inside the quotes that wrap the whole attribute."""
+        tags = {"q": TagDef(template="<{attr}>", attr_pattern=r"([^|]+)")}
+        nodes = (TagNode("q", attr, (TextNode("x", 0),), position=0),)
+        assert transform(nodes, tags, escape=False) == "<a b>"
+
+    @pytest.mark.parametrize(
+        ("attr", "expected"),
+        [
+            pytest.param('"a|b" t=1', "a", id="quoted-value-and-a-named-pair"),
+            pytest.param("a|b t=1", "a", id="plain-value-and-a-named-pair"),
+            pytest.param("t=1 'a|b'", "a", id="named-pair-first"),
+            pytest.param("k=a|b", "k=a", id="only-a-named-pair"),
+        ],
+    )
+    def test_the_pattern_sees_the_first_value(self, attr: str, expected: str) -> None:
+        """Match the value that ``{attr.0}`` writes, not its quotes or a pair."""
+        tags = {"q": TagDef(template="<{attr}>", attr_pattern=r"([^|]*)")}
+        nodes = (TagNode("q", attr, (TextNode("x", 0),), position=0),)
+        assert transform(nodes, tags, escape=False) == f"<{expected}>"
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[ol=a|b][li]x[/ol]", "a:\n\n- x", id="container"),
+            pytest.param("[box][it=c|d]z[/box]", "[c] z", id="item"),
+        ],
+    )
+    def test_the_pattern_applies_to_containers_and_items(
+        self, source: str, expected: str
+    ) -> None:
+        """Pick the part of the attribute for a tag that holds items, or is one."""
+        tags = {
+            "ol": TagDef(
+                template="{attr}:\n{content}",
+                template_item="- {content}",
+                attr_pattern=r"([^|]*)",
+            ),
+            "li": TagDef(template="{content}", item_of="ol"),
+            "box": TagDef(template="{content}"),
+            "it": TagDef(
+                template="[{attr}] {content}",
+                item_of="box",
+                own_template=True,
+                attr_pattern=r"([^|]*)",
+            ),
+        }
+        assert BBCode(extra_tags=tags).convert(source) == expected
+
+    def test_a_quote_does_not_leak_into_a_url(self) -> None:
+        """Write ``a.com`` as the link, not ``%22a.com``, with a second attribute."""
+        tags = {
+            "u": TagDef(
+                template_with_attr="[{content}]({attr|url})",
+                template="{content}",
+                attr_pattern=r"([^|]*)",
+            )
+        }
+        nodes = (
+            TagNode("u", '"a.com|label" title=t', (TextNode("x", 0),), position=0),
+        )
+        assert transform(nodes, tags, escape=False) == "[x](a.com)"
+
+    def test_the_pattern_is_matched_at_the_start(self) -> None:
+        """Ignore a match that is not at the start of the attribute."""
+        tags = {"q": TagDef(template="<{attr}>", attr_pattern=r"(\d+)")}
+        nodes = (TagNode("q", "a1", (TextNode("x", 0),), position=0),)
+        assert transform(nodes, tags, escape=False) == "<a1>"
+
+    def test_the_pattern_ignores_case_and_matches_line_breaks(self) -> None:
+        """Match as a regex tag's pattern does: any case, and ``.`` takes a newline."""
+        tags = {"q": TagDef(template="<{attr}>", attr_pattern=r"(.+?), post: \d+")}
+        nodes = (TagNode("q", "A\nB, POST: 12", (TextNode("x", 0),), position=0),)
+        assert transform(nodes, tags, escape=False) == "<A B>"
+
+    def test_a_tag_without_an_attribute_is_unchanged(self) -> None:
+        """Choose the no-attribute template when there is no attribute."""
+        tags = {
+            "q": TagDef(
+                template_no_attr="none",
+                template_with_attr="<{attr}>",
+                attr_pattern=r"(.*)",
+            )
+        }
+        nodes = (TagNode("q", None, (TextNode("x", 0),), position=0),)
+        assert transform(nodes, tags, escape=False) == "none"
+
+    def test_a_tag_without_a_template_keeps_the_attribute_as_written(self) -> None:
+        """Write the whole attribute back when no template renders the tag."""
+        bb = BBCode(
+            extra_tags={
+                "q": TagDef(
+                    template_block="<{attr}>\n{content}", attr_pattern=r"([^|]*+)"
+                )
+            }
+        )
+        assert bb.convert("a [q=bob|123]hi[/q] b") == r"a \[q=bob|123\]hi\[/q\] b"
+
+    def test_a_role_keeps_the_tags_pattern_when_the_preset_binds_it(self) -> None:
+        """Bind a role to a tag that has its own pattern, and use the pattern."""
+        bb = BBCode(extra_tags={"quote": self._QUOTE})
+        assert bb.convert("[quote=bob|123]hi[/quote]") == "**bob:**\n\n> hi"
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_every_preset_sees_the_picked_part(self, preset: str) -> None:
+        """Pass the picked part to the quote role of each built-in preset."""
+        bb = BBCode(preset=preset, extra_tags={"quote": self._QUOTE})
+        assert bb.convert("[quote=bob|123]hi[/quote]") == "**bob:**\n\n> hi"
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(attr_pattern="("),
+                ValueError,
+                "not a regular expression",
+                id="bad",
+            ),
+            pytest.param(
+                lambda: TagDef(attr_pattern=r"\d+"),
+                ValueError,
+                "has no group",
+                id="no-group",
+            ),
+            pytest.param(
+                lambda: TagDef(attr_pattern=cast("Any", 3)),
+                TypeError,
+                "must be a string, got int",
+                id="not-a-string",
+            ),
+            pytest.param(
+                lambda: TagDef(role="bold", template="x", attr_pattern="(a)"),
+                ValueError,
+                "also sets",
+                id="role-and-template",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="x", replace="y", attr_pattern="(a)"),
+                ValueError,
+                "does nothing in regex mode",
+                id="regex-mode",
+            ),
+            pytest.param(
+                lambda: TagDef(template="**{content}**", attr_pattern="(a)"),
+                ValueError,
+                "no template uses",
+                id="template-without-attr",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject a pattern that is no regex, has no group, or sits on the wrong tag."""
+        with pytest.raises(error, match=message):
+            make()
+
+    def test_a_profile_can_set_it_on_a_role_tag(self, tmp_path: Path) -> None:
+        """Read ``attr_pattern`` from a profile table that names a role."""
+        (tmp_path / "forum.toml").write_text(
+            'layers = ["common"]\n[tags.quote]\nrole = "quote"\n'
+            "attr_pattern = '([^|]*+)'\n",
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", profile_dirs=[tmp_path])
+        assert bb.convert("[quote=bob|1]hi[/quote]") == "**bob:**\n\n> hi"
+
+    @pytest.mark.parametrize(
+        ("table", "error", "message"),
+        [
+            pytest.param(
+                'role = "quote"\nattr_pattern = "("',
+                ValueError,
+                r"^Tag 'quote': TagDef attr_pattern '\(' is not a regular",
+                id="role-bad-regex",
+            ),
+            pytest.param(
+                'role = "quote"\nattr_pattern = 3',
+                TypeError,
+                r"^Tag 'quote': TagDef attr_pattern must be a string, got int",
+                id="role-not-a-string",
+            ),
+            pytest.param(
+                'template = "{attr}"\nattr_pattern = 3',
+                TypeError,
+                r"^Tag 'quote': TagDef attr_pattern must be a string, got int",
+                id="template-not-a-string",
+            ),
+        ],
+    )
+    def test_a_profile_error_names_the_tag(
+        self, tmp_path: Path, table: str, error: type[Exception], message: str
+    ) -> None:
+        """Name the tag in the error for a bad ``attr_pattern`` in a profile."""
+        (tmp_path / "forum.toml").write_text(
+            f"[tags.quote]\n{table}\n", encoding="utf-8"
+        )
+        with pytest.raises(error, match=message):
+            BBCode(profile="forum", profile_dirs=[tmp_path])
 
 
 class TestTextPlaceholder:

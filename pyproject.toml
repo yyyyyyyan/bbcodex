@@ -63,6 +63,8 @@ packages = ["bbcodex"]
 fix = true
 show-fixes = true
 target-version = "py312"
+extend-exclude = ["tests/fixtures"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = [
