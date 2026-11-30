@@ -7,6 +7,8 @@
 
 bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It is a Python library with no runtime dependencies, and a command-line tool.
 
+bbcodex is for moving posts from a forum or tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian. To show BBCode as HTML on a web page, use the [`bbcode`](https://pypi.org/project/bbcode/) package.
+
 ## Install
 
 ```bash
@@ -37,6 +39,20 @@ print(bb.convert("Use 2*3*4, not <b>, and [b]bold[/b]."))
 
 ```text
 Use 2\*3\*4, not &lt;b>, and **bold**.
+```
+
+Each line break between lines of text becomes a paragraph break, because Markdown would join the lines that a forum shows one under another. Code and quotes keep their lines:
+
+```python
+print(bb.convert("Alice Smith\n12 High Street\nLondon"))
+```
+
+```text
+Alice Smith
+
+12 High Street
+
+London
 ```
 
 ## Markdown output

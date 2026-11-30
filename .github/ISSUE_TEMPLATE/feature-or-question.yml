@@ -1,0 +1,16 @@
+name: Feature request or question
+description: Ask for a change to bbcodex, or ask how to do something with it.
+labels: [question]
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: What you want to do
+      description: The goal, and what bbcodex does now. Include the input and the output when there are any.
+    validations:
+      required: true
+  - type: textarea
+    id: tried
+    attributes:
+      label: What you tried
+      description: The code or the command, and the page of the documentation you read.

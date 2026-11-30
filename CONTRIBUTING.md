@@ -4,7 +4,7 @@ bbcodex takes changes as pull requests against `main`. Run `make check` before y
 
 ## Development setup
 
-bbcodex uses [uv](https://docs.astral.sh/uv/) for dependencies and tools.
+bbcodex uses [uv](https://docs.astral.sh/uv/) for dependencies and tools. The checks need Linux or macOS, `make` and `bash`.
 
 1. Clone the repository:
 
@@ -29,6 +29,8 @@ bbcodex uses [uv](https://docs.astral.sh/uv/) for dependencies and tools.
 
 4. Optional: with [direnv](https://direnv.net/), run `direnv allow` in each checkout or worktree, and again after `.envrc` changes. That puts `.venv/bin` on your `PATH` inside the repository. The committed `.envrc` sets only `VIRTUAL_ENV` and `PATH`, and only once `.venv` exists. It installs nothing, so run step 2 yourself.
 
+The `docs-lint` hook checks the documentation with [Vale](https://vale.sh/). The first time the hook runs, `scripts/install_vale.sh` downloads Vale 3.28.1 from the [Vale releases on GitHub](https://github.com/vale-cli/vale/releases/tag/v3.28.1). The hook runs on `make check`, on `make docs-lint`, and on a commit that changes a Markdown file. The archive is 12 MB, and the program is 28 MB in `.vale/bin/`. The script checks the archive's SHA-256 before it installs the program.
+
 ## Running checks
 
 Each check has a `Makefile` target:
@@ -45,6 +47,12 @@ make secrets    # gitleaks over the whole history, as CI runs it
 make docs       # mkdocs build --strict
 make docs-lint  # Vale and rumdl on the pages in DOCS_LINT_PATHS
 make docs-fmt   # rumdl fmt on the same pages
+```
+
+For a change that touches no documentation, skip the two documentation hooks, as CI's hook run does:
+
+```bash
+SKIP=docs-lint,docs-fmt make check
 ```
 
 The targets run `uv run --locked`, so they fail when `uv.lock` is out of date with `pyproject.toml`, rather than rewrite it. Change dependencies with `uv add` or `uv remove`, or edit `pyproject.toml` and run `uv lock`, and commit the updated `uv.lock`.
@@ -73,6 +81,17 @@ refactor: simplify profile layer resolution
 test: add edge cases for validator
 docs: update CLI reference
 ```
+
+## Changing a profile
+
+Most changes to a profile add one tag to a built-in profile, or fix one.
+
+1. Add or change the tag definition in `bbcodex/builtins/profiles/<profile>.toml`. Map the tag to a [role](https://yyyyyyyan.github.io/bbcodex/guide/presets/#roles) when one describes it, and give it a `template` only when none does.
+2. Add `tests/fixtures/<profile>/<name>.bbcode`, with the smallest post that shows the tag. Step 5 writes the `.md` file that goes with it.
+3. For a new tag, add a line that uses it to `tests/fixtures/<profile>/matrix.bbcode`, so that every preset renders it.
+4. For a tag with `raw = true`, add the Markdown of `[<tag>][b]x` to `_UNCLOSED_RAW_MARKDOWN` in `tests/test_e2e.py`. Without that entry, the tests fail with a `KeyError` that names the tag.
+5. Run `UPDATE_GOLDENS=1 uv run pytest tests/test_e2e.py -k <profile>`. It writes the new `.md` files, rewrites the ones whose output changed, and fails once for each file it writes. Read each file before you commit it, then run the tests again without the flag. A change to a profile that others build on, such as `common` or `gazelle`, changes them too, so leave out `-k` for it.
+6. Run `make check`.
 
 ## Adding a profile
 

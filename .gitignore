@@ -39,6 +39,3 @@ CLAUDE.md
 
 # Vale binary installed by scripts/install_vale.sh
 .vale/bin/
-
-# Re-include over a global gitignore
-!/AGENTS.md
