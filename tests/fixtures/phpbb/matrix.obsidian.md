@@ -17,25 +17,9 @@
 
 ==highlighted==
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |
 
 > [!note]
 > Take note of this.
@@ -62,22 +46,6 @@ fonted
 
 `inline_code`
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |

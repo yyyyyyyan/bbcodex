@@ -16,9 +16,9 @@ mail
 
 highlighted
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |
 
 > **Note:**
 > Take note of this.
@@ -45,6 +45,6 @@ subscript
 
 `inline_code`
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |

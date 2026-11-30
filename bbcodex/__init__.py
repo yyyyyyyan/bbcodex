@@ -225,10 +225,11 @@ class BBCode:
     BBCode, and fixing malformed BBCode. Supports profile-based
     configuration and programmatic tag definitions.
 
-    All configuration is provided at construction time. Use ``with_tags()``
-    to derive a new instance with additional or overridden tags --- the
-    original instance is never mutated. Every parameter after ``preset``
-    is keyword-only.
+    All configuration is provided at construction time. ``with_tags()``
+    derives a new instance with additional or overridden tags, and leaves
+    the original instance unchanged. Every parameter after ``preset`` is
+    keyword-only. The [limits][] page lists what ``convert``, ``validate``
+    and ``fix`` can't do.
 
     :param profile: Profile name to load (default: ``"common"``, used only
         when this is ``None``). A name that is not a plain name, such as an
@@ -311,11 +312,18 @@ class BBCode:
         names overlap, the new definitions win. The original instance
         is never mutated.
 
-        Tag names that are not valid Python identifiers (e.g. ``*``,
-        ``#``) can be passed via the ``tags`` dict. When both ``tags``
+        Tag names that are not valid Python identifiers, such as ``*``
+        and ``#``, can be passed via the ``tags`` dict. When both ``tags``
         and keyword arguments are provided, keyword arguments take
         precedence on name collisions. Role-mode definitions are bound
         to this instance's preset; an undefined role raises ``ValueError``.
+
+        ```python
+        >>> bb = BBCode().with_tags(kbd=TagDef(template="<kbd>{content}</kbd>"))
+        >>> bb.convert("Press [kbd]C[/kbd].")
+        'Press <kbd>C</kbd>.'
+
+        ```
 
         :param tags: Tag definitions to add or override (accepts any
             tag name, including non-identifier names like ``*``).
@@ -334,35 +342,25 @@ class BBCode:
 
         Apply regex pre-processing passes, parse the text into an AST,
         and transform the AST into Markdown using the configured tag
-        definitions.
-
-        With ``escape``, plain text is escaped where the preset's Markdown
-        would read it as syntax, and the Unicode noncharacters U+FDD0 to
-        U+FDD5, which mark text during the conversion, are removed from
-        the input.
-
-        Nesting is capped at 100 levels (``MAX_NESTING_DEPTH`` in
-        ``bbcodex.parser``). An opening tag nested deeper, and the closing
-        tag that matches it, appear in the output as written; they are
-        text, so ``unknown_tags`` does not apply to them. The cap bounds
-        how much work and output deep nesting can cause.
-
-        The final newline of the text is kept, unless it is the content of a
-        raw tag that is never closed: there it is part of the content.
+        definitions. With ``escape``, plain text is escaped where the
+        preset's Markdown would read it as syntax.
 
         A closing tag that ends the tags opened inside it opens them again
         after it, as ``fix()`` does, so ``[b][i]x[/b]y[/i]`` renders ``y``
         in italics too. With ``unknown_tags="passthrough"``, a tag that the
         profile does not define is text, written as it is.
 
-        The output is limited to ``max_output_ratio`` characters per input
-        character, and never to fewer than ``MIN_OUTPUT_LIMIT``. The limit
-        is checked while the tags render, before each tag builds its
-        output, so input that would pass it fails early.
+        ```python
+        >>> BBCode().convert("[b]Hello[/b] [i]world[/i]")
+        '**Hello** *world*'
+
+        ```
 
         :param text: The BBCode source text.
         :returns: The converted Markdown text.
-        :raises OutputTooLargeError: If the output would pass the limit.
+        :raises OutputTooLargeError: If the output would pass
+            ``max_output_ratio`` characters per input character, or
+            ``MIN_OUTPUT_LIMIT`` characters when that is more.
         """
         escape = self._config.escape
         text = _LINE_ENDING_RE.sub("\n", text)
@@ -397,7 +395,9 @@ class BBCode:
             escape=escape,
         )
         markdown = normalize_block_spacing(
-            result, trailing_newline=had_trailing_newline
+            result,
+            trailing_newline=had_trailing_newline,
+            tables="tables" in self._config.syntax,
         )
         if len(markdown) > limit:
             raise OutputTooLargeError(limit)
@@ -406,21 +406,15 @@ class BBCode:
     def validate(self, text: str) -> list[ValidationIssue]:
         """Validate BBCode text and return a list of issues.
 
-        Check for structural issues (unclosed tags, mismatched nesting)
-        and optionally unknown tags. Nesting past 100 levels is reported
-        at the first tag past the cap, and again only after the nesting
-        has dropped below it; see ``convert()``.
-
-        The text that a regex-mode tag matches, such as ``[list]...[/list]``,
-        is not checked, since ``convert()`` rewrites it into Markdown. A tag
-        that opens inside such a stretch and closes outside it, or the
-        reverse, is not paired, so ``[list][b][/list][/b]`` has an orphan
-        closing tag here although ``convert()`` renders it as bold. Every
+        Check for structural issues, such as unclosed and misnested tags,
+        and for unknown tags when ``unknown_tags`` is ``"error"``. Every
         position is an offset into ``text``.
 
-        A text that holds every character from U+E000 up, which takes over a
-        million distinct characters, leaves none to hide a regex tag's match,
-        and raises ``BBCodexError``.
+        ```python
+        >>> BBCode().validate("[b]bold")
+        [ValidationIssue(tag='b', message='Unclosed tag', position=0)]
+
+        ```
 
         :param text: The BBCode source text.
         :returns: A list of validation issues sorted by position.
@@ -451,24 +445,14 @@ class BBCode:
         closed where its enclosing tag ends and opened again after it, so
         ``[b][i]x[/b][/i]`` becomes ``[b][i]x[/i][/b]``. A closing tag that
         matches no opening tag is kept as text. Closing tags go before the
-        whitespace that ends the text. Tags nested past 100 levels are kept
-        as written, and any of them left unclosed get a closing tag; see
-        ``convert()``.
+        whitespace that ends the text. The result is BBCode, and fixing
+        changes nothing that ``convert()`` renders, within the [limits][].
 
-        Below that nesting depth, and for a profile without regex tags,
-        fixing changes nothing that ``convert()`` renders:
-        ``convert(text) == convert(fix(text))``. ``fix()`` applies the regex
-        tags first, which can leave a newline that ``convert()`` would not
-        keep, and with ``unknown_tags="strip"`` it closes a tag that exists
-        only as a regex pattern, which completes the pattern.
+        ```python
+        >>> BBCode().fix("[b][i]x[/b][/i]")
+        '[b][i]x[/i][/b]'
 
-        The result is BBCode. The text that a regex-mode tag matches, such
-        as ``[list]...[/list]`` or ``[[Page]]``, is kept as written, and its
-        tags are not closed or reopened, since ``convert()`` rewrites it
-        into Markdown.
-
-        Like ``validate()``, it raises ``BBCodexError`` for a text that holds
-        every character from U+E000 up.
+        ```
 
         :param text: The BBCode source text.
         :returns: The fixed BBCode text.
@@ -500,6 +484,12 @@ class BBCode:
         preset's rendering for its role. Regex-mode definitions are left
         out: they match text by their pattern, and their names, such as
         ``list_unordered``, are not tags a post can contain.
+
+        ```python
+        >>> BBCode().tags["b"].template
+        '**{content}**'
+
+        ```
         """
         return MappingProxyType(
             {

@@ -55,6 +55,7 @@ nav:
       - Configuration: guide/configuration.md
   - CLI reference: cli.md
   - API reference: api.md
+  - Limits: limits.md
   - Contributing:
       - Contributor guide: contributing.md
       - Release bbcodex: releasing.md

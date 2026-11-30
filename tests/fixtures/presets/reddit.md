@@ -16,9 +16,9 @@ mail
 
 highlighted
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |
 
 > **Note:**
 > Take note of this.
@@ -104,11 +104,28 @@ more text
 
 - two
 
-**Head**
+| Head |
+| --- |
+| **bold** and [link](http://example.com) |
 
-**bold** and [link](http://example.com)
+| indented | Tabbed **x** |
+| --- | --- |
 
-   indented 	Tabbed **x**
+| File | Size |  |
+| --- | --- | --- |
+| a\|b [l\|k](https://x.test/a\|b) |  |  |
+| c | d | e |
+
+block > q
+
+| a |
+| --- |
+| b |
+| --- |
+
+| after a table
+
+--- c
 
 **spaced** x
 
@@ -177,9 +194,12 @@ y
 
 tail
 
-text c
+text
 
- more
+| c |
+| --- |
+
+more
 
 [first line second line](http://example.com)
 

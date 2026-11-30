@@ -16,9 +16,9 @@ mail
 
 highlighted
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |
 
 > **Note:**
 > Take note of this.
@@ -41,6 +41,6 @@ centered
 
 [YouTube](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |

@@ -14,6 +14,7 @@ _FENCE_OPENER_RE = re.compile(
 _LIST_PREFIX_RE = re.compile(rf"^{LIST_MARKER_PATTERN}")
 _BLOCKQUOTE_RE = re.compile(r"^>( |$)")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
+_TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 
 # CommonMark allows up to 3 spaces of indentation before a closing fence.
 _MAX_FENCE_INDENT = 3
@@ -86,6 +87,24 @@ def _ensure_blank_before(
     return _append_blank(result, blank_count)
 
 
+def _continues_table(
+    row: str, result: list[str], blank_count: int, *, in_table: bool
+) -> bool:
+    """Tell whether a line is the next row of a pipe table, with no blank line first.
+
+    A table starts at a delimiter row right after a line that starts with
+    ``|``, inside a list item too, and goes on while its lines start with
+    ``|``. A blank line ends it.
+    """
+    stripped = row.lstrip()
+    if blank_count or not result or not stripped.startswith("|"):
+        return False
+    previous = _LIST_PREFIX_RE.sub("", result[-1].lstrip())
+    return previous.startswith("|") and (
+        in_table or bool(_TABLE_DELIMITER_RE.fullmatch(stripped))
+    )
+
+
 def _is_code_span(opener: re.Match[str], line: str) -> bool:
     """Report whether a line that starts with backticks opens a code span.
 
@@ -135,6 +154,7 @@ def normalize_block_spacing(
     text: str,
     *,
     trailing_newline: bool = False,
+    tables: bool = False,
 ) -> str:
     """Normalize blank lines around block-level Markdown elements.
 
@@ -146,6 +166,8 @@ def normalize_block_spacing(
 
     :param text: The raw Markdown text.
     :param trailing_newline: Whether to preserve a trailing newline.
+    :param tables: Whether the flavor has pipe tables, whose rows stay
+        together from the header row on.
     :returns: The normalized Markdown text.
     """
     lines = text.split("\n")
@@ -153,6 +175,7 @@ def normalize_block_spacing(
     fence_marker = ""
     fence_indent = 0
     blank_count = 0
+    in_table = False
 
     for index, line in enumerate(lines):
         if fence_marker:
@@ -167,8 +190,15 @@ def normalize_block_spacing(
                     blank_count = _append_blank(result, blank_count)
             continue
 
+        row = line.rstrip()
+        in_table = tables and _continues_table(
+            row, result, blank_count, in_table=in_table
+        )
+        if in_table:
+            result.append(row)
+            continue
         blank_count, fence_marker, fence_indent = _process_line(
-            line.rstrip(), result, blank_count
+            row, result, blank_count
         )
 
     while result and result[-1] == "":

@@ -24,22 +24,6 @@ fonted
 preformatted
 ```
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |

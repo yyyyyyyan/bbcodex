@@ -279,7 +279,9 @@ class TestRedditPreset:
                 id="email-without-attr",
             ),
             pytest.param(
-                "[table][tr][td]cell[/td][/tr][/table]", "cell", id="table-degrades"
+                "[table][tr][td]cell[/td][/tr][/table]",
+                "| cell |\n| --- |",
+                id="pipe-table",
             ),
             pytest.param("[th]Header[/th]", "**Header**", id="th-bold"),
             pytest.param("[s]text[/s]", "~~text~~", id="strikethrough"),
@@ -989,6 +991,30 @@ class TestDeepNesting:
             pytest.param(
                 lambda n: "[color][/color]" * n, 1_500, 12_000, id="empty-siblings"
             ),
+            pytest.param(
+                lambda n: "[table][tr][td]x[/td][/tr][/table]\n" * n,
+                500,
+                4_000,
+                id="many-tables",
+            ),
+            pytest.param(
+                lambda n: "[table][tr]" + "[td]x|y[/td]" * n + "[/tr][/table]",
+                1_000,
+                8_000,
+                id="wide-table",
+            ),
+            pytest.param(
+                lambda n: "[table][tr][td]" + "[b]x[/b]" * n + "[/td][/tr][/table]",
+                1_000,
+                8_000,
+                id="inline-cell",
+            ),
+            pytest.param(
+                lambda n: "[table][tr][td]" * n + "x" + "[/td][/tr][/table]" * n,
+                500,
+                4_000,
+                id="nested-tables",
+            ),
         ],
     )
     def test_time_is_linear(
@@ -1620,3 +1646,120 @@ class TestRegexTagsInValidateAndFix:
             .startswith((f"[{issue.tag}", f"[/{issue.tag}"))
         ]
         assert misplaced == []
+
+
+class TestPipeTables:
+    """Write a table whose cells each hold one line as a pipe table."""
+
+    _TABLE = (
+        "[table]\n[tr][th]Name[/th][th]Size[/th][/tr]\n"
+        "[tr][td]foo.zip[/td][td][b]12[/b] MB[/td][/tr]\n[/table]"
+    )
+
+    @pytest.mark.parametrize("preset", ["gfm", "github", "obsidian", "reddit"])
+    def test_writes_a_pipe_table(self, preset: str) -> None:
+        """Write the first row as the header, then the delimiter row."""
+        assert BBCode(preset=preset).convert(self._TABLE) == (
+            "| Name | Size |\n| --- | --- |\n| foo.zip | **12** MB |"
+        )
+
+    def test_commonmark_writes_html(self) -> None:
+        """Keep the HTML table on a flavor without pipe tables."""
+        assert BBCode(preset="commonmark").convert(self._TABLE).startswith("<table>")
+
+    def test_pads_short_rows(self) -> None:
+        """Give every row the cells of the widest row, which the header needs."""
+        source = "[table][tr][td]a[/td][/tr][tr][td]b[/td][td]c[/td][/tr][/table]"
+        assert BBCode().convert(source) == "| a |  |\n| --- | --- |\n| b | c |"
+
+    @pytest.mark.parametrize(
+        ("cell", "expected"),
+        [
+            pytest.param("a|b", "a\\|b", id="text"),
+            pytest.param("[c]a|b[/c]", "`a\\|b`", id="code-span"),
+            pytest.param(
+                "[url=https://x.test/a|b]l|k[/url]",
+                "[l\\|k](https://x.test/a\\|b)",
+                id="link",
+            ),
+        ],
+    )
+    def test_escapes_pipes_in_cells(self, cell: str, expected: str) -> None:
+        """Escape each ``|`` of a cell, which would end the cell even in code."""
+        bb = BBCode().with_tags(c=TagDef(template="`{content}`"))
+        source = f"[table][tr][td]{cell}[/td][/tr][/table]"
+        assert bb.convert(source) == f"| {expected} |\n| --- |"
+
+    def test_escapes_pipes_without_escaping(self) -> None:
+        """Escape a cell's ``|`` when plain text is not escaped, too."""
+        source = "[table][tr][td]a|*b*[/td][/tr][/table]"
+        assert BBCode(escape=False).convert(source) == "| a\\|*b* |\n| --- |"
+
+    def test_keeps_a_delimiter_shaped_row_in_the_table(self) -> None:
+        """Keep a body row that reads like a delimiter row in its table."""
+        source = (
+            "[table][tr][td]a[/td][/tr][tr][td]b[/td][/tr][tr][td]---[/td][/tr][/table]"
+        )
+        assert BBCode().convert(source) == "| a |\n| --- |\n| b |\n| --- |"
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[table][tr][td]a[/td][/tr][/table]\n| x |",
+                "| a |\n| --- |\n\n| x |",
+                id="pipe-line",
+            ),
+            pytest.param(
+                "[quote][table][tr][td]a[/td][/tr][/table]\ny[/quote]",
+                "> | a |\n> | --- |\n>\n> y",
+                id="in-quote",
+            ),
+        ],
+    )
+    def test_ends_with_a_blank_line(self, source: str, expected: str) -> None:
+        """Put a blank line after the table, so the next line isn't read as a row."""
+        assert BBCode().convert(source) == expected
+
+    def test_separates_adjacent_tables(self) -> None:
+        """Keep two tables on consecutive lines apart, with a blank line."""
+        table = "[table][tr][td]x[/td][/tr][/table]"
+        assert BBCode().convert(f"{table}\n{table}") == (
+            "| x |\n| --- |\n\n| x |\n| --- |"
+        )
+
+    def test_breaks_from_text(self) -> None:
+        """Put a blank line between the table and the text on its line."""
+        source = "before [table][tr][td]x[/td][/tr][/table] after"
+        assert BBCode().convert(source) == "before\n\n| x |\n| --- |\n\nafter"
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param(
+                "[table][tr][td][quote]q[/quote][/td][/tr][/table]", id="block"
+            ),
+            pytest.param("[table][tr][td]a\nb[/td][/tr][/table]", id="line-break"),
+            pytest.param("[table][tr][td][hr][/td][/tr][/table]", id="rule"),
+            pytest.param("[table]x[tr][td]a[/td][/tr][/table]", id="text-in-table"),
+            pytest.param("[table][tr]x[td]a[/td][/tr][/table]", id="text-in-row"),
+            pytest.param("[table][tr][/tr][/table]", id="empty-row"),
+            pytest.param("[table][/table]", id="empty-table"),
+            pytest.param("[table][td]a[/td][/table]", id="cell-without-row"),
+            pytest.param("[b][table][tr][td]a[/td][/tr][/table][/b]", id="in-bold"),
+            pytest.param(
+                "[table][tr][td][table][tr][td]a[/td][/tr][/table][/td][/tr][/table]",
+                id="table-in-cell",
+            ),
+        ],
+    )
+    def test_falls_back_to_html(self, source: str) -> None:
+        """Keep the HTML table when a part of it holds more than inline text."""
+        assert "<table>" in BBCode().convert(source)
+
+    def test_reddit_falls_back_to_text(self) -> None:
+        """Write the text of each row on its own line, with no line break first."""
+        source = (
+            "[table]\n[tr][td]a\nb[/td][td]c[/td][/tr]\n[tr][td]d[/td][/tr]\n[/table]"
+        )
+        assert BBCode(preset="reddit").convert(source) == "a\n\nb c\n\nd"

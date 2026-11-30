@@ -59,3 +59,20 @@ content_prefix = "> "
 template = "> [!caution]\n{content}"
 template_inline = "**{content}**"
 content_prefix = "> "
+
+# A pipe table where every cell holds one line, HTML otherwise
+[roles.table]
+template = "<table>\n{content}</table>"
+pipe_table = "table"
+
+[roles.table_row]
+template = "<tr>\n{content}</tr>\n"
+pipe_table = "row"
+
+[roles.table_cell]
+template = "<td>\n\n{content}\n\n</td>"
+pipe_table = "cell"
+
+[roles.table_header]
+template = "<th>\n\n{content}\n\n</th>"
+pipe_table = "cell"

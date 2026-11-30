@@ -30,22 +30,6 @@ secret
 
 not \[b\]parsed\[/b\]
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |

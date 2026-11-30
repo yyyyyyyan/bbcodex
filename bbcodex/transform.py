@@ -8,7 +8,7 @@ import re
 import sys
 from dataclasses import dataclass, field, fields, replace
 from functools import partial
-from typing import cast, Literal, TYPE_CHECKING
+from typing import cast, get_args, Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.emit import close_tag, open_tag
@@ -41,6 +41,8 @@ from bbcodex.escape import (
     TEXT_OPEN,
     to_verbatim,
     URL_FILTERS,
+    VERBATIM_CLOSE,
+    VERBATIM_OPEN,
 )
 from bbcodex.exceptions import BBCodexError, OutputTooLargeError, UnknownTagError
 from bbcodex.parser import raw_content_spans
@@ -49,6 +51,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Sequence
 
 UnknownTagStrategy = Literal["passthrough", "strip", "error"]
+PipeTablePart = Literal["table", "row", "cell"]
+PIPE_TABLE_PARTS = frozenset(get_args(PipeTablePart))
 
 CONTENT_PLACEHOLDER = "{content}"
 TEXT_PLACEHOLDER = "{text}"
@@ -84,6 +88,15 @@ _NON_MARKER_RE = re.compile(r"[^>+*\-0-9.) \t]")
 _MARKER_SCAN_LIMIT = 256
 _FRAMING_NEWLINE_RE = re.compile(r"\A\r?\n|\r?\n\Z")
 _BLOCK_SEPARATOR = "\n\n"
+_PIPE_DELIMITER_CELL = " --- |"
+_PIPE_EMPTY_CELL = "  |"
+_PIPE_ROW_EDGES = "|\n"
+_ESCAPED_CELL_PIPE_GROWTH = len(TEXT_CLOSE + "\\|" + TEXT_OPEN) - len("|")
+"""How much one ``|`` of a cell grows by when it is escaped inside a text span."""
+_CELL_PIPE_RE = re.compile(
+    f"([{TEXT_OPEN}{VERBATIM_OPEN}])([^{SPAN_MARKS}]*)([{TEXT_CLOSE}{VERBATIM_CLOSE}])"
+    r"|\|"
+)
 _BLOCK_NEXT = 1
 _BREAK_NEXT = 2
 _CONTENT_MARK = "\x00content\x00"
@@ -195,6 +208,11 @@ class TagDef:
         paragraphs. Content that holds a block (a fence, a quote or a list
         item) keeps its lines. The lines are joined before ``template_block``
         and ``distribute`` look for a line break, so those do not apply.
+    :param pipe_table: The part of a pipe table that the tag is:
+        ``"table"``, ``"row"`` or ``"cell"``. A table whose rows hold only
+        cells, each with one line of inline content, renders as a pipe
+        table, with its first row as the header. Any other table renders
+        with its templates.
     :param raw: When ``True``, the tag's content is not parsed as BBCode.
         When the template puts ``{content}`` on its own lines, as a fence
         does, one newline after the opening tag and one before the
@@ -207,8 +225,9 @@ class TagDef:
         if a template field is set together with a regex field, if a
         template uses ``{content}`` more than once, if a ``distribute``
         definition uses ``{text}`` or a line break in a template, if
-        ``content_prefix`` contains a line break, or if a placeholder names
-        an unknown filter or filters ``{content}``.
+        ``content_prefix`` contains a line break, if a placeholder names
+        an unknown filter or filters ``{content}``, or if ``pipe_table`` is
+        not one of its three parts.
     """
 
     template: str | None = None
@@ -228,6 +247,7 @@ class TagDef:
     single_line: bool = False
     raw: bool = False
     role: str | None = None
+    pipe_table: PipeTablePart | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -241,8 +261,9 @@ class TagDef:
             if a template field is set together with a regex field, if a
             template uses ``{content}`` more than once, if a ``distribute``
             definition uses ``{text}`` or a line break in a template, if
-            ``content_prefix`` contains a line break, or if a placeholder
-            names an unknown filter or filters ``{content}``.
+            ``content_prefix`` contains a line break, if a placeholder
+            names an unknown filter or filters ``{content}``, or if
+            ``pipe_table`` is not one of its three parts.
         """
         if self.role is not None:
             conflicting = _role_conflicts(self)
@@ -270,6 +291,12 @@ class TagDef:
             template = getattr(self, name)
             if template is not None:
                 _check_template(name, template, distribute=self.distribute)
+        if self.pipe_table is not None and self.pipe_table not in PIPE_TABLE_PARTS:
+            msg = (
+                f"TagDef pipe_table {self.pipe_table!r} is not one of "
+                f"{sorted(PIPE_TABLE_PARTS)}"
+            )
+            raise ValueError(msg)
         if self.content_prefix is not None and "\n" in self.content_prefix:
             msg = (
                 f"TagDef content_prefix {self.content_prefix!r} contains a "
@@ -1039,7 +1066,11 @@ def transform(
             text = "".join(frame.text_parts)
             budget.used -= len(content)
             parent = stack[-1]
-            result = _render_tag(frame.tag, content, text, walk, parent=parent)
+            result = (
+                _render_pipe_part(frame, content, text, walk, parent=parent)
+                if frame.pipe
+                else _render_tag(frame.tag, content, text, walk, parent=parent)
+            )
             if result is None:
                 rendered = _handle_unknown(
                     frame.tag, content, unknown_tags, mark=walk.mark
@@ -1054,6 +1085,8 @@ def transform(
             budget.add(len(rendered))
             budget.add(parent.add(rendered, text))
         elif isinstance(node, TextNode):
+            if frame.table_part in ("table", "row") and not node.text.strip():
+                continue
             _add_text(frame, node.text, walk)
         else:
             frame.trailing_space.clear()
@@ -1228,6 +1261,11 @@ class _Frame:
     :param trailing_space: One item, or none: the last part ends with a
         space that a tag moved out of its content. Text that starts with a
         space or a tab drops it, so the two don't make a double space.
+    :param table_part: The ``pipe_table`` part of ``tag``. The blank text
+        between the rows of a table, and between the cells of a row, is
+        dropped.
+    :param pipe: Whether ``tag`` renders as part of a pipe table.
+    :param columns: For a pipe table, the number of cells in each row.
     """
 
     children: Iterator[Node]
@@ -1238,6 +1276,9 @@ class _Frame:
     after_block: list[int] = field(default_factory=list)
     block_indent: list[str] = field(default_factory=list)
     trailing_space: list[bool] = field(default_factory=list)
+    table_part: PipeTablePart | None = None
+    pipe: bool = False
+    columns: list[int] = field(default_factory=list)
 
     def break_before(self, piece: str) -> tuple[str, str]:
         """Split a part that follows a block into itself and the break before it.
@@ -1292,12 +1333,97 @@ def _holds_blocks(tag_def: TagDef) -> bool:
 
 
 def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Frame:
-    """Open the frame of a tag's children, inside ``parent``."""
+    """Open the frame of a tag's children, inside ``parent``.
+
+    The rows of a pipe table, and the cells of its rows, are pipe table
+    parts too. A table is one when markup that holds no block, such as
+    bold, is not around it, and ``_is_pipe_table`` accepts it.
+    """
     tag_def = tags.get(node.name)
     inline_only = parent.inline_only or (
         tag_def is not None and not _holds_blocks(tag_def)
     )
-    return _Frame(iter(node.children), [], [], node, inline_only)
+    table_part = None if tag_def is None else tag_def.pipe_table
+    pipe = (parent.pipe and parent.table_part != "cell") or (
+        table_part == "table" and not parent.inline_only and _is_pipe_table(node, tags)
+    )
+    return _Frame(
+        iter(node.children),
+        [],
+        [],
+        node,
+        inline_only,
+        table_part=table_part,
+        pipe=pipe,
+    )
+
+
+def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
+    """Tell whether a table is rows of cells that each hold one line of inline content.
+
+    The search stops at the first line break, and at the first tag that
+    can render as a block or is part of a table, so a table nested in a
+    cell is not read. Each node is read for one table at most.
+    """
+    rows = _table_children(table, tags, "row")
+    pending: list[Node] = []
+    for row in rows:
+        cells = _table_children(row, tags, "cell")
+        if not cells:
+            return False
+        for cell in cells:
+            pending.extend(cell.children)
+    while pending:
+        node = pending.pop()
+        if isinstance(node, TextNode):
+            if "\n" in node.text:
+                return False
+            continue
+        tag_def = tags.get(node.name)
+        if tag_def is not None and (
+            tag_def.pipe_table is not None or _renders_as_block(tag_def)
+        ):
+            return False
+        pending.extend(node.children)
+    return bool(rows)
+
+
+def _renders_as_block(tag_def: TagDef) -> bool:
+    """Tell whether a tag can render as a block, such as a quote, a fence or a rule.
+
+    A template that starts with a code fence, a rule, or a ``<table>`` or
+    ``<details>`` tag is a block on a line of its own, though it holds no
+    line break.
+    """
+    templates = (
+        tag_def.template,
+        tag_def.template_no_attr,
+        tag_def.template_with_attr,
+        tag_def.template_block,
+        tag_def.template_inline,
+    )
+    return _holds_blocks(tag_def) or any(
+        _BLOCK_TEMPLATE_RE.match(template)
+        for template in templates
+        if template is not None
+    )
+
+
+def _table_children(
+    node: TagNode, tags: dict[str, TagDef], part: PipeTablePart
+) -> list[TagNode]:
+    """Return the rows of a table or the cells of a row, or none if it holds more."""
+    found: list[TagNode] = []
+    for child in node.children:
+        if isinstance(child, TextNode):
+            if child.text.strip():
+                return []
+            continue
+        tag_def = tags.get(child.name)
+        if tag_def is None or tag_def.pipe_table != part:
+            return []
+        found.append(child)
+    return found
 
 
 def _add_text(frame: _Frame, text: str, walk: _Walk) -> None:
@@ -1498,6 +1624,11 @@ def _block_breaks(
     """
     if tag_def.content_prefix is None and not _BLOCK_TEMPLATE_RE.match(template):
         return "", ""
+    return _breaks_around_block(parent, is_inline=is_inline)
+
+
+def _breaks_around_block(parent: _Frame, *, is_inline: bool) -> tuple[str, str]:
+    """Return the blank lines that a block in ``parent`` needs before and after it."""
     if not is_inline:
         return "", _BLOCK_SEPARATOR
     if parent.inline_only:
@@ -1505,6 +1636,74 @@ def _block_breaks(
     if _follows_text(parent.parts):
         return _BLOCK_SEPARATOR, _BLOCK_SEPARATOR
     return "", ""
+
+
+def _render_pipe_part(
+    frame: _Frame, content: str, text: str, walk: _Walk, *, parent: _Frame
+) -> tuple[str, str]:
+    """Render a cell, a row or a whole pipe table, from its rendered children.
+
+    A cell is its content on one line, with each ``|`` escaped, since a
+    pipe ends the cell even in a code span or a link. A row holds its
+    cells, and the table adds the delimiter row after the first row. Every
+    row gets empty cells up to the widest row, because a flavor drops the
+    cells past the header's. The table ends with a line break, so a
+    blank line always follows it, and a line after it can't join it.
+
+    :param frame: The level of the part, with its rendered children.
+    :param content: The rendered Markdown of the part's children.
+    :param text: The text of the part's children, without markup.
+    :param walk: The output limit, which each part is checked against.
+    :param parent: The level that holds the part. A row adds its number of
+        cells to the table's ``columns``, and a table marks the block that
+        ends here.
+    :returns: The rendered Markdown and the text that the part adds to its
+        parent's ``{text}``.
+    """
+    budget = walk.budget
+    if frame.table_part == "cell":
+        cell = _split_edges(content)[1] if content.strip(_BLANK_OR_MARK) else ""
+        budget.check(
+            len(cell)
+            + _ESCAPED_CELL_PIPE_GROWTH * cell.count("|")
+            + len(_PIPE_EMPTY_CELL)
+        )
+        escaped = _CELL_PIPE_RE.sub(_escape_cell_pipe, cell)
+        budget.allow(len(escaped) - len(cell) - cell.count("|"))
+        return f" {escaped} |", text
+    if frame.table_part == "row":
+        parent.columns.append(len(frame.parts))
+        budget.check(len(content) + len(_PIPE_ROW_EDGES))
+        return f"|{content}\n", text
+    width = max(frame.columns)
+    budget.check(
+        len(content)
+        + (len(frame.columns) + 1) * (width * len(_PIPE_DELIMITER_CELL) + 1)
+        + len(_BLOCK_SEPARATOR)
+        + len("\n")
+    )
+    rows = [
+        row[:-1] + _PIPE_EMPTY_CELL * (width - count)
+        for row, count in zip(frame.parts, frame.columns, strict=True)
+    ]
+    delimiter = "|" + _PIPE_DELIMITER_CELL * width
+    is_inline = _last_char(parent.parts) not in ("", "\n")
+    lead, separator = _breaks_around_block(parent, is_inline=is_inline)
+    if separator:
+        parent.after_block[:] = [_BLOCK_NEXT]
+    return lead + "\n".join([rows[0], delimiter, *rows[1:]]) + "\n", text
+
+
+def _escape_cell_pipe(m: re.Match[str]) -> str:
+    """Escape a ``|`` of a cell, outside the marks of its text span.
+
+    Inside the marks, the final escape would double the backslash.
+    """
+    opener = m.group(1)
+    if opener is None:
+        return "\\|"
+    opener, body, closer = str(opener), str(m.group(2)), str(m.group(3))
+    return opener + body.replace("|", f"{closer}\\|{opener}") + closer
 
 
 def _render_tag(

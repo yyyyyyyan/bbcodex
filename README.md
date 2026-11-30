@@ -62,10 +62,10 @@ A preset sets the Markdown flavor that bbcodex writes. Pass its name as `preset`
 | Preset | Flavor | What it writes |
 |---|---|---|
 | `commonmark` | CommonMark | HTML where CommonMark has no syntax, such as `<del>`, `<u>`, and `<details>` for a spoiler |
-| `gfm` | GitHub Flavored Markdown | `~~strikethrough~~`, and HTML elsewhere as `commonmark` does |
+| `gfm` | GitHub Flavored Markdown | `~~strikethrough~~`, pipe tables, and HTML elsewhere as `commonmark` does |
 | `github` | GitHub | What `gfm` writes, with `<ins>` for underline, and alerts: `[note]` becomes `> [!NOTE]` |
-| `reddit` | Reddit | `>!spoiler!<`, `^(superscript)`, and plain text where Reddit has no syntax, such as underline. Its roles write no HTML, though a profile's own template can |
-| `obsidian` | Obsidian | Callouts such as `> [!note]`, `==highlight==`, and a folded callout for a spoiler on its own line |
+| `reddit` | Reddit | `>!spoiler!<`, `^(superscript)`, pipe tables, and plain text where Reddit has no syntax, such as underline. Its roles write no HTML, though a profile's own template can |
+| `obsidian` | Obsidian | Callouts such as `> [!note]`, `==highlight==`, pipe tables, and a folded callout for a spoiler on its own line |
 
 The same note under three presets:
 

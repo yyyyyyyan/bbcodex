@@ -201,7 +201,7 @@ class TestTableCellMarkdown:
     def test_markup_in_a_cell_is_parsed(self) -> None:
         """Put blank lines around the content, so CommonMark parses it."""
         source = "[table][tr][td][b]x[/b][/td][/tr][/table]"
-        assert BBCode(profile="common").convert(source) == (
+        assert BBCode(profile="common", preset="commonmark").convert(source) == (
             "<table>\n\n<tr>\n\n<td>\n\n**x**\n\n</td></tr>\n\n</table>"
         )
 
@@ -209,7 +209,7 @@ class TestTableCellMarkdown:
     def test_indented_cell_text_is_not_a_code_block(self, indent: str) -> None:
         """Keep the indentation of a cell's first line under four columns."""
         source = f"[table][tr][td]{indent}x[/td][/tr][/table]"
-        assert BBCode(profile="common").convert(source) == (
+        assert BBCode(profile="common", preset="commonmark").convert(source) == (
             "<table>\n\n<tr>\n\n<td>\n\n   x\n\n</td></tr>\n\n</table>"
         )
 

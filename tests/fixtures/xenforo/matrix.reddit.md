@@ -16,9 +16,9 @@ mail
 
 highlighted
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |
 
 > **Note:**
 > Take note of this.
@@ -49,6 +49,6 @@ text >!secret!< more
 
 not \[b\]parsed\[/b\]
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |

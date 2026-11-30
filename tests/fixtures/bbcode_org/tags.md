@@ -21,22 +21,6 @@ text
 
 [YouTube](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |

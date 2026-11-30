@@ -16,9 +16,9 @@ mail
 
 highlighted
 
-**Header**
-
-Cell
+| Header |
+| --- |
+| Cell |
 
 > **Note:**
 > Take note of this.
@@ -43,6 +43,6 @@ sized
 
 `echo "hi";`
 
-Cell1
-
-Cell2
+| Cell1 |
+| --- |
+| Cell2 |

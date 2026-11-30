@@ -145,6 +145,54 @@ class TestNormalizeBlockSpacing:
         )
 
 
+class TestPipeTableRows:
+    """Keep the rows of a pipe table together when the flavor has tables."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "| a |\n| --- |\n| b |\n| c |",
+                "| a |\n| --- |\n| b |\n| c |",
+                id="rows-kept",
+            ),
+            pytest.param(
+                "| a |\n| --- |\n| b |\ntext",
+                "| a |\n| --- |\n| b |\n\ntext",
+                id="text-after-ends-table",
+            ),
+            pytest.param(
+                "| a |\n| --- |\n\n| b |",
+                "| a |\n| --- |\n\n| b |",
+                id="blank-line-ends-table",
+            ),
+            pytest.param(
+                "| a |\n| b |",
+                "| a |\n\n| b |",
+                id="no-delimiter-row",
+            ),
+            pytest.param(
+                "| a |\n| --- |\n| b |\n| --- |",
+                "| a |\n| --- |\n| b |\n| --- |",
+                id="delimiter-shaped-body-row",
+            ),
+            pytest.param(
+                "- | a |\n  | --- |\n  | b |",
+                "- | a |\n  | --- |\n  | b |",
+                id="in-list-item",
+            ),
+        ],
+    )
+    def test_with_tables(self, text: str, expected: str) -> None:
+        """Start a table at a delimiter row under a ``|`` line, and end it at text."""
+        assert normalize_block_spacing(text, tables=True) == expected
+
+    def test_without_tables(self) -> None:
+        """Give each line its own paragraph when the flavor has no tables."""
+        text = "| a |\n| --- |\n| b |"
+        assert normalize_block_spacing(text) == "| a |\n\n| --- |\n\n| b |"
+
+
 class TestFenceInListItem:
     """Keep a fenced block that opens on a list item line as one block."""
 

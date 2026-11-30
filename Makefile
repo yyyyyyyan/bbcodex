@@ -30,7 +30,7 @@ changelog:
 docs:
 	uv run --locked --group docs mkdocs build --strict
 
-DOCS_LINT_PATHS = README.md CONTRIBUTING.md docs/getting-started.md docs/guide/profiles.md docs/guide/template-rendering.md docs/guide/presets.md docs/guide/configuration.md docs/cli.md SECURITY.md docs/writing-standard.md docs/code-standard.md docs/releasing.md docs/adr/index.md docs/adr/0001-hand-written-tokenizer-and-stack-based-parser.md docs/adr/0002-immutable-ast-frozen-dataclasses.md docs/adr/0003-composable-toml-profiles.md docs/adr/0004-template-and-regex-dual-mapping.md docs/adr/0005-union-types-and-free-functions.md docs/adr/0006-bbcode-immutable-facade.md docs/adr/0007-zero-runtime-deps-optional-cli.md docs/adr/0008-library-purity-no-implicit-filesystem.md docs/adr/0009-profiles-map-tags-to-roles.md docs/adr/0010-escape-plain-text-by-context.md
+DOCS_LINT_PATHS = README.md CONTRIBUTING.md docs/getting-started.md docs/guide/profiles.md docs/guide/template-rendering.md docs/guide/presets.md docs/guide/configuration.md docs/cli.md docs/limits.md SECURITY.md docs/writing-standard.md docs/code-standard.md docs/releasing.md docs/adr/index.md docs/adr/0001-hand-written-tokenizer-and-stack-based-parser.md docs/adr/0002-immutable-ast-frozen-dataclasses.md docs/adr/0003-composable-toml-profiles.md docs/adr/0004-template-and-regex-dual-mapping.md docs/adr/0005-union-types-and-free-functions.md docs/adr/0006-bbcode-immutable-facade.md docs/adr/0007-zero-runtime-deps-optional-cli.md docs/adr/0008-library-purity-no-implicit-filesystem.md docs/adr/0009-profiles-map-tags-to-roles.md docs/adr/0010-escape-plain-text-by-context.md
 VALE = .vale/bin/vale
 
 $(VALE): scripts/install_vale.sh

@@ -33,7 +33,7 @@ bbcodex convert [FILE] [OPTIONS]
 
 When `--preset` or `--unknown-tags` is omitted, the profile's own setting applies, then the configuration file, then the built-in default. See [Configuration](guide/configuration.md#which-setting-applies).
 
-Tags nested more than 100 levels deep are kept as written, together with their closing tags. `validate` reports the first such tag, and `fix` closes any of them left open.
+Tags nested more than 100 levels deep are kept as written, together with their closing tags. [Limits](limits.md#nesting-depth) says what `validate` and `fix` do with them.
 
 ### Examples
 

@@ -17,25 +17,9 @@
 
 ==highlighted==
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |
 
 > [!note]
 > Take note of this.
@@ -58,22 +42,6 @@ centered
 
 [YouTube](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |

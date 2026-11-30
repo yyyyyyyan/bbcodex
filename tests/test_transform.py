@@ -2218,6 +2218,7 @@ class TestTagDefRoleField:
             (lambda: TagDef(role="s", template_inline="x"), "template_inline"),
             (lambda: TagDef(role="s", content_prefix="> "), "content_prefix"),
             (lambda: TagDef(role="s", distribute=True), "distribute"),
+            (lambda: TagDef(role="s", pipe_table="cell"), "pipe_table"),
             (lambda: TagDef(role="s", pattern="x"), "pattern"),
         ],
     )
@@ -2227,6 +2228,18 @@ class TestTagDefRoleField:
         """Reject a rendering field set together with ``role``."""
         with pytest.raises(ValueError, match=rf"remove \['{field}'\] or remove 'role'"):
             make()
+
+
+class TestTagDefPipeTable:
+    """Test the ``pipe_table`` field on ``TagDef``."""
+
+    def test_unknown_part_raises(self) -> None:
+        """Reject a part that is not a table, a row or a cell, and name the three."""
+        with pytest.raises(
+            ValueError,
+            match=r"pipe_table 'column' is not one of \['cell', 'row', 'table'\]",
+        ):
+            TagDef(template="{content}", pipe_table=cast("Any", "column"))
 
 
 class TestTagDefModes:

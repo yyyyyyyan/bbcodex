@@ -35,18 +35,23 @@ template = "{content}"
 [roles.subscript]
 template = "{content}"
 
-# Reddit doesn't render HTML tables; degrade gracefully
+# A pipe table where every cell holds one line. Reddit renders no HTML,
+# so any other table is its text, one line per row.
 [roles.table]
 template = "{content}"
+pipe_table = "table"
 
 [roles.table_row]
 template = "{content}\n"
+pipe_table = "row"
 
 [roles.table_cell]
 template = "{content} "
+pipe_table = "cell"
 
 [roles.table_header]
 template = "**{content}** "
+pipe_table = "cell"
 
 # mailto links don't work on Reddit
 [roles.email]

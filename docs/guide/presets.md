@@ -145,9 +145,42 @@ print(BBCode(profile="gazelle", preset="reddit").convert("[hide]twist[/hide]"))
 >!twist!<
 ```
 
+## Pipe tables
+
+The `gfm`, `github`, `obsidian` and `reddit` presets set `pipe_table` on the four table roles: `table` on `table`, `row` on `table_row`, and `cell` on `table_cell` and `table_header`. Then a table whose rows hold only cells, each with one line of inline content, is a pipe table:
+
+```python
+from bbcodex import BBCode
+
+table = """[table]
+[tr][th]File[/th][th]Size[/th][/tr]
+[tr][td]a|b.zip[/td][td][b]12[/b] MB[/td][/tr]
+[tr][td]c.zip[/td][/tr]
+[/table]"""
+print(BBCode().convert(table))
+```
+
+```text
+| File | Size |
+| --- | --- |
+| a\|b.zip | **12** MB |
+| c.zip |  |
+```
+
+The first row is the header, whether its cells are `[th]` or `[td]`. Each row gets empty cells up to the widest row, since a flavor drops the cells past the header's. A `|` in a cell is escaped, in a code span and a link too, because it would end the cell.
+
+A table renders with its role templates instead when:
+
+- a cell holds a block or a line break
+- the table or a row holds text, or a tag that is not a row or a cell
+- the table has no row, or a row has no cell
+- the table sits inside inline markup, such as bold
+
+The `gfm`, `github` and `obsidian` templates write HTML. Reddit renders no HTML, so its templates write the text of each row on a line of its own.
+
 ## Preset files
 
-A preset is a TOML file with a `description`, optional `layers` and `syntax`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds one extension to `syntax`, and changes one role:
+A preset is a TOML file with a `description`, optional `layers` and `syntax`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds to `syntax`, and changes `strikethrough` and the four table roles. Its `strikethrough`:
 
 ```toml
 # gfm.toml
@@ -160,7 +193,7 @@ template = "~~{content}~~"
 distribute = true
 ```
 
-A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `single_line` and `skip_blank`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field it still needs. The `github` `note` role sets no `template_inline`, so it doesn't keep the inline form of the `commonmark` `note`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile. Presets are built-in only.
+A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `pipe_table`, `single_line` and `skip_blank`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field it still needs. The `github` `note` role sets no `template_inline`, so it doesn't keep the inline form of the `commonmark` `note`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile. Presets are built-in only.
 
 ## Flavor syntax
 

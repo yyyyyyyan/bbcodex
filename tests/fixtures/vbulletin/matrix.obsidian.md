@@ -17,25 +17,9 @@
 
 ==highlighted==
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |
 
 > [!note]
 > Take note of this.
@@ -60,22 +44,6 @@ sized
 
 `echo "hi";`
 
-<table>
-
-<tr>
-
-<td>
-
-Cell1
-
-</td></tr>
-
-<tr>
-
-<td>
-
-Cell2
-
-</td></tr>
-
-</table>
+| Cell1 |
+| --- |
+| Cell2 |

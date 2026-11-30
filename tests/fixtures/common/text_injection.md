@@ -87,17 +87,8 @@ b
 
 </table>
 
-<table>
-
-<tr>
-
-<td>
-
-a
-
-</td></tr>
-
-</table>
+| a |
+| --- |
 
 \*y\*
 

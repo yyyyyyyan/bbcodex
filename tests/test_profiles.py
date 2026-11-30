@@ -585,15 +585,15 @@ class TestParseTagDef:
             (
                 _parse_tag_def,
                 "Tag",
-                "['content_prefix', 'distribute', 'pattern', 'raw', 'replace', "
-                "'role', 'self_closing', 'single_line', 'skip_blank', "
+                "['content_prefix', 'distribute', 'pattern', 'pipe_table', 'raw', "
+                "'replace', 'role', 'self_closing', 'single_line', 'skip_blank', "
                 "'sub_pattern', 'sub_replace', 'template', 'template_block', "
                 "'template_inline', 'template_no_attr', 'template_with_attr']",
             ),
             (
                 _parse_role_def,
                 "Role",
-                "['content_prefix', 'distribute', 'self_closing', "
+                "['content_prefix', 'distribute', 'pipe_table', 'self_closing', "
                 "'single_line', 'skip_blank', 'template', 'template_block', "
                 "'template_inline', 'template_no_attr', 'template_with_attr']",
             ),

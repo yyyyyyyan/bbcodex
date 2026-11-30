@@ -17,25 +17,9 @@
 
 ==highlighted==
 
-<table>
-
-<tr>
-
-<th>
-
-Header
-
-</th></tr>
-
-<tr>
-
-<td>
-
-Cell
-
-</td></tr>
-
-</table>
+| Header |
+| --- |
+| Cell |
 
 > [!note]
 > Take note of this.
@@ -121,37 +105,52 @@ more text
 
 - two
 
+| Head |
+| --- |
+| **bold** and [link](http://example.com) |
+
+| indented | Tabbed **x** |
+| --- | --- |
+
+| File | Size |  |
+| --- | --- | --- |
+| a\|b [l\|k](https://x.test/a\|b) |  |  |
+| c | d | e |
+
 <table>
-
-<tr>
-
-<th>
-
-Head
-
-</th></tr>
 
 <tr>
 
 <td>
 
-**bold** and [link](http://example.com)
+block
+
+</td><td>
+
+> q
 
 </td></tr>
 
 </table>
 
+| a |
+| --- |
+| b |
+| --- |
+
+| after a table
+
 <table>
 
 <tr>
 
 <td>
 
-   indented
+---
 
 </td><td>
 
-   Tabbed **x**
+c
 
 </td></tr>
 
@@ -225,17 +224,8 @@ tail
 
 text
 
-<table>
-
-<tr>
-
-<td>
-
-c
-
-</td></tr>
-
-</table>
+| c |
+| --- |
 
 more
 
