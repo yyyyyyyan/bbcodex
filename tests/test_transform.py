@@ -2026,6 +2026,27 @@ class TestEdgeWhitespace:
         nodes = (TagNode("b", None, (TextNode(text, 3),), position=0),)
         assert transform(nodes, tags) == expected
 
+    @pytest.mark.parametrize(
+        ("after", "expected"),
+        [
+            pytest.param(" b", "a **x** b", id="space"),
+            pytest.param("\tb", "a **x**\tb", id="tab"),
+            pytest.param("b", "a **x** b", id="no-space"),
+            pytest.param("  b", "a **x**  b", id="input-spaces-kept"),
+        ],
+    )
+    def test_moved_space_merges_with_the_space_after(
+        self, after: str, expected: str
+    ) -> None:
+        """Drop the space moved out of the tag when the text after starts with one."""
+        tags = {"b": TagDef(template="**{content}**", distribute=True)}
+        nodes = (
+            TextNode("a ", 0),
+            TagNode("b", None, (TextNode(" x ", 5),), position=2),
+            TextNode(after, 13),
+        )
+        assert transform(nodes, tags) == expected
+
     def test_each_line_keeps_its_edge_whitespace_outside(self) -> None:
         """Mark up the text of every line, and leave the blank line between blocks."""
         tags = {"b": TagDef(template="**{content}**", distribute=True)}

@@ -28,7 +28,7 @@ template_no_attr = "<{text|url}>"
 single_line = true
 
 [roles.image]
-template = "![image]({text|image})"
+template = "![{attr.alt}]({text|image})"
 
 # Quotes
 [roles.quote]

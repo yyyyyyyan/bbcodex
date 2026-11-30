@@ -11,7 +11,7 @@
 > [!info]- Spoiler
 > hidden
 
-![image](https://example.com/pic.jpg)
+![](https://example.com/pic.jpg)
 
 [mail](mailto:user@example.com)
 
@@ -159,7 +159,7 @@ Head
 
 **spaced** x
 
-*spaced*  and ~~struck~~
+*spaced* and ~~struck~~
 
  between
 

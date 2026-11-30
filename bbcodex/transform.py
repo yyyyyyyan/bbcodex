@@ -1056,6 +1056,7 @@ def transform(
         elif isinstance(node, TextNode):
             _add_text(frame, node.text, walk)
         else:
+            frame.trailing_space.clear()
             stack.append(_child_frame(walk.enter(node), frame, tags))
 
 
@@ -1224,6 +1225,9 @@ class _Frame:
         a paragraph of its own.
     :param block_indent: One item, or none: the indent of the block's lines,
         which the part after the block takes too.
+    :param trailing_space: One item, or none: the last part ends with a
+        space that a tag moved out of its content. Text that starts with a
+        space or a tab drops it, so the two don't make a double space.
     """
 
     children: Iterator[Node]
@@ -1233,6 +1237,7 @@ class _Frame:
     inline_only: bool = False
     after_block: list[int] = field(default_factory=list)
     block_indent: list[str] = field(default_factory=list)
+    trailing_space: list[bool] = field(default_factory=list)
 
     def break_before(self, piece: str) -> tuple[str, str]:
         """Split a part that follows a block into itself and the break before it.
@@ -1297,6 +1302,10 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
 
 def _add_text(frame: _Frame, text: str, walk: _Walk) -> None:
     """Add a text node to a level, trimmed in the output after a paragraph break."""
+    if frame.trailing_space and text[:1] in (" ", "\t"):
+        frame.parts[-1] = frame.parts[-1][:-1]
+        walk.budget.used -= 1
+    frame.trailing_space.clear()
     rest, lead = frame.break_before(text)
     shown = lead + walk.mark(_trim_after_break(frame.parts, rest, walk.budget))
     walk.budget.add(len(shown))
@@ -1538,6 +1547,7 @@ def _render_tag(
         return None
     markdown, parent_text = rendered
     walk.budget.check(len(markdown) + len(lead) + len(trail))
+    parent.trailing_space[:] = [True] if trail else []
     return lead + markdown + trail, parent_text
 
 

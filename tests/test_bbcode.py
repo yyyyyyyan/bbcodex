@@ -119,8 +119,18 @@ class TestBasicConversion:
             pytest.param("[b][i]bold italic[/i][/b]", "***bold italic***", id="nested"),
             pytest.param(
                 "[img]https://example.com/pic.png[/img]",
-                "![image](https://example.com/pic.png)",
+                "![](https://example.com/pic.png)",
                 id="image",
+            ),
+            pytest.param(
+                '[img alt="A cat"]https://example.com/pic.png[/img]',
+                "![A cat](https://example.com/pic.png)",
+                id="image-alt",
+            ),
+            pytest.param(
+                "[img=100x80]https://example.com/pic.png[/img]",
+                "![](https://example.com/pic.png)",
+                id="image-size-without-alt",
             ),
         ],
     )

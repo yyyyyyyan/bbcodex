@@ -1,6 +1,6 @@
 <https://example.com>
 
-![image](https://example.com/a.png)
+![](https://example.com/a.png)
 
 [**user@example.com**](mailto:user@example.com)
 

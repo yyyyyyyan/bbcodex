@@ -14,7 +14,7 @@ hidden
 
 </details>
 
-![image](https://example.com/pic.jpg)
+![](https://example.com/pic.jpg)
 
 [mail](mailto:user@example.com)
 
@@ -162,7 +162,7 @@ Head
 
 **spaced** x
 
-*spaced*  and <del>struck</del>
+*spaced* and <del>struck</del>
 
  between
 

@@ -11,7 +11,7 @@
 > [!info]- Spoiler
 > hidden
 
-![image](https://example.com/pic.jpg)
+![](https://example.com/pic.jpg)
 
 [mail](mailto:user@example.com)
 
@@ -52,7 +52,7 @@ Cell
 
 <https://example.com>
 
-![image](https://example.com/pic.jpg)
+![](https://example.com/pic.jpg)
 
 colored text
 

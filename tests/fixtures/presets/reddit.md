@@ -112,7 +112,7 @@ more text
 
 **spaced** x
 
-*spaced*  and ~~struck~~
+*spaced* and ~~struck~~
 
  between
 

@@ -18,9 +18,9 @@
 
 still dropped
 
-![image](https://www.example.com/a.png)
+![](https://www.example.com/a.png)
 
-![image](https://example.com/a.png)
+![](https://example.com/a.png)
 
 [mail John](mailto:john@example.com)
 

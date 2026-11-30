@@ -12,7 +12,7 @@ vb
 
 javascript:alert(1)
 
-![image](data:image/png;base64,AAAA)
+![](data:image/png;base64,AAAA)
 
 [mail](mailto:javascript:alert%281%29)
 
@@ -20,6 +20,6 @@ javascript:alert(1)
 
 data:image/svg+xml,x
 
-a ![image](https://ok.example/p.png)
+a ![](https://ok.example/p.png)
 
 [javascript:x](mailto:javascript:x)

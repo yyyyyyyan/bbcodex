@@ -81,7 +81,7 @@ Every built-in preset defines these 24 roles. The table shows the tags of the `c
 | `highlight` | `[highlight]` | `<mark>{content}</mark>` |
 | `link` | `[url]` | `[{content}]({attr|url})` |
 | `email` | `[email]` | `[{content}](mailto:{attr|url})` |
-| `image` | `[img]` | `![image]({text|image})` |
+| `image` | `[img]` | `![{attr.alt}]({text|image})` |
 | `quote` | `[quote]` | `{content}` |
 | `code` | `[code]` | `` `{content}` `` |
 | `preformatted` | `[pre]` | `` ```\n{content}\n``` `` |

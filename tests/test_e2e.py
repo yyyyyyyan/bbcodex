@@ -78,6 +78,51 @@ class TestProfilePresetMatrix:
         assert sorted(found - compared) == []
 
 
+class TestGgnSelfClosingEmbeds:
+    """Verify a self-closing GGn embed ends at its bracket and keeps the text after."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[youtube=dQw4w9WgXcQ&t=30]\nNext [b]bold[/b]",
+                "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30\n\nNext **bold**",
+                id="youtube-timestamp",
+            ),
+            pytest.param(
+                "[vimeo=123456/abcdef]\nNext",
+                "https://vimeo.com/123456/abcdef\n\nNext",
+                id="vimeo-unlisted",
+            ),
+            pytest.param(
+                "[twitch=videos/12345]\nNext",
+                "https://www.twitch.tv/videos/12345\n\nNext",
+                id="twitch-video",
+            ),
+            pytest.param(
+                "[vid=//cdn.example.com/x.mp4]\nNext",
+                "//cdn.example.com/x.mp4\n\nNext",
+                id="vid-without-scheme",
+            ),
+            pytest.param(
+                "[youtube=x\n# INJECT]\nNext",
+                "https://www.youtube.com/watch?v=x%0A#%20INJECT\n\nNext",
+                id="line-break-in-the-id",
+            ),
+            pytest.param(
+                "[vid=javascript:alert(1)]\nNext",
+                "javascript%3Aalert%281%29\n\nNext",
+                id="javascript-vid",
+            ),
+        ],
+    )
+    def test_convert_keeps_the_text_after_the_embed(
+        self, source: str, expected: str
+    ) -> None:
+        """Encode the id, never start a block from it, and keep what follows."""
+        assert BBCode(profile="ggn").convert(source) == expected
+
+
 class TestPreformattedAndMediaOutput:
     """Pin the output of ``[pre]`` in every built-in profile."""
 
