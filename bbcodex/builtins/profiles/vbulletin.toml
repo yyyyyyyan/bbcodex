@@ -1,8 +1,32 @@
 description = "vBulletin forum software"
 layers = ["common"]
 
+# vBulletin writes a quote's author and post as [QUOTE=John;123]. The role
+# shows the author alone.
+[tags.quote]
+role = "quote"
+attr_pattern = '''["']?([^";]++)'''
+
 [tags.indent]
 template = "  {content}"
+
+# [NOPARSE] shows its content as written, BBCode included.
+[tags.noparse]
+template = "{content}"
+raw = true
+
+# Embedded video: the editor writes [VIDEO=youtube;ID]URL[/VIDEO].
+[tags.video]
+template = "<{text|url}>"
+
+# A mention keeps the @ out of the tag: [MENTION=12]bob[/MENTION].
+[tags.mention]
+template = "@{content}"
+
+# An attachment is a number or JSON that names a file only the forum can show.
+[tags.attach]
+template = "[Attachment: {content}]"
+raw = true
 
 [tags.html]
 template = "`{content}`"

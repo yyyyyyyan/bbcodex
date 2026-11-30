@@ -143,6 +143,48 @@ class TestBasicConversion:
         assert BBCode().convert(source) == expected
 
 
+class TestXenforoQuoteAndMention:
+    """Test XenForo's quote attribution and its mention tag."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                '[QUOTE="John, post: 123, member: 45"]hi[/QUOTE]',
+                "**John:**\n\n> hi",
+                id="post-and-member",
+            ),
+            pytest.param(
+                '[QUOTE="John, post: 123"]hi[/QUOTE]', "**John:**\n\n> hi", id="post"
+            ),
+            pytest.param(
+                '[QUOTE="Smith, John, post: 123, member: 45"]hi[/QUOTE]',
+                "**Smith, John:**\n\n> hi",
+                id="comma-in-name",
+            ),
+            pytest.param('[QUOTE="John"]hi[/QUOTE]', "**John:**\n\n> hi", id="name"),
+            pytest.param(
+                "[QUOTE='John, post: 1, member: 2']hi[/QUOTE]",
+                "**John:**\n\n> hi",
+                id="single-quoted",
+            ),
+            pytest.param(
+                '[QUOTE="O\'Brien, post: 1, member: 2"]hi[/QUOTE]',
+                "**O'Brien:**\n\n> hi",
+                id="apostrophe",
+            ),
+            pytest.param("[QUOTE]hi[/QUOTE]", "> hi", id="no-attribute"),
+            pytest.param('[QUOTE=""]hi[/QUOTE]', "> hi", id="empty-double-quoted"),
+            pytest.param("[QUOTE='']hi[/QUOTE]", "> hi", id="empty-single-quoted"),
+            pytest.param("[QUOTE= ]hi[/QUOTE]", "> hi", id="blank"),
+            pytest.param("[USER=12]@bob[/USER]", "@bob", id="mention"),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Show the author's name alone, and the mention with a single ``@``."""
+        assert BBCode(profile="xenforo").convert(source) == expected
+
+
 class TestCodeAndLists:
     """Test code blocks and lists."""
 
@@ -239,6 +281,45 @@ class TestProfileLoading:
     def test_profile_defines_its_tags(self, profile: str, tags: set[str]) -> None:
         """Define the tags specific to the profile."""
         assert tags <= BBCode(profile=profile).tags.keys()
+
+
+class TestVbulletinSyntax:
+    """Test the tags that vBulletin's editor writes."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[QUOTE=John;123]hi[/QUOTE]", "**John:**\n\n> hi", id="post"),
+            pytest.param("[QUOTE=John]hi[/QUOTE]", "**John:**\n\n> hi", id="name"),
+            pytest.param(
+                "[QUOTE=O'Brien;5]hi[/QUOTE]", "**O'Brien:**\n\n> hi", id="apostrophe"
+            ),
+            pytest.param(
+                "[QUOTE=John Smith;n123]hi[/QUOTE]",
+                "**John Smith:**\n\n> hi",
+                id="spaces",
+            ),
+            pytest.param("[NOPARSE][b]x[/b][/NOPARSE]", r"\[b\]x\[/b\]", id="noparse"),
+            pytest.param(
+                "[VIDEO=youtube;abc]https://www.youtube.com/watch?v=abc[/VIDEO]",
+                "<https://www.youtube.com/watch?v=abc>",
+                id="video",
+            ),
+            pytest.param("[MENTION=12]bob[/MENTION]", "@bob", id="mention"),
+            pytest.param(
+                "[ATTACH=CONFIG]123[/ATTACH]", "[Attachment: 123]", id="attach-config"
+            ),
+            pytest.param("[ATTACH]123[/ATTACH]", "[Attachment: 123]", id="attach"),
+            pytest.param(
+                '[ATTACH=JSON]{"data-attachmentid":123}[/ATTACH]',
+                '[Attachment: {"data-attachmentid":123}]',
+                id="attach-json",
+            ),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Render each tag as the Markdown a reader of the post would expect."""
+        assert BBCode(profile="vbulletin").convert(source) == expected
 
 
 class TestPresetOverride:
@@ -637,6 +718,38 @@ class TestGazelleHeadings:
     def test_heading(self, profile: str, source: str, expected: str) -> None:
         """Render each run of ``=`` as the heading of its level, no ``=`` left."""
         assert BBCode(profile=profile).convert(source) == expected
+
+
+class TestGazelleQuoteAuthor:
+    """Test that a Gazelle quote shows its author without the post number."""
+
+    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[quote=bob|123]q[/quote]", "**bob:**\n\n> q", id="post"),
+            pytest.param("[quote=bob]q[/quote]", "**bob:**\n\n> q", id="name-only"),
+            pytest.param(
+                "[quote=Bob Smith|123]q[/quote]", "**Bob Smith:**\n\n> q", id="spaces"
+            ),
+            pytest.param("[QUOTE=bob|123]q[/QUOTE]", "**bob:**\n\n> q", id="upper"),
+            pytest.param(
+                "[quote=O'Brien|123]q[/quote]", "**O'Brien:**\n\n> q", id="apostrophe"
+            ),
+        ],
+    )
+    def test_quote_names_the_author(
+        self, profile: str, source: str, expected: str
+    ) -> None:
+        """Drop the post number that follows the author's name after ``|``."""
+        assert BBCode(profile=profile).convert(source) == expected
+
+    def test_fix_and_validate_leave_the_quote_as_written(self) -> None:
+        """Keep the attribute in ``fix`` and report no issue in ``validate``."""
+        bb = BBCode(profile="gazelle")
+        source = "[quote=bob|123]q[/quote]"
+        assert bb.fix(source) == source
+        assert bb.validate(source) == []
 
 
 class TestDistributeProfilePresetMerge:

@@ -66,6 +66,12 @@ replace = '### {1}'
 template = "{content}"
 raw = true
 
-# User mention
+# XenForo writes the quote's attribute as "Name, post: ID, member: ID". The
+# role shows the name alone.
+[tags.quote]
+role = "quote"
+attr_pattern = '''["']?((?:(?!, post: )[^"])++)'''
+
+# The editor stores the @ inside the tag, as in [USER=12]@bob[/USER].
 [tags.user]
-template = "@{content}"
+template = "{content}"

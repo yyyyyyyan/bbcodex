@@ -362,6 +362,8 @@ _UNCLOSED_RAW_MARKDOWN = {
     "plain": r"\[b\]x",
     "tex": r"$$\[b\]x$$",
     "attachment": r"[Attachment: \[b\]x]",
+    "noparse": r"\[b\]x",
+    "attach": r"[Attachment: \[b\]x]",
 }
 """Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile."""
 

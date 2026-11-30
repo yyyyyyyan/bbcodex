@@ -32,6 +32,12 @@ replace = "### {1}\n"
 pattern = '\[headline=4\]((?:(?!\[headline=4\]).)*?)\[/headline\]\n?'
 replace = "#### {1}\n"
 
+# Gazelle packs the author and the post into one attribute, as in
+# [quote=bob|123]. The role shows the author alone.
+[tags.quote]
+role = "quote"
+attr_pattern = '''["']?([^"|]++)'''
+
 # Hide / spoiler
 [tags.hide]
 role = "spoiler"

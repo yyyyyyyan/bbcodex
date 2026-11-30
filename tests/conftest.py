@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 import os
 import time
 from pathlib import Path
@@ -27,19 +28,36 @@ _MAX_GROWTH_EXPONENT = 1.6
 _MAX_DEPTH_COST_RATIO = 2.0
 _TIMER_FLOOR = 0.01
 _REPEATS = 3
+_REMEASURE_FACTOR = 2
 _TIMER_TICKS_IN_FLOOR = 3
 
 
-def _fastest_seconds[T](
-    run: Callable[[T], object], value: T, repeats: int, timer: Callable[[], float]
+def _seconds[T](
+    run: Callable[[T], object], value: T, timer: Callable[[], float]
 ) -> float:
-    """Return the least time of ``repeats`` runs, the measure load disturbs least."""
-    best = float("inf")
-    for _ in range(repeats):
-        start = timer()
-        run(value)
-        best = min(best, timer() - start)
-    return best
+    """Return the time of one run."""
+    start = timer()
+    run(value)
+    return timer() - start
+
+
+def _fastest_seconds[T](
+    run: Callable[[T], object],
+    low_value: T,
+    high_value: T,
+    repeats: int,
+    timer: Callable[[], float],
+    bound_of: Callable[[float], float],
+) -> tuple[float, float]:
+    """Return the least time of each input, with more rounds if ``bound_of`` fails."""
+    low = high = float("inf")
+    for rounds in (repeats, _REMEASURE_FACTOR * repeats):
+        for _ in range(rounds):
+            low = min(low, _seconds(run, low_value, timer))
+            high = min(high, _seconds(run, high_value, timer))
+        if high < bound_of(low):
+            break
+    return low, high
 
 
 def _timer_floor() -> float:
@@ -75,10 +93,16 @@ def assert_scales_linearly[T](
     two sizes needs no baseline of a different workload, and a constant
     factor per unit of input cancels out. A fixed cost does not cancel: it
     loosens the check, so keep it small. Inputs are built before timing, so
-    building them is not part of the measure. The time is CPU time and each
-    size keeps the fastest of ``repeats`` runs, so a busy machine does not
-    fail the check. A size or ``repeats`` below 1, or a ``large`` that is not
-    larger than ``small``, raises ``ValueError``.
+    building them is not part of the measure. The time is CPU time. The two
+    sizes run in turn, ``repeats`` times each, and each keeps its fastest
+    run, so a burst of load tends to hit both. When the large size is over
+    its bound, the check measures ``2 * repeats`` more rounds and judges the
+    fastest run of all of them, so a spike of load that covered every first
+    round does not fail it. This makes the check less sensitive to load, not
+    immune to it: work that grows faster than linearly fails unless load
+    slows every small run, which taking the least of ``repeats`` to
+    ``3 * repeats`` runs makes unlikely. A size or ``repeats`` below 1, or a
+    ``large`` that is not larger than ``small``, raises ``ValueError``.
 
     :param build: Build the input for a size.
     :param run: The call to time, given the input.
@@ -88,9 +112,16 @@ def assert_scales_linearly[T](
     :param timer: The clock, in seconds. Tests of this helper pass a fake.
     """
     _check_arguments(small, large, repeats)
-    small_time = _fastest_seconds(run, build(small), repeats, timer)
-    large_time = _fastest_seconds(run, build(large), repeats, timer)
-    bound = small_time * (large / small) ** _MAX_GROWTH_EXPONENT + _timer_floor()
+    growth = math.pow(large / small, _MAX_GROWTH_EXPONENT)
+    floor = _timer_floor()
+
+    def bound_of(small_seconds: float) -> float:
+        return small_seconds * growth + floor
+
+    small_time, large_time = _fastest_seconds(
+        run, build(small), build(large), repeats, timer, bound_of
+    )
+    bound = bound_of(small_time)
     assert large_time < bound, (
         f"time grew from {small_time:.4f}s at {small} to {large_time:.4f}s at "
         f"{large}, more than the bound of {bound:.4f}s for linear growth"
@@ -125,9 +156,15 @@ def assert_cost_independent_of_depth[T](
     :param timer: The clock, in seconds. Tests of this helper pass a fake.
     """
     _check_arguments(shallow, deep, _REPEATS)
-    shallow_time = _fastest_seconds(run, build(shallow), _REPEATS, timer)
-    deep_time = _fastest_seconds(run, build(deep), _REPEATS, timer)
-    bound = shallow_time * max_ratio + _timer_floor()
+    floor = _timer_floor()
+
+    def bound_of(shallow_seconds: float) -> float:
+        return shallow_seconds * max_ratio + floor
+
+    shallow_time, deep_time = _fastest_seconds(
+        run, build(shallow), build(deep), _REPEATS, timer, bound_of
+    )
+    bound = bound_of(shallow_time)
     assert deep_time < bound, (
         f"time grew from {shallow_time:.4f}s at depth {shallow} to "
         f"{deep_time:.4f}s at depth {deep}, more than the bound of {bound:.4f}s"
