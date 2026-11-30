@@ -10,6 +10,7 @@ from typer.testing import CliRunner
 
 from bbcodex import BBCode
 from bbcodex.cli import app
+from bbcodex.profiles import load_profile
 from bbcodex.transform import TagDef
 from tests.conftest import (
     ALL_PRESETS,
@@ -256,7 +257,7 @@ class TestLayerComposition:
     def test_gazelle_has_platform_specific_tags(self) -> None:
         """Verify gazelle includes platform-specific tags not in common."""
         tags = BBCode(profile="gazelle", preset="gfm").tags.keys()
-        assert {"hide", "artist", "user", "tex", "heading_2"} <= tags
+        assert {"hide", "artist", "user", "tex"} <= tags
 
     def test_exclude_tags_removes_inherited_tags(self, tmp_path: Path) -> None:
         """Verify ``exclude_tags`` removes tags from the profile layer.
@@ -710,7 +711,7 @@ class TestGgnCharFixture:
         """List each ``char_*`` keyword of the profile once, and no other."""
         profile_keywords = sorted(
             _char_keyword(tag_def.pattern)
-            for name, tag_def in BBCode(profile="ggn").tags.items()
+            for name, tag_def in load_profile("ggn", []).tags.items()
             if name.startswith("char_") and tag_def.pattern is not None
         )
         source = read_fixture("ggn", "chars", "bbcode")

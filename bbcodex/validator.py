@@ -7,7 +7,7 @@ from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TextNode
 from bbcodex.emit import emit_bbcode
-from bbcodex.parser import parse, RecoveryInfo, Repair
+from bbcodex.parser import ParagraphEnds, parse, RecoveryInfo, Repair
 
 if TYPE_CHECKING:
     from bbcodex.transform import TagDef
@@ -34,6 +34,7 @@ def validate(
     unknown_tags: Literal["passthrough", "error"] = "passthrough",
     raw_tags: set[str] | None = None,
     known_tags: set[str] | None = None,
+    paragraph_tags: set[str] | None = None,
 ) -> list[ValidationIssue]:
     """Validate BBCode text and return a list of issues.
 
@@ -49,6 +50,8 @@ def validate(
     :param known_tags: Tag names that structure the text. Any other tag is
         text, as written, and is not reported. ``None`` means that every
         tag structures the text.
+    :param paragraph_tags: Tag names that cannot span paragraphs. One
+        left unclosed ends at the first blank line in its content.
     :returns: A list of validation issues sorted by position.
     """
     issues: list[ValidationIssue] = []
@@ -62,6 +65,7 @@ def validate(
         on_recovery=_collect,
         repair=Repair.REOPEN,
         known_tags=known_tags,
+        paragraphs=ParagraphEnds(frozenset(paragraph_tags or ())),
         raw_tags=raw_tags,
     )
 
@@ -77,11 +81,13 @@ def fix(
     self_closing_tags: set[str] | None = None,
     raw_tags: set[str] | None = None,
     known_tags: set[str] | None = None,
+    paragraph_tags: set[str] | None = None,
 ) -> str:
     """Fix structural issues in BBCode text.
 
     Parse the text with error recovery and re-emit a corrected version.
-    Unclosed tags are closed. A misnested tag is closed where its
+    Unclosed tags are closed, a tag in ``paragraph_tags`` at the first
+    blank line in its content. A misnested tag is closed where its
     enclosing tag ends and opened again after it, so ``[b][i]x[/b]y[/i]``
     becomes ``[b][i]x[/i][/b][i]y[/i]``, and an opened-again tag that gets
     no content is left out. The characters added this way are capped at
@@ -104,6 +110,8 @@ def fix(
     :param known_tags: Tag names that structure the text. Any other tag is
         text, as written, and is left alone. ``None`` means that every tag
         structures the text.
+    :param paragraph_tags: Tag names that cannot span paragraphs. One
+        left unclosed ends at the first blank line in its content.
     :returns: The fixed BBCode text.
     """
     ast = parse(
@@ -112,6 +120,7 @@ def fix(
         raw_tags=raw_tags,
         repair=Repair.REOPEN | Repair.CLOSE_TEXT,
         known_tags=known_tags,
+        paragraphs=ParagraphEnds(frozenset(paragraph_tags or ())),
     )
     return emit_bbcode(ast)
 

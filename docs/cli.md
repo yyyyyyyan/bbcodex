@@ -29,6 +29,7 @@ bbcodex convert [FILE] [OPTIONS]
 | `--unknown-tags VALUE` | Unknown tag handling: `passthrough`, `strip` or `error` |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `--escape`, `--no-escape` | Escape plain text that Markdown would read as syntax. The default is the configuration file's `escape`, else on |
+| `--encoding NAME` | Encoding of the input file. The default is `utf-8`. The output is always UTF-8 |
 
 When `--preset` or `--unknown-tags` is omitted, the profile's own setting applies, then the configuration file, then the built-in default. See [Configuration](guide/configuration.md#which-setting-applies).
 
@@ -93,6 +94,7 @@ bbcodex validate [FILE] [OPTIONS]
 | `--unknown-tags VALUE` | `error` reports unknown tags as issues. `passthrough` and `strip` ignore them |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `-v`, `--verbose` | Show the source line for each issue |
+| `--encoding NAME` | Encoding of the input file. The default is `utf-8` |
 
 `validate` settles unknown tags as `convert` does: the flag, then the profile's own setting, then the configuration file, then `passthrough`. See [Configuration](guide/configuration.md#which-setting-applies).
 
@@ -129,6 +131,7 @@ bbcodex fix [FILE] [OPTIONS]
 | `-i`, `--inplace` | Fix the file in place |
 | `--profile NAME` | BBCode profile name |
 | `--profile-dir DIR` | Extra directory to search for profiles |
+| `--encoding NAME` | Encoding of the input file and of the file written. The default is `utf-8` |
 
 `--inplace` and `--output` can't be used together, and `--inplace` needs a `FILE` argument.
 

@@ -27,7 +27,7 @@ from bbcodex.exceptions import (
     ProfileNotFoundError,
     UnknownTagError,
 )
-from bbcodex.parser import parse, Repair
+from bbcodex.parser import ParagraphEnds, parse, Repair
 from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import load_profile, resolve_preset
 from bbcodex.transform import (
@@ -115,6 +115,8 @@ class _ResolvedConfig:
     :param tags: Tag definitions, with every role bound.
     :param self_closing_tags: Names of the self-closing tags.
     :param raw_tags: Names of the tags whose content is not parsed as BBCode.
+    :param paragraph_tags: Names of the tags that cannot span paragraphs,
+        the ``single_line`` ones.
     :param known_tags: The names of the tags that structure the text, or
         ``None`` if every tag does. Set only when ``unknown_tags`` is
         ``passthrough``, where any other tag is text, written as it is. A
@@ -131,6 +133,7 @@ class _ResolvedConfig:
     tags: dict[str, TagDef] = dataclasses.field(default_factory=dict)
     self_closing_tags: set[str] = dataclasses.field(default_factory=set)
     raw_tags: set[str] = dataclasses.field(default_factory=set)
+    paragraph_tags: set[str] = dataclasses.field(default_factory=set)
     known_tags: set[str] | None = None
 
     def with_tags(self, tags: dict[str, TagDef]) -> _ResolvedConfig:
@@ -141,6 +144,7 @@ class _ResolvedConfig:
             tags=tags,
             self_closing_tags={name for name, tag in defs if tag.self_closing},
             raw_tags={name for name, tag in defs if tag.raw},
+            paragraph_tags={name for name, tag in defs if tag.single_line},
             known_tags=(
                 {name for name, tag in defs if tag.pattern is None}
                 if self.unknown_tags == "passthrough"
@@ -369,7 +373,10 @@ class BBCode:
             text = strip_markers(text)
         limit = _output_limit(self._config.max_output_ratio, len(text))
         had_trailing_newline = text.endswith("\n")
-        text = apply_regex_tags(text, self._config.tags, protect_output=escape)
+        written: list[tuple[int, int]] = []
+        text = apply_regex_tags(
+            text, self._config.tags, protect_output=escape, written=written
+        )
         if len(text) > limit:
             raise OutputTooLargeError(limit)
         nodes = parse(
@@ -378,6 +385,9 @@ class BBCode:
             raw_tags=self._config.raw_tags,
             repair=Repair.REOPEN,
             known_tags=self._config.known_tags,
+            paragraphs=ParagraphEnds(
+                frozenset(self._config.paragraph_tags), tuple(written)
+            ),
         )
         if text.endswith("\n") and _ends_in_raw_tag(nodes, self._config.raw_tags):
             had_trailing_newline = False
@@ -432,14 +442,16 @@ class BBCode:
             validator_strategy,
             raw_tags=self._config.raw_tags,
             known_tags=self._config.known_tags,
+            paragraph_tags=self._config.paragraph_tags,
         )
 
     def fix(self, text: str) -> str:
         """Fix structural issues in BBCode text.
 
         Parse the text with error recovery and re-emit a corrected
-        version. Unclosed tags are closed. A misnested tag is closed where
-        its enclosing tag ends and opened again after it, so
+        version. Unclosed tags are closed, a link or other ``single_line``
+        tag at the first blank line in its content. A misnested tag is
+        closed where its enclosing tag ends and opened again after it, so
         ``[b][i]x[/b][/i]`` becomes ``[b][i]x[/i][/b]``. A closing tag that
         matches no opening tag is kept as text. Closing tags go before the
         whitespace that ends the text. Tags nested past 100 levels are kept
@@ -470,6 +482,7 @@ class BBCode:
             self._config.self_closing_tags,
             raw_tags=self._config.raw_tags,
             known_tags=self._config.known_tags,
+            paragraph_tags=self._config.paragraph_tags,
         )
         return restore_regex_tags(fixed, saved, fillers)
 
@@ -487,6 +500,14 @@ class BBCode:
         """Return the immutable mapping of tag names to definitions.
 
         Role-mode tags appear already bound: each carries the active
-        preset's rendering for its role.
+        preset's rendering for its role. Regex-mode definitions are left
+        out: they match text by their pattern, and their names, such as
+        ``list_unordered``, are not tags a post can contain.
         """
-        return MappingProxyType(self._config.tags)
+        return MappingProxyType(
+            {
+                name: tag
+                for name, tag in self._config.tags.items()
+                if tag.pattern is None
+            }
+        )

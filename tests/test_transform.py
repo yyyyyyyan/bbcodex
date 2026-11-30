@@ -875,6 +875,49 @@ _MASK_TAGS = {
 }
 
 
+class TestRegexOutputSpans:
+    """Report where each regex replacement wrote, through later passes."""
+
+    _BOLD = TagDef(pattern=r"\[x\](.*?)\[/x\]", replace="<{1}>")
+    _WRAP = TagDef(pattern=r"\{\{(.*?)\}\}", replace="[{1}]")
+    _CODE = TagDef(template="`{content}`", raw=True)
+
+    @pytest.mark.parametrize(
+        ("text", "tags", "expected"),
+        [
+            pytest.param(
+                "a [x]b[/x] c [x]d[/x]",
+                {"x": _BOLD},
+                ("a <b> c <d>", [(2, 5), (8, 11)]),
+                id="one-pass",
+            ),
+            pytest.param(
+                "{{a [x]b[/x]}} c",
+                {"x": _BOLD, "w": _WRAP},
+                ("[a <b>] c", [(0, 7)]),
+                id="later-pass-takes-in-an-earlier-span",
+            ),
+            pytest.param(
+                "[x][code]q[/code][/x] z",
+                {"x": _BOLD, "code": _CODE},
+                ("<[code]q[/code]> z", [(0, 16)]),
+                id="raw-content-restored-inside",
+            ),
+            pytest.param("plain", {"x": _BOLD}, ("plain", []), id="no-match"),
+        ],
+    )
+    def test_spans(
+        self,
+        text: str,
+        tags: dict[str, TagDef],
+        expected: tuple[str, list[tuple[int, int]]],
+    ) -> None:
+        """Give the start and end of each replacement's output in the result."""
+        written: list[tuple[int, int]] = []
+        result = apply_regex_tags(text, tags, written=written)
+        assert (result, written) == expected
+
+
 def _mask(text: str, tags: dict[str, TagDef]) -> tuple[str, list[str]]:
     """Mask the text and return it with the stretches, leaving out the fillers."""
     masked, saved, _ = mask_regex_tags(text, tags, set(), set())

@@ -540,7 +540,11 @@ _ESCAPED_SLOT = f"{_SLOT}0{_SLOT}"
 
 
 def apply_regex_tags(
-    text: str, tags: dict[str, TagDef], *, protect_output: bool = False
+    text: str,
+    tags: dict[str, TagDef],
+    *,
+    protect_output: bool = False,
+    written: list[tuple[int, int]] | None = None,
 ) -> str:
     """Apply all regex-mode tag substitutions to raw text.
 
@@ -558,6 +562,9 @@ def apply_regex_tags(
     :param protect_output: Mark the Markdown that each replacement writes
         with ``bbcodex.escape.protect``, so that ``transform`` does not
         escape it.
+    :param written: When given, it is filled in place with the start and
+        end of each stretch of the result that a replacement wrote, in
+        order, so that the parser can tell that text from the post's own.
     :returns: The text after all regex substitutions.
     """
     regex_defs = _regex_defs(tags)
@@ -574,8 +581,10 @@ def apply_regex_tags(
     if raw_tags:
         text, saved = _mask_raw_content(text, raw_tags, self_closing_tags)
 
+    unmask = partial(_saved_content, saved)
+
     def restore(masked: str) -> str:
-        return _SLOT_RE.sub(lambda m: saved[int(m.group(1))], masked)
+        return _SLOT_RE.sub(unmask, masked)
 
     def encode_url(run: str) -> str:
         if not saved or _SLOT not in run:
@@ -584,6 +593,7 @@ def apply_regex_tags(
         return f"{_SLOT}{len(saved) - 1}{_SLOT}"
 
     wrap = protect if protect_output else str
+    substitute = _substituter(written)
     present: dict[str, bool] = {}
     for pattern, template, tag_def in regex_defs:
         compiled = re.compile(pattern, _REGEX_FLAGS)
@@ -601,11 +611,79 @@ def apply_regex_tags(
         head = _literal_head(pattern)
         if head and not _holds(text, head, present):
             continue
-        text, count = compiled.subn(replacer, text)
+        text, count = substitute(compiled, replacer, text)
         if count:
             present.clear()
 
-    return restore(text) if saved else text
+    return substitute(_SLOT_RE, unmask, text)[0] if saved else text
+
+
+def _saved_content(saved: list[str], slot: re.Match[str]) -> str:
+    """Return the raw content that a placeholder stands for."""
+    return saved[int(slot.group(1))]
+
+
+def _substituter(
+    spans: list[tuple[int, int]] | None,
+) -> Callable[[re.Pattern[str], Callable[[re.Match[str]], str], str], tuple[str, int]]:
+    """Return a ``subn`` that also moves ``spans`` to its result, if given."""
+    if spans is None:
+        return lambda pattern, replacer, text: pattern.subn(replacer, text)
+    return partial(_substitute_spans, spans=spans)
+
+
+def _substitute_spans(
+    pattern: re.Pattern[str],
+    replacer: Callable[[re.Match[str]], str],
+    text: str,
+    spans: list[tuple[int, int]],
+) -> tuple[str, int]:
+    """Substitute as ``pattern.subn`` does, and move ``spans`` to the result.
+
+    Each replacement adds a span for what it wrote, which takes in every
+    older span that its match touched. Spans that meet are joined.
+
+    :param pattern: The pattern to replace.
+    :param replacer: Builds the replacement for each match.
+    :param text: The text to substitute in.
+    :param spans: Sorted, separate spans of ``text``, replaced in place by
+        the spans of the result.
+    :returns: The result and the number of replacements, as ``subn`` does.
+    """
+    pending = list(spans)
+    pieces: list[str] = []
+    moved: list[tuple[int, int]] = []
+    last = size = i = count = 0
+    for match in pattern.finditer(text):
+        start, end = match.span()
+        offset = size - last
+        while i < len(pending) and pending[i][1] <= start:
+            moved.append((pending[i][0] + offset, pending[i][1] + offset))
+            i += 1
+        head = start + offset
+        while i < len(pending) and pending[i][0] < max(end, start + 1):
+            span_start, span_end = pending[i]
+            head = min(head, span_start + offset)
+            if span_end > end:
+                pending[i] = (end, span_end)
+                break
+            i += 1
+        output = replacer(match)
+        pieces += (text[last:start], output)
+        size += start - last + len(output)
+        moved.append((head, size))
+        last = end
+        count += 1
+    offset = size - last
+    moved.extend((s + offset, e + offset) for s, e in pending[i:])
+    pieces.append(text[last:])
+    spans.clear()
+    for span_start, span_end in moved:
+        if spans and span_start <= spans[-1][1]:
+            spans[-1] = (spans[-1][0], max(spans[-1][1], span_end))
+        else:
+            spans.append((span_start, span_end))
+    return "".join(pieces), count
 
 
 def _regex_defs(tags: dict[str, TagDef]) -> list[tuple[str, str, TagDef]]:

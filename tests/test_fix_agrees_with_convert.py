@@ -256,12 +256,12 @@ class TestValidateSeesTheTreeConvertSees:
         """Report only the auto-closed tag, since its late close finds its tag."""
         issues = BBCode(profile="common").validate("[b][i]x[/b]y[/i]")
         assert [(issue.tag, issue.message) for issue in issues] == [
-            ("i", "Auto-closed due to nesting mismatch")
+            ("i", "Misnested tag: closed by [/b]")
         ]
 
     def test_a_reopened_tag_left_open_is_reported_once(self) -> None:
         """Report the auto-closed tag, and not again that it is unclosed."""
         issues = BBCode(profile="common").validate("[b][i]x[/b]y")
         assert [(issue.tag, issue.message) for issue in issues] == [
-            ("i", "Auto-closed due to nesting mismatch")
+            ("i", "Misnested tag: closed by [/b]")
         ]

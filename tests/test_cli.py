@@ -402,8 +402,12 @@ class TestValidate:
                     "✗ <stdin>:1  Unclosed tag [b]",
                 ],
             ),
+            (
+                "[b][i]x[/b]y[/i]",
+                ["✗ <stdin>:1  Misnested tag [i]: closed by [/b]"],
+            ),
         ],
-        ids=["unclosed", "orphan", "two-unclosed"],
+        ids=["unclosed", "orphan", "two-unclosed", "misnested"],
     )
     def test_issue_names_its_tag(self, source: str, lines: list[str]) -> None:
         """Name the tag after the message of each issue."""
@@ -530,6 +534,81 @@ class TestFix:
         )
 
 
+class TestEncoding:
+    """Test the ``--encoding`` option and the error for a file that is not UTF-8."""
+
+    @pytest.mark.parametrize("command", ["convert", "validate", "fix"])
+    def test_invalid_utf8_is_one_line(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, command: str
+    ) -> None:
+        """Name the file, the byte and its position, and point at ``--encoding``."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "a.txt").write_bytes(b"\xff\xfe bad [b]x[/b]\n")
+        result = runner.invoke(app, [command, "a.txt"])
+        assert (result.exit_code, _one_line(result.output)) == (
+            1,
+            "✗ Error: a.txt is not valid utf-8 (byte 0xff at position 0); "
+            "pass --encoding",
+        )
+
+    def test_convert_reads_the_given_encoding(self, tmp_path: Path) -> None:
+        """Decode the input file with ``--encoding``."""
+        src = tmp_path / "a.txt"
+        src.write_bytes(b"\xe9 [b]x[/b]")
+        result = runner.invoke(app, ["convert", str(src), "--encoding", "cp1252"])
+        assert (result.exit_code, result.output) == (0, "é **x**")
+
+    def test_validate_reads_the_given_encoding(self, tmp_path: Path) -> None:
+        """Validate a file in another encoding."""
+        src = tmp_path / "a.txt"
+        src.write_bytes(b"\xe9 [b]x[/b]")
+        result = runner.invoke(app, ["validate", str(src), "--encoding", "cp1252"])
+        assert result.exit_code == 0
+
+    def test_fix_writes_the_given_encoding(self, tmp_path: Path) -> None:
+        """Write the fixed file back in the encoding that it was read with."""
+        src = tmp_path / "a.txt"
+        src.write_bytes(b"\xe9 [b]x")
+        result = runner.invoke(
+            app, ["fix", str(src), "--inplace", "--encoding", "cp1252"]
+        )
+        assert result.exit_code == 0
+        assert src.read_bytes() == b"\xe9 [b]x[/b]"
+
+    @pytest.mark.parametrize("command", ["convert", "validate", "fix"])
+    @pytest.mark.parametrize("source", [[], ["a.txt"]], ids=["stdin", "file"])
+    def test_unknown_encoding(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        command: str,
+        source: list[str],
+    ) -> None:
+        """Report an encoding name that Python doesn't know, for stdin too."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "a.txt").write_text("x", encoding="utf-8")
+        result = runner.invoke(app, [command, "--encoding", "nope", *source], input="x")
+        assert (result.exit_code, result.output) == (
+            1,
+            "✗ Error: Unknown encoding: 'nope'\n",
+        )
+
+    def test_unencodable_result_keeps_the_existing_file(self, tmp_path: Path) -> None:
+        """Report a character the encoding can't hold, and keep the old output file."""
+        dst = tmp_path / "existing.bbcode"
+        dst.write_text("kept", encoding="utf-8")
+        result = runner.invoke(
+            app,
+            ["fix", "--encoding", "ascii", "-o", str(dst)],
+            input="é [b]x",
+        )
+        assert (result.exit_code, _one_line(result.output)) == (
+            1,
+            f"✗ Error: cannot write 'é' at position 0 as ascii; {dst} is unchanged",
+        )
+        assert dst.read_text(encoding="utf-8") == "kept"
+
+
 class TestProfilesList:
     """Test the ``profiles list`` command."""
 
@@ -611,6 +690,20 @@ class TestProfilesShow:
         """Show a tag's role and the preset's template for it in one row."""
         result = runner.invoke(app, ["profiles", "show", name])
         assert (result.exit_code, _row(result.output, tag)) == (0, row)
+
+    def test_shows_regex_pass(self, tmp_path: Path) -> None:
+        """Show a profile's regex pass as a row with its pattern and replacement."""
+        (tmp_path / "mine.toml").write_text(
+            '[tags.shout]\npattern = "!!(\\\\w+)!!"\nreplace = "{1}"\n',
+            encoding="utf-8",
+        )
+        result = runner.invoke(
+            app, ["profiles", "show", "mine", "--profile-dir", str(tmp_path)]
+        )
+        assert (result.exit_code, _row(result.output, "shout")) == (
+            0,
+            ["shout", "regex", "/!!(\\w+)!!/", "\u2192", "{1}"],
+        )
 
     @pytest.mark.parametrize(
         ("name", "expected"),

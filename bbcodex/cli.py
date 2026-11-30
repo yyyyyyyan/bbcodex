@@ -6,6 +6,7 @@ as well as listing and inspecting profiles and presets.
 
 from __future__ import annotations
 
+import codecs
 import os
 import sys
 import tomllib
@@ -73,6 +74,7 @@ _TOML_TYPE_NAMES = {
 _DEFAULT_PROFILE = "common"
 _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
+_DEFAULT_ENCODING = "utf-8"
 
 _SETUP_ERRORS = (BBCodexError, ValueError, TypeError, OSError)
 
@@ -204,22 +206,48 @@ def _build_profile_dirs(extra_dir: Path | None) -> list[Path]:
     return dirs
 
 
-def _read_input(file: Path | None) -> tuple[str, str]:
-    """Read the file, or stdin when there is none, and return the text and its name."""
+def _read_input(file: Path | None, encoding: str) -> tuple[str, str]:
+    """Read the file, or stdin when there is none, and return the text and its name.
+
+    The encoding is checked first, so that an unknown name fails for stdin too.
+    """
+    try:
+        codecs.lookup(encoding)
+    except LookupError:
+        _fail(f"Unknown encoding: {encoding!r}")
     if file is not None:
         try:
-            return file.read_text(encoding="utf-8"), str(file)
+            return file.read_text(encoding=encoding), str(file)
+        except UnicodeDecodeError as exc:
+            byte = f"0x{exc.object[exc.start]:02x}"
+            _fail(
+                f"{file} is not valid {encoding} (byte {byte} at position "
+                f"{exc.start}); pass --encoding"
+            )
         except OSError as exc:
             _fail(str(exc))
     return str(sys.stdin.read()), "<stdin>"
 
 
-def _write_output(text: str, output: Path | None) -> None:
-    """Write the text to the file, or to stdout when there is none."""
-    if output is not None:
-        output.write_text(text, encoding="utf-8")
-    else:
+def _write_output(
+    text: str, output: Path | None, encoding: str = _DEFAULT_ENCODING
+) -> None:
+    """Write the text to the file, or to stdout when there is none.
+
+    The text is encoded before the file is opened, so a character that the
+    encoding can't hold leaves an existing file as it was.
+    """
+    if output is None:
         sys.stdout.write(text)
+        return
+    try:
+        text.encode(encoding)
+    except UnicodeEncodeError as exc:
+        _fail(
+            f"cannot write {text[exc.start]!r} at position {exc.start} as "
+            f"{encoding}; {output} is unchanged"
+        )
+    output.write_text(text, encoding=encoding)
 
 
 def _resolve_settings(
@@ -345,6 +373,10 @@ _ProfileOption = Annotated[
         "--profile", help="BBCode profile name.", autocompletion=_complete_profile
     ),
 ]
+_EncodingOption = Annotated[
+    str,
+    typer.Option("--encoding", help="Encoding of the input file."),
+]
 _ProfileDirOption = Annotated[
     Path | None,
     typer.Option(
@@ -383,12 +415,13 @@ def convert(
             "(default: config.toml's escape, else on).",
         ),
     ] = None,
+    encoding: _EncodingOption = _DEFAULT_ENCODING,
 ) -> None:
     """Convert BBCode to Markdown."""
     converter = _build_converter(
         profile, preset, unknown_tags, profile_dir, escape=escape
     )
-    text, _ = _read_input(file)
+    text, _ = _read_input(file, encoding)
     try:
         result = converter.convert(text)
     except BBCodexError as exc:
@@ -418,10 +451,11 @@ def validate(
         bool,
         typer.Option("--verbose", "-v", help="Show the source line for each issue."),
     ] = False,
+    encoding: _EncodingOption = _DEFAULT_ENCODING,
 ) -> None:
     """Validate BBCode and report issues."""
     converter = _build_converter(profile, None, unknown_tags, profile_dir)
-    text, display_name = _read_input(file)
+    text, display_name = _read_input(file, encoding)
     try:
         issues = converter.validate(text)
     except BBCodexError as exc:
@@ -431,12 +465,13 @@ def validate(
             for issue in issues:
                 line = _offset_to_line(text, issue.position)
                 location = f"{display_name}:{line}"
+                kind, separator, detail = issue.message.partition(": ")
                 err_console.print(
                     Text.assemble(
                         ("\u2717 ", "red"),
                         (location, "dim"),
                         ("  ", ""),
-                        (f"{issue.message} [{issue.tag}]", ""),
+                        (f"{kind} [{issue.tag}]{separator}{detail}", ""),
                     )
                 )
                 if verbose:
@@ -459,6 +494,12 @@ def fix(
     ] = False,
     profile: _ProfileOption = None,
     profile_dir: _ProfileDirOption = None,
+    encoding: Annotated[
+        str,
+        typer.Option(
+            "--encoding", help="Encoding of the input file and of the file written."
+        ),
+    ] = _DEFAULT_ENCODING,
 ) -> None:
     """Fix structural issues in BBCode."""
     if inplace and output is not None:
@@ -467,7 +508,7 @@ def fix(
         _fail("--inplace requires a FILE argument")
 
     converter = _build_converter(profile, None, None, profile_dir)
-    text, _ = _read_input(file)
+    text, _ = _read_input(file, encoding)
     try:
         before_issues = converter.validate(text)
         result = converter.fix(text)
@@ -478,7 +519,7 @@ def fix(
         fixed_count = len(before_issues) - len(after_issues)
         remaining_count = len(after_issues)
 
-        _write_output(result, file if inplace else output)
+        _write_output(result, file if inplace else output, encoding)
 
         if fixed_count > 0 and remaining_count > 0:
             err_console.print(
@@ -642,7 +683,10 @@ def profiles_show(
             roles = {n: d.role for n, d in resolved.tags.items() if d.role is not None}
             preset_name = _choose_preset(None, name, dirs, config)
             converter = BBCode(profile=name, preset=preset_name, profile_dirs=dirs)
-            tags = dict(converter.tags)
+            tags = {
+                **{n: d for n, d in resolved.tags.items() if d.pattern is not None},
+                **converter.tags,
+            }
             _, chosen_unknown, _ = _resolve_settings(name, None, profile_dir, config)
             unknown_tags = chosen_unknown or resolved.unknown_tags
     except _SETUP_ERRORS as exc:

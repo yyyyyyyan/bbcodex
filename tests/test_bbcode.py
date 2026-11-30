@@ -38,6 +38,7 @@ from bbcodex import (
 from bbcodex.parser import MAX_NESTING_DEPTH, parse
 from tests.conftest import (
     ALL_PRESETS,
+    ALL_PROFILES,
     assert_cost_independent_of_depth,
     assert_scales_linearly,
 )
@@ -537,6 +538,17 @@ class TestTagsProperty:
         """Add the tags from ``with_tags()`` to the instance's tags, removing none."""
         bb = BBCode().with_tags(x=TagDef(template="[{content}]"))
         assert bb.tags.keys() == BBCode().tags.keys() | {"x"}
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_leaves_out_regex_passes(self, profile: str) -> None:
+        """List no regex-mode definition, such as ``list_unordered``."""
+        tags = BBCode(profile=profile).tags
+        assert [name for name, tag in tags.items() if tag.pattern is not None] == []
+
+    def test_regex_extra_tag_converts_but_is_not_listed(self) -> None:
+        """Apply a regex-mode extra tag while keeping its name out of ``tags``."""
+        bb = BBCode(extra_tags={"shout": TagDef(pattern=r"!!(\w+)!!", replace="{1}")})
+        assert ("shout" in bb.tags, bb.convert("a !!b!! c")) == (False, "a b c")
 
 
 class TestImmutability:

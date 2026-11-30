@@ -9,11 +9,11 @@ from __future__ import annotations
 
 import itertools
 import re
-from bisect import bisect_left
-from collections import Counter
+from bisect import bisect_left, bisect_right
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from enum import auto, Enum, Flag
-from typing import TYPE_CHECKING
+from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 
@@ -60,6 +60,7 @@ _TAG_HEAD_RE = re.compile(
 
 
 _BRACKET_RE = re.compile(r"[\[\]]")
+_BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
 
 _CLOSE_RE = re.compile(rf"\[/(?P<name>{_NAME_PATTERN})\]")
@@ -165,6 +166,7 @@ class TokenKind(Enum):
     """Classify a tokenized BBCode segment."""
 
     TEXT = "text"
+    LITERAL = "literal"
     OPEN = "open"
     CLOSE = "close"
     END = "end"
@@ -174,7 +176,10 @@ class TokenKind(Enum):
 class Token:
     """Store a tokenized segment of BBCode source text.
 
-    :param kind: The token classification.
+    :param kind: The token classification. ``LITERAL`` is text kept as
+        written that is not the post's own text: a tag outside
+        ``known_tags``, a closing tag with an attribute, or the content of a
+        raw tag.
     :param name: Tag name (lowercase) for OPEN/CLOSE/END, or text content
         for TEXT. An END token ends the raw tag of that name, which has no
         closing tag, at a closing tag that is text.
@@ -188,6 +193,38 @@ class Token:
     position: int
 
 
+@dataclass(frozen=True, slots=True)
+class ParagraphEnds:
+    """Say which unclosed tags end at a blank line, and which lines count.
+
+    :param tags: Names of the tags that cannot span paragraphs, such as a
+        link. One left unclosed ends at the first blank line in its text
+        instead of at the end of the text.
+    :param regex_spans: Sorted, separate stretches of the text that a regex
+        tag wrote, as ``apply_regex_tags`` reports them. A blank line that
+        touches one is the regex tag's output, not a paragraph end.
+    """
+
+    tags: frozenset[str] = frozenset()
+    regex_spans: tuple[tuple[int, int], ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class _Gap:
+    """Locate the first blank line in an open tag's own text.
+
+    :param index: The index of the text among the tag's children.
+    :param text: The text that holds the line.
+    :param start: Where the line starts in the text.
+    :param end: Where the line ends in the text.
+    """
+
+    index: int
+    text: TextNode
+    start: int
+    end: int
+
+
 @dataclass(slots=True)
 class _StackEntry:
     """Represent an open tag on the parser stack.
@@ -199,6 +236,8 @@ class _StackEntry:
     :param reopened: Whether the tag was opened again after a closing tag
         ended it early, so an empty one is dropped instead of emitted. Its
         ``position`` is that of the closing tag that ended it.
+    :param gap: The first blank line in the tag's own text, recorded only
+        while a tag that cannot span paragraphs is open.
     """
 
     name: str
@@ -206,6 +245,7 @@ class _StackEntry:
     position: int
     children: list[Node] = field(default_factory=list)
     reopened: bool = False
+    gap: _Gap | None = None
 
 
 class _OpenTags:
@@ -222,17 +262,36 @@ class _OpenTags:
     :param raw_tags: Names of the raw tags, which are never opened again:
         a raw tag that a closing tag ended early had no closing tag of its
         own, and what follows it is not its content.
+    :param paragraphs: Which unclosed tags end at a blank line, and which
+        blank lines count.
     """
 
-    __slots__ = ("_counts", "_entries", "raw_tags", "reopen_budget")
+    __slots__ = (
+        "_counts",
+        "_entries",
+        "_open_paragraphs",
+        "_regex_ends",
+        "_regex_starts",
+        "paragraph_tags",
+        "raw_tags",
+        "reopen_budget",
+    )
 
     def __init__(
-        self, reopen_budget: int = 0, raw_tags: frozenset[str] = frozenset()
+        self,
+        reopen_budget: int = 0,
+        raw_tags: frozenset[str] = frozenset(),
+        paragraphs: ParagraphEnds | None = None,
     ) -> None:
+        paragraphs = paragraphs or ParagraphEnds()
         self._entries: list[_StackEntry] = []
         self._counts: Counter[str] = Counter()
+        self._open_paragraphs = 0
+        self._regex_starts = [start for start, _ in paragraphs.regex_spans]
+        self._regex_ends = [end for _, end in paragraphs.regex_spans]
         self.reopen_budget = reopen_budget
         self.raw_tags = raw_tags
+        self.paragraph_tags = frozenset(tag.lower() for tag in paragraphs.tags)
 
     def __len__(self) -> int:
         """Return the number of open tags."""
@@ -246,12 +305,55 @@ class _OpenTags:
         """Push an open tag."""
         self._entries.append(entry)
         self._counts[entry.name] += 1
+        self._open_paragraphs += self.ends_at_paragraph(entry)
 
     def pop(self) -> _StackEntry:
         """Pop the innermost open tag."""
         entry = self._entries.pop()
         self._counts[entry.name] -= 1
+        self._open_paragraphs -= self.ends_at_paragraph(entry)
         return entry
+
+    def ends_at_paragraph(self, entry: _StackEntry) -> bool:
+        """Report whether a tag, left unclosed, ends at its first blank line.
+
+        A tag opened again after a misnested closing tag counts too, so a
+        reopened link does not take in the rest of the text either.
+        """
+        return entry.name in self.paragraph_tags and entry.name not in self.raw_tags
+
+    def add_text(self, node: TextNode, root: list[Node], *, prose: bool) -> None:
+        """Add text to the innermost open tag, noting its first blank line.
+
+        :param node: The text to add.
+        :param root: The top-level nodes, which get the text when no tag
+            is open.
+        :param prose: Whether the text is the post's own text. A tag kept as
+            text is not, so a blank line inside it never ends a paragraph.
+        """
+        if not self._entries:
+            root.append(node)
+            return
+        entry = self._entries[-1]
+        if (
+            prose
+            and self._open_paragraphs
+            and entry.gap is None
+            and entry.name not in self.raw_tags
+        ):
+            for match in _BLANK_LINE_RE.finditer(node.text):
+                start, end = match.span()
+                if not self._touches_regex_output(
+                    node.position + start, node.position + end
+                ):
+                    entry.gap = _Gap(len(entry.children), node, start, end)
+                    break
+        entry.children.append(node)
+
+    def _touches_regex_output(self, start: int, end: int) -> bool:
+        """Report whether a stretch of the text overlaps a regex tag's output."""
+        i = bisect_right(self._regex_starts, end - 1) - 1
+        return i >= 0 and self._regex_ends[i] > start
 
     def children_or(self, root: list[Node]) -> list[Node]:
         """Return the child list of the innermost open tag, or ``root`` if none."""
@@ -433,7 +535,7 @@ def _emit_raw_content(
 ) -> int:
     """Append the content of a raw tag to ``tokens``, and return where it ends.
 
-    The content is a TEXT token and then a CLOSE token. A raw tag that is
+    The content is a LITERAL token and then a CLOSE token. A raw tag that is
     never closed gets no CLOSE token. Its content runs to the closing tag
     of the first tag that is open around it, or to the end of the text, as
     an unclosed Markdown code fence ends where its enclosing block quote
@@ -451,14 +553,14 @@ def _emit_raw_content(
                 break
         if content_start < end:
             tokens.append(
-                Token(TokenKind.TEXT, text[content_start:end], None, content_start)
+                Token(TokenKind.LITERAL, text[content_start:end], None, content_start)
             )
         if closer is not None and not state.encloses(closer):
             tokens.append(Token(TokenKind.END, name, None, end))
         return end
     raw_content = text[content_start:close_pos]
     if raw_content:
-        tokens.append(Token(TokenKind.TEXT, raw_content, None, content_start))
+        tokens.append(Token(TokenKind.LITERAL, raw_content, None, content_start))
     tokens.append(Token(TokenKind.CLOSE, name, None, close_pos))
     return close_pos + len(name) + _CLOSING_TAG_OVERHEAD
 
@@ -475,13 +577,15 @@ def _tokenize_tag(
     """
     name = m.name.lower()
     if state.known_tags is not None and name not in state.known_tags:
-        tokens.append(Token(TokenKind.TEXT, text[m.start : m.end], None, m.start))
+        tokens.append(Token(TokenKind.LITERAL, text[m.start : m.end], None, m.start))
         if not m.closing or m.attr is None:
             state.note_unknown(name, closing=m.closing)
         return m.end
     if m.closing:
         if m.attr is not None:
-            tokens.append(Token(TokenKind.TEXT, text[m.start : m.end], None, m.start))
+            tokens.append(
+                Token(TokenKind.LITERAL, text[m.start : m.end], None, m.start)
+            )
         else:
             tokens.append(Token(TokenKind.CLOSE, name, None, m.start))
             state.close(name)
@@ -571,7 +675,7 @@ def raw_content_spans(
         for opening, content in itertools.pairwise(tokens)
         if opening.kind is TokenKind.OPEN
         and opening.name in raw_tags
-        and content.kind is TokenKind.TEXT
+        and content.kind is TokenKind.LITERAL
     ]
 
 
@@ -640,6 +744,7 @@ def _auto_close_above(
 def _notify_mismatched(
     stack: _OpenTags,
     match_index: int,
+    closing_name: str,
     on_recovery: Callable[[RecoveryInfo], None],
 ) -> None:
     """Report each tag above ``match_index``, which a closing tag is about to end."""
@@ -648,7 +753,7 @@ def _notify_mismatched(
         message = (
             "Unclosed tag"
             if entry.name in stack.raw_tags
-            else "Auto-closed due to nesting mismatch"
+            else f"Misnested tag: closed by [/{closing_name}]"
         )
         on_recovery(RecoveryInfo(entry.name, message, entry.position))
 
@@ -673,7 +778,7 @@ def _handle_close_token(
         return False
 
     if on_recovery is not None:
-        _notify_mismatched(stack, match_index, on_recovery)
+        _notify_mismatched(stack, match_index, token.name, on_recovery)
     closed = _auto_close_above(stack, match_index, root)
     _close_top(stack, root)
     for name, attr in closed:
@@ -688,13 +793,73 @@ def _drain_stack(
     stack: _OpenTags,
     root: list[Node],
     on_recovery: Callable[[RecoveryInfo], None] | None,
+    *,
+    cut_paragraphs: bool,
 ) -> None:
-    """Close the tags left open, and report each one that the text opened."""
+    """Close the tags left open, and report each one that the text opened.
+
+    With ``cut_paragraphs``, an unclosed tag that cannot span paragraphs, such as a
+    link, ends at the first blank line in its text or in the text of the
+    unclosed tags inside it, and so do those tags. What follows the line
+    moves out after the link, so an unclosed link does not take in the rest
+    of the text.
+    """
+    cuts = _paragraph_cuts(stack) if cut_paragraphs else [None] * len(stack)
+    moved: deque[list[Node]] = deque()
     while stack:
         entry = stack[-1]
         if on_recovery is not None and not entry.reopened:
             on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
-        _close_top(stack, root)
+        cut = cuts[len(stack) - 1]
+        if isinstance(cut, _Gap):
+            moved.appendleft(_close_at_gap(stack, root, cut))
+        else:
+            _close_top(stack, root)
+        if moved and (not stack or cuts[len(stack) - 1] is None):
+            stack.children_or(root).extend(itertools.chain.from_iterable(moved))
+            moved.clear()
+
+
+def _paragraph_cuts(stack: _OpenTags) -> list[_Gap | Literal["inside"] | None]:
+    """Mark the open tags that end at a blank line, from the outermost in.
+
+    From an unclosed tag that cannot span paragraphs up to the first tag
+    above it whose own text holds a blank line, every tag ends at that line:
+    that tag is cut at its gap, and the tags between end with it
+    (``"inside"``).
+    """
+    cuts: list[_Gap | Literal["inside"] | None] = []
+    active = False
+    for i in range(len(stack)):
+        entry = stack[i]
+        active = active or stack.ends_at_paragraph(entry)
+        if not active:
+            cuts.append(None)
+        elif entry.gap is not None:
+            cuts.append(entry.gap)
+            active = False
+        else:
+            cuts.append("inside")
+    return cuts
+
+
+def _close_at_gap(stack: _OpenTags, root: list[Node], gap: _Gap) -> list[Node]:
+    """Pop the top tag, ending it at its gap, and return what follows the gap."""
+    entry = stack.pop()
+    index, text, start, end = gap.index, gap.text, gap.start, gap.end
+    children = entry.children
+    before = [*children[:index]]
+    if start:
+        before.append(TextNode(text.text[:start], text.position))
+    after: list[Node] = [TextNode(text.text[start:end], text.position + start)]
+    if end < len(text.text):
+        after.append(TextNode(text.text[end:], text.position + end))
+    after.extend(children[index + 1 :])
+    if before or not entry.reopened:
+        stack.children_or(root).append(
+            TagNode(entry.name, entry.attr, tuple(before), position=entry.position)
+        )
+    return after
 
 
 @dataclass(slots=True)
@@ -839,6 +1004,7 @@ def parse(
     *,
     repair: Repair = Repair.NONE,
     known_tags: set[str] | None = None,
+    paragraphs: ParagraphEnds | None = None,
 ) -> tuple[Node, ...]:
     """Parse BBCode text into an AST.
 
@@ -859,6 +1025,10 @@ def parse(
     :param known_tags: Tag names that structure the text. Any other tag is
         kept as text, exactly as written, so it is never reported, closed or
         reordered. ``None`` means that every tag structures the text.
+    :param paragraphs: Which unclosed tags end at the first blank line in
+        their text, such as a link, and which blank lines count. Tags past
+        the nesting cap that are kept as text and left open turn this off,
+        so that ``fix`` closes them where it always has.
     :returns: A tuple of top-level AST nodes.
     """
     self_closing_tags = {tag.lower() for tag in self_closing_tags or ()}
@@ -869,6 +1039,7 @@ def parse(
     stack = _OpenTags(
         reopen_budget=reopen_budget,
         raw_tags=frozenset(raw_tags or ()),
+        paragraphs=paragraphs,
     )
     root: list[Node] = []
     close_text_tags = Repair.CLOSE_TEXT in repair
@@ -876,8 +1047,12 @@ def parse(
 
     for token in tokens:
         match token.kind:
-            case TokenKind.TEXT:
-                stack.children_or(root).append(TextNode(token.name, token.position))
+            case TokenKind.TEXT | TokenKind.LITERAL:
+                stack.add_text(
+                    TextNode(token.name, token.position),
+                    root,
+                    prose=token.kind is TokenKind.TEXT,
+                )
 
             case TokenKind.OPEN:
                 if token.name in self_closing_tags:
@@ -903,9 +1078,10 @@ def parse(
             case TokenKind.END:
                 _end_raw_tag(token, stack, root, on_recovery)
 
+    text_closers = overflow.closing_tags(len(text))
     if close_text_tags:
-        stack.children_or(root).extend(overflow.closing_tags(len(text)))
-    _drain_stack(stack, root, on_recovery)
+        stack.children_or(root).extend(text_closers)
+    _drain_stack(stack, root, on_recovery, cut_paragraphs=not text_closers)
     if trailing:
         root.append(TextNode(trailing, len(text) - len(trailing)))
     return tuple(root)

@@ -83,8 +83,14 @@ class TestValidate:
             pytest.param(
                 "[b][i]text[/b][/i]",
                 "passthrough",
-                [ValidationIssue("i", "Auto-closed due to nesting mismatch", 3)],
+                [ValidationIssue("i", "Misnested tag: closed by [/b]", 3)],
                 id="mismatched",
+            ),
+            pytest.param(
+                "[i][b]text[/i][/b]",
+                "passthrough",
+                [ValidationIssue("b", "Misnested tag: closed by [/i]", 3)],
+                id="mismatched-names-its-closing-tag",
             ),
             pytest.param(
                 "[/b]text",
@@ -117,6 +123,20 @@ class TestValidate:
     ) -> None:
         """Report every issue, sorted by position."""
         assert validate(text, tags=_TAGS, unknown_tags=unknown_tags) == expected
+
+    def test_cut_link_reports_each_unknown_tag_once(self) -> None:
+        """Report an unknown tag inside a cut link once, at its opening tag."""
+        issues = validate(
+            "[url=x][foo]a\n\nb",
+            tags={"url": _B},
+            unknown_tags="error",
+            paragraph_tags={"url"},
+        )
+        assert issues == [
+            ValidationIssue("url", "Unclosed tag", 0),
+            ValidationIssue("foo", "Unclosed tag", 7),
+            ValidationIssue("foo", "Unknown tag", 7),
+        ]
 
     @pytest.mark.parametrize(
         ("profile", "text"),
@@ -159,6 +179,82 @@ class TestFix:
     def test_self_closing_tag_is_kept(self) -> None:
         """Leave a self-closing ``[hr]`` without a closing tag."""
         assert fix("[hr]", self_closing_tags={"hr"}) == "[hr]"
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("[url=x]a\n\nb", "[url=x]a[/url]\n\nb", id="lf"),
+            pytest.param("[url=x]a\r\n\r\nb", "[url=x]a[/url]\r\n\r\nb", id="crlf"),
+            pytest.param("[url=x]a\r\rb", "[url=x]a[/url]\r\rb", id="cr"),
+        ],
+    )
+    def test_unclosed_paragraph_tag_closes_at_blank_line(
+        self, text: str, expected: str
+    ) -> None:
+        """Close an unclosed link before the first blank line, keeping its breaks."""
+        assert fix(text, paragraph_tags={"url"}) == expected
+
+    def test_raw_link_keeps_its_literal_content(self) -> None:
+        """Close a raw link tag at the end, keeping its content literal."""
+        bb = BBCode(extra_tags={"x": TagDef(role="link", raw=True)})
+        assert bb.fix("[x=y]a\n\n[b]b[/b]") == "[x=y]a\n\n[b]b[/b][/x]"
+
+    def test_blank_line_inside_an_unknown_tag_is_left_alone(self) -> None:
+        """Close the link after an unknown tag that holds a blank line, stably."""
+        text = "[url=x]a [foo=p\n\nq] z"
+        fixed = fix(text, known_tags={"url"}, paragraph_tags={"url"})
+        assert (fixed, fix(fixed, known_tags={"url"}, paragraph_tags={"url"})) == (
+            f"{text}[/url]",
+            f"{text}[/url]",
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param("[url=x]a\n\nb", id="lf"),
+            pytest.param("[url=x]a\r\n\r\nb", id="crlf"),
+            pytest.param("[url=x]a\r\rb", id="cr"),
+            pytest.param(
+                "[url=x]see [list][*]a\n\n[*]b[/list] more",
+                id="blank-line-in-a-regex-tag",
+            ),
+            pytest.param(
+                "[b][url=x]a[/b] rest\n\n[list][*]one[/list]", id="reopened-link"
+            ),
+            pytest.param(
+                "[url=x]" + "[b]" * 99 + "[code]a\n\nb[/code] z\n\nw",
+                id="raw-content-past-the-cap",
+            ),
+        ],
+    )
+    def test_converting_the_fixed_link_renders_the_same(self, text: str) -> None:
+        """Render a fixed unclosed link as ``convert`` renders the original."""
+        bb = BBCode()
+        assert bb.convert(bb.fix(text)) == bb.convert(text)
+
+    def test_blank_line_in_a_regex_tag_does_not_end_the_link(self) -> None:
+        """Close the link at the end when its only blank line is a list's."""
+        text = "[url=x]see [list][*]a\n\n[*]b[/list] more"
+        assert BBCode().fix(text) == f"{text}[/url]"
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            pytest.param(
+                "[url=x]" + "[b]" * 99 + "[code]a\n\nb[/code] z\n\nw",
+                id="raw-content-past-the-cap",
+            ),
+            pytest.param(
+                "[url=x]" + "[b]" * 99 + "a" + "[i]" * 3 + "\n\nrest",
+                id="tags-kept-as-text-past-the-cap",
+            ),
+        ],
+    )
+    def test_fixing_past_the_nesting_cap_is_stable(self, text: str) -> None:
+        """Fix again without change when the link holds tags past the cap."""
+        bb = BBCode()
+        fixed = bb.fix(text)
+        assert bb.fix(fixed) == fixed
 
     @pytest.mark.parametrize(
         ("broken", "expected"),
@@ -411,7 +507,7 @@ class TestRecoveryInfo:
             ),
             pytest.param(
                 "[b][i]text[/b]",
-                [RecoveryInfo("i", "Auto-closed due to nesting mismatch", 3)],
+                [RecoveryInfo("i", "Misnested tag: closed by [/b]", 3)],
                 id="mismatched",
             ),
         ],

@@ -10,6 +10,7 @@ from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.parser import (
     _tokenize,
     MAX_NESTING_DEPTH,
+    ParagraphEnds,
     parse,
     raw_content_spans,
     RecoveryInfo,
@@ -17,7 +18,7 @@ from bbcodex.parser import (
     Token,
     TokenKind,
 )
-from tests.conftest import assert_scales_linearly
+from tests.conftest import assert_cost_independent_of_depth, assert_scales_linearly
 
 
 class TestTokenizer:
@@ -85,12 +86,12 @@ class TestTokenizer:
             pytest.param("[/b]", [Token(TokenKind.CLOSE, "b", None, 0)], id="close"),
             pytest.param(
                 "[/b=foo]",
-                [Token(TokenKind.TEXT, "[/b=foo]", None, 0)],
+                [Token(TokenKind.LITERAL, "[/b=foo]", None, 0)],
                 id="close-with-attribute-is-text",
             ),
             pytest.param(
                 "[/tag extra]",
-                [Token(TokenKind.TEXT, "[/tag extra]", None, 0)],
+                [Token(TokenKind.LITERAL, "[/tag extra]", None, 0)],
                 id="close-with-space-attribute-is-text",
             ),
             pytest.param(
@@ -705,9 +706,7 @@ class TestParseRecovery:
         """Report no unclosed tag for a reopened tag that is dropped as empty."""
         issues: list[RecoveryInfo] = []
         parse("[b][i]x[/b]", on_recovery=issues.append, repair=Repair.REOPEN)
-        assert [issue.message for issue in issues] == [
-            "Auto-closed due to nesting mismatch"
-        ]
+        assert [issue.message for issue in issues] == ["Misnested tag: closed by [/b]"]
 
 
 class TestTokenizerRawTags:
@@ -721,7 +720,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"code"}},
                 [
                     Token(TokenKind.OPEN, "code", None, 0),
-                    Token(TokenKind.TEXT, "[b]text[/b]", None, 6),
+                    Token(TokenKind.LITERAL, "[b]text[/b]", None, 6),
                     Token(TokenKind.CLOSE, "code", None, 17),
                 ],
                 id="content-is-one-text-token",
@@ -740,7 +739,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"code"}},
                 [
                     Token(TokenKind.OPEN, "code", "python", 0),
-                    Token(TokenKind.TEXT, "x = 1", None, 13),
+                    Token(TokenKind.LITERAL, "x = 1", None, 13),
                     Token(TokenKind.CLOSE, "code", None, 18),
                 ],
                 id="attribute-kept",
@@ -750,7 +749,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"code"}},
                 [
                     Token(TokenKind.OPEN, "code", None, 0),
-                    Token(TokenKind.TEXT, "text", None, 6),
+                    Token(TokenKind.LITERAL, "text", None, 6),
                     Token(TokenKind.CLOSE, "code", None, 10),
                 ],
                 id="close-in-any-case",
@@ -760,7 +759,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"code"}},
                 [
                     Token(TokenKind.OPEN, "code", None, 0),
-                    Token(TokenKind.TEXT, "[b]x[i]", None, 6),
+                    Token(TokenKind.LITERAL, "[b]x[i]", None, 6),
                 ],
                 id="no-close-runs-to-the-end",
             ),
@@ -775,7 +774,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"code"}},
                 [
                     Token(TokenKind.OPEN, "code", None, 0),
-                    Token(TokenKind.TEXT, "a[b]c[/b]d[/i]", None, 6),
+                    Token(TokenKind.LITERAL, "a[b]c[/b]d[/i]", None, 6),
                 ],
                 id="no-close-hides-later-tags",
             ),
@@ -785,7 +784,7 @@ class TestTokenizerRawTags:
                 [
                     Token(TokenKind.OPEN, "quote", None, 0),
                     Token(TokenKind.OPEN, "code", None, 7),
-                    Token(TokenKind.TEXT, "x[b]", None, 13),
+                    Token(TokenKind.LITERAL, "x[b]", None, 13),
                     Token(TokenKind.CLOSE, "quote", None, 17),
                     Token(TokenKind.TEXT, "y", None, 25),
                 ],
@@ -797,7 +796,7 @@ class TestTokenizerRawTags:
                 [
                     Token(TokenKind.OPEN, "quote", None, 0),
                     Token(TokenKind.OPEN, "code", None, 7),
-                    Token(TokenKind.TEXT, "a[b ", None, 13),
+                    Token(TokenKind.LITERAL, "a[b ", None, 13),
                     Token(TokenKind.CLOSE, "quote", None, 17),
                     Token(TokenKind.TEXT, " x] after", None, 25),
                 ],
@@ -812,7 +811,7 @@ class TestTokenizerRawTags:
                     Token(TokenKind.TEXT, "a", None, 6),
                     Token(TokenKind.CLOSE, "b", None, 7),
                     Token(TokenKind.OPEN, "code", None, 11),
-                    Token(TokenKind.TEXT, "x", None, 17),
+                    Token(TokenKind.LITERAL, "x", None, 17),
                     Token(TokenKind.CLOSE, "i", None, 18),
                     Token(TokenKind.TEXT, "y", None, 22),
                 ],
@@ -827,7 +826,7 @@ class TestTokenizerRawTags:
                     Token(TokenKind.TEXT, "a", None, 6),
                     Token(TokenKind.CLOSE, "b", None, 7),
                     Token(TokenKind.OPEN, "code", None, 11),
-                    Token(TokenKind.TEXT, "x[/i]y", None, 17),
+                    Token(TokenKind.LITERAL, "x[/i]y", None, 17),
                 ],
                 id="no-close-ignores-a-tag-that-is-not-reopened",
             ),
@@ -840,7 +839,7 @@ class TestTokenizerRawTags:
                     Token(TokenKind.TEXT, "a", None, 6),
                     Token(TokenKind.CLOSE, "b", None, 7),
                     Token(TokenKind.OPEN, "code", None, 11),
-                    Token(TokenKind.TEXT, "x[/i]y", None, 17),
+                    Token(TokenKind.LITERAL, "x[/i]y", None, 17),
                 ],
                 id="no-close-ignores-a-tag-the-budget-cannot-reopen",
             ),
@@ -852,7 +851,7 @@ class TestTokenizerRawTags:
                     Token(TokenKind.TEXT, "a", None, 3),
                     Token(TokenKind.CLOSE, "b", None, 4),
                     Token(TokenKind.OPEN, "code", None, 8),
-                    Token(TokenKind.TEXT, "[/b]x", None, 14),
+                    Token(TokenKind.LITERAL, "[/b]x", None, 14),
                 ],
                 id="no-close-ignores-the-close-of-a-shut-tag",
             ),
@@ -871,7 +870,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"php"}},
                 [
                     Token(TokenKind.OPEN, "php", None, 0),
-                    Token(TokenKind.TEXT, "[MP3 / 320]", None, 5),
+                    Token(TokenKind.LITERAL, "[MP3 / 320]", None, 5),
                     Token(TokenKind.CLOSE, "php", None, 16),
                 ],
                 id="brackets-kept",
@@ -881,7 +880,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"code"}},
                 [
                     Token(TokenKind.OPEN, "code", None, 0),
-                    Token(TokenKind.TEXT, "[code]inner", None, 6),
+                    Token(TokenKind.LITERAL, "[code]inner", None, 6),
                     Token(TokenKind.CLOSE, "code", None, 17),
                     Token(TokenKind.TEXT, "outer", None, 24),
                     Token(TokenKind.CLOSE, "code", None, 29),
@@ -894,7 +893,7 @@ class TestTokenizerRawTags:
                 [
                     Token(TokenKind.TEXT, "before", None, 0),
                     Token(TokenKind.OPEN, "code", None, 6),
-                    Token(TokenKind.TEXT, "x", None, 12),
+                    Token(TokenKind.LITERAL, "x", None, 12),
                     Token(TokenKind.CLOSE, "code", None, 13),
                 ],
                 id="text-before",
@@ -904,7 +903,7 @@ class TestTokenizerRawTags:
                 {"raw_tags": {"code"}},
                 [
                     Token(TokenKind.OPEN, "code", None, 0),
-                    Token(TokenKind.TEXT, "x", None, 6),
+                    Token(TokenKind.LITERAL, "x", None, 6),
                     Token(TokenKind.CLOSE, "code", None, 7),
                     Token(TokenKind.TEXT, "after", None, 14),
                 ],
@@ -1059,3 +1058,224 @@ class TestNestingCap:
         nodes = parse(source, on_recovery=events.append)
         assert _depth(nodes) == n
         assert [event.message for event in events][-1] == "Orphan closing tag"
+
+
+class TestParagraphTags:
+    """End an unclosed tag that cannot span paragraphs at its first blank line."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "[url=x]a\n\nb",
+                (
+                    TagNode("url", "x", (TextNode("a", 7),), position=0),
+                    TextNode("\n\n", 8),
+                    TextNode("b", 10),
+                ),
+                id="unclosed",
+            ),
+            pytest.param(
+                "[url=x]a\n \nb",
+                (
+                    TagNode("url", "x", (TextNode("a", 7),), position=0),
+                    TextNode("\n \n", 8),
+                    TextNode("b", 11),
+                ),
+                id="blank-line-with-a-space",
+            ),
+            pytest.param(
+                "[url=x]a\r\n\r\nb",
+                (
+                    TagNode("url", "x", (TextNode("a", 7),), position=0),
+                    TextNode("\r\n\r\n", 8),
+                    TextNode("b", 12),
+                ),
+                id="crlf-blank-line",
+            ),
+            pytest.param(
+                "[url=x]a\r\rb",
+                (
+                    TagNode("url", "x", (TextNode("a", 7),), position=0),
+                    TextNode("\r\r", 8),
+                    TextNode("b", 10),
+                ),
+                id="cr-blank-line",
+            ),
+            pytest.param(
+                "[url=x]a\r\nb",
+                (TagNode("url", "x", (TextNode("a\r\nb", 7),), position=0),),
+                id="one-crlf-is-not-a-blank-line",
+            ),
+            pytest.param(
+                "[url=x]a\n\nb[/url]",
+                (TagNode("url", "x", (TextNode("a\n\nb", 7),), position=0),),
+                id="closed-spans-paragraphs",
+            ),
+            pytest.param(
+                "[url=x]a\nb",
+                (TagNode("url", "x", (TextNode("a\nb", 7),), position=0),),
+                id="no-blank-line",
+            ),
+            pytest.param(
+                "[url=x]a [b]b\n\nc",
+                (
+                    TagNode(
+                        "url",
+                        "x",
+                        (
+                            TextNode("a ", 7),
+                            TagNode("b", None, (TextNode("b", 12),), position=9),
+                        ),
+                        position=0,
+                    ),
+                    TextNode("\n\n", 13),
+                    TextNode("c", 15),
+                ),
+                id="unclosed-tag-inside-ends-at-the-blank-line",
+            ),
+            pytest.param(
+                "[url=x]a [b]b\n\nc[/b] d",
+                (
+                    TagNode(
+                        "url",
+                        "x",
+                        (
+                            TextNode("a ", 7),
+                            TagNode("b", None, (TextNode("b\n\nc", 12),), position=9),
+                            TextNode(" d", 20),
+                        ),
+                        position=0,
+                    ),
+                ),
+                id="blank-line-in-a-closed-tag-inside",
+            ),
+            pytest.param(
+                "[url=x][code]a\n\nb[/code]",
+                (
+                    TagNode(
+                        "url",
+                        "x",
+                        (TagNode("code", None, (TextNode("a\n\nb", 13),), position=7),),
+                        position=0,
+                    ),
+                ),
+                id="blank-line-in-a-raw-tag",
+            ),
+            pytest.param(
+                "[x=y]a\n\n[b]b[/b]",
+                (TagNode("x", "y", (TextNode("a\n\n[b]b[/b]", 5),), position=0),),
+                id="raw-paragraph-tag-is-not-cut",
+            ),
+            pytest.param(
+                "[email=e]m\n\n[url=x]u\n\nrest",
+                (
+                    TagNode("email", "e", (TextNode("m", 9),), position=0),
+                    TextNode("\n\n", 10),
+                    TagNode("url", "x", (TextNode("u", 19),), position=12),
+                    TextNode("\n\n", 20),
+                    TextNode("rest", 22),
+                ),
+                id="each-unclosed-tag-at-its-own-blank-line",
+            ),
+        ],
+    )
+    def test_unclosed_tag_ends_at_blank_line(
+        self, text: str, expected: tuple[Node, ...]
+    ) -> None:
+        """Move what follows the first blank line out of the unclosed tag."""
+        nodes = parse(
+            text,
+            raw_tags={"code", "x"},
+            paragraphs=ParagraphEnds(frozenset({"url", "email", "x"})),
+        )
+        assert nodes == expected
+
+    def test_blank_line_inside_a_tag_kept_as_text_is_not_a_paragraph_end(
+        self,
+    ) -> None:
+        """Keep an unknown tag that holds a blank line whole, inside the link."""
+        nodes = parse(
+            "[url=x]a [foo=p\n\nq] z",
+            known_tags={"url"},
+            paragraphs=ParagraphEnds(frozenset({"url"})),
+        )
+        assert nodes == (
+            TagNode(
+                "url",
+                "x",
+                (TextNode("a ", 7), TextNode("[foo=p\n\nq]", 9), TextNode(" z", 19)),
+                position=0,
+            ),
+        )
+
+    def test_tag_names_are_read_in_any_case(self) -> None:
+        """Cut a link named in upper case, as tag names are lowercase."""
+        nodes = parse("[url=x]a\n\nb", paragraphs=ParagraphEnds(frozenset({"URL"})))
+        assert nodes == (
+            TagNode("url", "x", (TextNode("a", 7),), position=0),
+            TextNode("\n\n", 8),
+            TextNode("b", 10),
+        )
+
+    def test_reopened_link_ends_at_its_blank_line(self) -> None:
+        """End a link opened again after a misnested closing tag at a blank line."""
+        nodes = parse(
+            "[b][url=x]a[/b] r\n\nz",
+            repair=Repair.REOPEN,
+            paragraphs=ParagraphEnds(frozenset({"url"})),
+        )
+        assert nodes == (
+            TagNode(
+                "b",
+                None,
+                (TagNode("url", "x", (TextNode("a", 10),), position=3),),
+                position=0,
+            ),
+            TagNode("url", "x", (TextNode(" r", 15),), position=11),
+            TextNode("\n\n", 17),
+            TextNode("z", 19),
+        )
+
+    def test_other_tags_still_run_to_the_end(self) -> None:
+        """Leave an unclosed tag that may span paragraphs open to the end."""
+        assert parse("[b]a\n\nb", paragraphs=ParagraphEnds(frozenset({"url"}))) == (
+            TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),
+        )
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(
+                lambda depth: "[url=x]" * depth + "[b]x[/b] " * 20_000 + "\n\nz",
+                id="nested-then-tags-then-blank-line",
+            ),
+            pytest.param(
+                lambda depth: "[url=x]a\n\n" * depth + "[b]x[/b] " * 20_000,
+                id="nested-each-a-paragraph",
+            ),
+        ],
+    )
+    def test_cost_does_not_grow_with_the_unclosed_depth(
+        self, build: Callable[[int], str]
+    ) -> None:
+        """Cut unclosed links nested 99 deep in about the time of one.
+
+        The blank line after many tags is found once while parsing, so the
+        tags are not scanned again for each unclosed link.
+        """
+        assert_cost_independent_of_depth(
+            build,
+            lambda text: parse(text, paragraphs=ParagraphEnds(frozenset({"url"}))),
+            shallow=1,
+            deep=99,
+        )
+
+    def test_time_is_linear_in_the_text_after_the_cut(self) -> None:
+        """Take time linear in the text that moves out of 99 unclosed links."""
+        assert_scales_linearly(
+            lambda n: "[url=x]" * 99 + "a\n\n" + "[b]x[/b] " * n,
+            lambda text: parse(text, paragraphs=ParagraphEnds(frozenset({"url"}))),
+            small=5_000,
+            large=20_000,
+        )
