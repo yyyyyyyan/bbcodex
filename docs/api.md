@@ -13,6 +13,3 @@
         - ProfileNotFoundError
         - UnknownTagError
         - ValidationIssue
-        - Node
-        - TagNode
-        - TextNode

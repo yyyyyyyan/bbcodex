@@ -10,7 +10,7 @@ typecheck:
 	uv run --locked --extra cli ty check bbcodex/ tests/ scripts/
 
 test:
-	uv run --locked --extra cli pytest -r a --cov -v
+	uv run --locked --extra cli pytest -r a --cov
 
 pre-commit:
 	uv run --locked prek run --all-files --show-diff-on-failure

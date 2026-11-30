@@ -2,6 +2,12 @@
 
 bbcodex converts text that its caller may not trust. This policy lists what bbcodex defends against, what it leaves to the caller, and how to report a problem.
 
+- A link or image that a template writes loses a `javascript:`, `vbscript:` or `data:` target, and its URL is percent-encoded.
+- With escaping on, HTML and Markdown syntax in the input show as text. bbcodex does not sanitize the HTML that a preset writes.
+- `convert` caps nesting at 100 levels and its output at the `max_output_ratio` limit. It sets no limit on its running time.
+- Profiles are trusted configuration. Their regular expressions run with no time limit, and bbcodex follows links in their directories.
+- Render the output with a sanitizing renderer, cap the input size and the conversion time, and report a vulnerability privately.
+
 ## What counts as a security issue
 
 Five areas are where input or a profile can do harm. Each section says what bbcodex does today, then what to report.

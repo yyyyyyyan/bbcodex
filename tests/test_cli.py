@@ -5,6 +5,8 @@ from __future__ import annotations
 import importlib.metadata
 import os
 import re
+import runpy
+import sys
 from typing import TYPE_CHECKING
 
 import pytest
@@ -1038,3 +1040,19 @@ class TestNoColor:
         result = runner.invoke(app, ["profiles", "list"])
         assert result.exit_code == 0
         assert "\x1b[" not in result.output
+
+
+class TestModuleEntryPoint:
+    """Test ``python -m bbcodex``."""
+
+    def test_runs_the_cli(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        """Run the same command as ``bbcodex``."""
+        monkeypatch.setattr(sys, "argv", ["bbcodex", "--version"])
+        with pytest.raises(SystemExit) as exit_info:
+            runpy.run_module("bbcodex", run_name="__main__")
+        assert exit_info.value.code == 0
+        assert capsys.readouterr().out == (
+            f"bbcodex {importlib.metadata.version('bbcodex')}\n"
+        )

@@ -6,7 +6,7 @@ The `bbcodex` command needs the `cli` extra:
 pip install "bbcodex[cli]"
 ```
 
-Every command takes `-h` or `--help`, and `bbcodex --version` prints the installed version. The examples on this page use this file:
+Every command takes `-h` or `--help`, and `bbcodex --version` prints the installed version. `python -m bbcodex` runs the same command. The examples on this page use this file:
 
 ```bash
 printf '[b]Hello[/b] [s]old[/s] *not bold*\n' > post.bbcode

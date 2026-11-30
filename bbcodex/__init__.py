@@ -16,7 +16,7 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Literal, TYPE_CHECKING
 
-from bbcodex.ast import Node, TagNode, TextNode
+from bbcodex.ast import Node, TagNode
 from bbcodex.escape import strip_markers
 from bbcodex.exceptions import (
     BBCodexError,
@@ -67,13 +67,10 @@ __all__ = [
     "BBCodexError",
     "CircularLayerError",
     "InvalidNameError",
-    "Node",
     "OutputTooLargeError",
     "PresetNotFoundError",
     "ProfileNotFoundError",
     "TagDef",
-    "TagNode",
-    "TextNode",
     "UnknownTagError",
     "ValidationIssue",
 ]

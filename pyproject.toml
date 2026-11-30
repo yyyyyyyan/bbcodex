@@ -29,6 +29,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/yyyyyyyan/bbcodex"
+Documentation = "https://yyyyyyyan.github.io/bbcodex/"
 Source = "https://github.com/yyyyyyyan/bbcodex"
 Issues = "https://github.com/yyyyyyyan/bbcodex/issues"
 Changelog = "https://github.com/yyyyyyyan/bbcodex/blob/main/CHANGELOG.md"
@@ -38,8 +39,8 @@ bbcodex = "bbcodex.cli:app"
 
 [project.optional-dependencies]
 cli = [
-    "rich>=14.3.3",
-    "typer>=0.24.1",
+    "rich>=13.0.0",
+    "typer>=0.16.0",
 ]
 
 [tool.hatch.build.targets.sdist]

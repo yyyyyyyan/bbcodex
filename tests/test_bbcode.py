@@ -25,17 +25,14 @@ from bbcodex import (
     DEFAULT_MAX_OUTPUT_RATIO,
     InvalidNameError,
     MIN_OUTPUT_LIMIT,
-    Node,
     OutputTooLargeError,
     PresetNotFoundError,
     ProfileNotFoundError,
     TagDef,
-    TagNode,
-    TextNode,
     UnknownTagError,
     ValidationIssue,
 )
-from bbcodex.parser import MAX_NESTING_DEPTH, parse
+from bbcodex.parser import MAX_NESTING_DEPTH
 from tests.conftest import (
     ALL_PRESETS,
     ALL_PROFILES,
@@ -50,13 +47,10 @@ _PUBLIC_NAMES = [
     "BBCodexError",
     "CircularLayerError",
     "InvalidNameError",
-    "Node",
     "OutputTooLargeError",
     "PresetNotFoundError",
     "ProfileNotFoundError",
     "TagDef",
-    "TagNode",
-    "TextNode",
     "UnknownTagError",
     "ValidationIssue",
 ]
@@ -76,18 +70,6 @@ class TestPublicExports:
             r"^\s+- (\w+)$", api.read_text(encoding="utf-8"), re.MULTILINE
         )
         assert sorted(documented) == sorted(bbcodex.__all__)
-
-    def test_parser_builds_nodes_from_the_root_exports(self) -> None:
-        """Give the parser's tree the same classes as the root exports."""
-        tree = (TagNode("b", None, (TextNode("hi", 3),), position=0),)
-        assert parse("[b]hi[/b]") == tree
-
-    def test_text_and_tag_nodes_are_nodes(self) -> None:
-        """Accept both node classes where a ``Node`` is expected."""
-        assert all(
-            isinstance(node, Node)
-            for node in (TextNode("x", 0), TagNode("b", None, (), position=0))
-        )
 
     @pytest.mark.parametrize(
         ("raises", "error"),

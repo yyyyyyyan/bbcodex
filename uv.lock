@@ -76,8 +76,8 @@ docs = [
 
 [package.metadata]
 requires-dist = [
-    { name = "rich", marker = "extra == 'cli'", specifier = ">=14.3.3" },
-    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.24.1" },
+    { name = "rich", marker = "extra == 'cli'", specifier = ">=13.0.0" },
+    { name = "typer", marker = "extra == 'cli'", specifier = ">=0.16.0" },
 ]
 provides-extras = ["cli"]
 

@@ -314,13 +314,16 @@ _UNCLOSED_RAW_MARKDOWN = {
 class TestUnclosedRawTag:
     """Verify an unclosed raw tag holds its content raw, and where it ends."""
 
-    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs(), ids="-".join)
+    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs())
     def test_convert_keeps_the_content_raw(self, profile: str, tag: str) -> None:
         """Render the rest of the text as the raw tag's content, as written."""
+        assert tag in _UNCLOSED_RAW_MARKDOWN, (
+            f"add {tag!r} to _UNCLOSED_RAW_MARKDOWN: the Markdown of [{tag}][b]x"
+        )
         result = BBCode(profile=profile).convert(f"[{tag}][b]x")
         assert result == _UNCLOSED_RAW_MARKDOWN[tag]
 
-    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs(), ids="-".join)
+    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs())
     def test_validate_reports_only_the_unclosed_tag(
         self, profile: str, tag: str
     ) -> None:
@@ -330,7 +333,7 @@ class TestUnclosedRawTag:
             (tag, "Unclosed tag")
         ]
 
-    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs(), ids="-".join)
+    @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs())
     def test_fix_closes_the_raw_tag_and_is_stable(self, profile: str, tag: str) -> None:
         """Append the closing tag, leave the content alone, and fix to a fixed point."""
         bb = BBCode(profile=profile)

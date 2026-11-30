@@ -45,7 +45,7 @@ app = typer.Typer(
 
 profiles_app = typer.Typer(
     name="profiles",
-    help="List and inspect BBCode profiles.",
+    help="List and show the BBCode profiles and the Markdown presets.",
     no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
