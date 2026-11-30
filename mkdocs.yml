@@ -50,6 +50,7 @@ nav:
   - Getting started: getting-started.md
   - User guide:
       - Profiles: guide/profiles.md
+      - How a template renders: guide/template-rendering.md
       - Presets: guide/presets.md
       - Configuration: guide/configuration.md
   - CLI reference: cli.md

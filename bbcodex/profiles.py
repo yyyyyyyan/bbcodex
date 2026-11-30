@@ -93,9 +93,7 @@ def load_profile(
     if profile_dirs:
         path = find_profile_file(name, profile_dirs)
         if path.parent != builtin_profiles_path():
-            with path.open("rb") as f:
-                profile_data = tomllib.load(f)
-            return resolve_profile(profile_data, profile_dirs)
+            return resolve_profile(read_toml(path), profile_dirs)
     return _load_builtin_profile(builtin_profiles_path(), name)
 
 
@@ -201,9 +199,7 @@ def _load_builtin_profile(directory: Path, name: str) -> ResolvedProfile:
     cached.
     """
     path = _find_toml_file(name, [], directory, "profile")
-    with path.open("rb") as f:
-        profile_data = tomllib.load(f)
-    return resolve_profile(profile_data, [])
+    return resolve_profile(read_toml(path), [])
 
 
 @functools.cache
@@ -215,8 +211,7 @@ def _load_builtin_preset(
     The result is immutable, so every caller can share it. A failure is not
     cached.
     """
-    with (directory / f"{name}.toml").open("rb") as f:
-        data = tomllib.load(f)
+    data = read_toml(directory / f"{name}.toml")
 
     _validate_layer_keys(name, data, _ROLES_SECTION)
     syntax = _syntax_of(name, data)
@@ -316,8 +311,7 @@ def _resolve_layers(
         if layer_path in path:
             raise CircularLayerError(layer_name, tuple(p.stem for p in path))
 
-        with layer_path.open("rb") as f:
-            layer_data = tomllib.load(f)
+        layer_data = read_toml(layer_path)
 
         _validate_layer_keys(layer_name, layer_data, section)
         if syntax is not None:
@@ -461,6 +455,22 @@ def _validate_unknown_tags(value: object) -> UnknownTagStrategy:
         msg = f"Invalid unknown_tags value: {value!r} (expected one of {valid})"
         raise ValueError(msg)
     return cast("UnknownTagStrategy", value)
+
+
+def read_toml(path: Path) -> dict[str, Any]:
+    """Read a TOML file, and name the file when its TOML is malformed.
+
+    :param path: The TOML file.
+    :returns: The parsed content.
+    :raises ValueError: If the file is not valid TOML. The message starts with
+        the path.
+    """
+    with path.open("rb") as f:
+        try:
+            return tomllib.load(f)
+        except tomllib.TOMLDecodeError as exc:
+            msg = f"{path}: {exc}"
+            raise ValueError(msg) from exc
 
 
 def builtin_profiles_path() -> Path:

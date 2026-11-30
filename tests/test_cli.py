@@ -221,9 +221,10 @@ class TestCommandErrors:
         result = runner.invoke(
             app, [command, "--unknown-tags", value], input="[zzz]q[/zzz]"
         )
-        assert (result.exit_code, result.output) == (
+        assert (result.exit_code, _one_line(result.output)) == (
             1,
-            f"\u2717 Error: Invalid unknown_tags value: '{value}'\n",
+            f"\u2717 Error: Invalid --unknown-tags value: '{value}' "
+            "(expected one of ['error', 'passthrough', 'strip'])",
         )
 
     @pytest.mark.parametrize("command", ["convert", "validate", "fix"])
@@ -260,7 +261,7 @@ class TestCommandErrors:
             ),
             pytest.param(
                 {"child": "unknown_tags = \n"},
-                "\u2717 Error: Invalid value (at line 1, column 16)",
+                "\u2717 Error: child.toml: Invalid value (at line 1, column 16)",
                 id="malformed",
             ),
             pytest.param(
@@ -271,14 +272,17 @@ class TestCommandErrors:
         ],
     )
     def test_show_bad_profile_exits_1(
-        self, tmp_path: Path, files: dict[str, str], expected: str
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        files: dict[str, str],
+        expected: str,
     ) -> None:
         """Exit 1 with a one-line error when ``profiles show`` reads a bad profile."""
+        monkeypatch.chdir(tmp_path)
         for name, content in files.items():
             (tmp_path / f"{name}.toml").write_text(content, encoding="utf-8")
-        result = runner.invoke(
-            app, ["profiles", "show", "child", "--profile-dir", str(tmp_path)]
-        )
+        result = runner.invoke(app, ["profiles", "show", "child", "--profile-dir", "."])
         assert isinstance(result.exception, SystemExit)
         assert (result.exit_code, _one_line(result.output)) == (1, expected)
 
@@ -637,7 +641,42 @@ class TestProfilesList:
             app, ["profiles", "list", "--profile-dir", str(tmp_path)]
         )
         assert result.exit_code == 0
-        assert "  myprofile  My custom profile" in result.output.splitlines()
+        assert any(
+            re.fullmatch(r"  myprofile +My custom profile", line)
+            for line in result.output.splitlines()
+        )
+
+    def test_skips_a_malformed_profile_with_a_warning(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Warn about a profile that is not valid TOML and list the others."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "broken.toml").write_text("unknown_tags = \n", encoding="utf-8")
+        (tmp_path / "fine.toml").write_text('description = "Ok"\n', encoding="utf-8")
+        result = runner.invoke(app, ["profiles", "list", "--profile-dir", "."])
+        lines = result.output.splitlines()
+        assert result.exit_code == 0
+        assert any(re.fullmatch(r"  fine +Ok", line) for line in lines)
+        assert not any(line.startswith("  broken") for line in lines)
+        assert (
+            "! Skipped broken.toml: Invalid value (at line 1, column 16)"
+            in _one_line(result.output)
+        )
+
+    def test_aligns_descriptions(self, tmp_path: Path) -> None:
+        """Start every description in one column, whatever the length of the name."""
+        (tmp_path / "ab.toml").write_text('description = "Short"\n', encoding="utf-8")
+        result = runner.invoke(
+            app, ["profiles", "list", "--profile-dir", str(tmp_path)]
+        )
+        rows = [
+            match
+            for line in result.output.splitlines()
+            if (match := re.match(r"  (\S+(?: \(default\))?) +(\S.*)", line))
+        ]
+        assert result.exit_code == 0
+        assert len(rows) > len(ALL_PROFILES)
+        assert len({row.start(2) for row in rows}) == 1
 
 
 class TestProfilesShow:
@@ -977,10 +1016,27 @@ class TestConfig:
             ["convert", "--profile", "stripper", "--profile-dir", str(tmp_path)],
             input="[zzz]q[/zzz]",
         )
-        assert (result.exit_code, result.output) == (
+        assert (result.exit_code, _one_line(result.output)) == (
             1,
-            "\u2717 Error: Invalid unknown_tags value: 'bogus'\n",
+            "\u2717 Error: Invalid unknown_tags value: 'bogus' "
+            "(expected one of ['error', 'passthrough', 'strip'])",
         )
+
+    @pytest.mark.parametrize("profile", ["broken", "child"])
+    def test_malformed_profile_names_its_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, profile: str
+    ) -> None:
+        """Start the TOML error with the file's path, for a layer too."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "broken.toml").write_text("unknown_tags = \n", encoding="utf-8")
+        (tmp_path / "child.toml").write_text('layers = ["broken"]\n', encoding="utf-8")
+        result = runner.invoke(
+            app,
+            ["convert", "--profile", profile, "--profile-dir", "."],
+            input="[b]x[/b]",
+        )
+        assert result.exit_code == 1
+        assert _one_line(result.output).startswith("\u2717 Error: broken.toml: ")
 
 
 class TestCompletion:

@@ -9,7 +9,6 @@ from __future__ import annotations
 import codecs
 import os
 import sys
-import tomllib
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Annotated, Any, cast, get_args, NoReturn
@@ -34,6 +33,7 @@ from bbcodex.profiles import (
     is_valid_name,
     load_preset,
     load_profile,
+    read_toml,
 )
 from bbcodex.transform import UnknownTagStrategy
 
@@ -75,6 +75,7 @@ _DEFAULT_PROFILE = "common"
 _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
 _DEFAULT_ENCODING = "utf-8"
+_DEFAULT_MARK = " (default)"
 
 _SETUP_ERRORS = (BBCodexError, ValueError, TypeError, OSError)
 
@@ -133,19 +134,15 @@ def _config_dir() -> Path:
 def _read_user_config() -> tuple[Path, dict[str, object]] | None:
     """Read the user's ``config.toml``.
 
+    A file that is not valid TOML raises a ``ValueError`` that names it.
+
     :returns: The file's path and its content, or ``None`` when there is no file.
-    :raises ValueError: If the file is not valid TOML.
     """
     config_path = _config_dir() / _CONFIG_FILENAME
     if not config_path.is_file():
         return None
 
-    with config_path.open("rb") as f:
-        try:
-            return config_path, dict(tomllib.load(f))
-        except tomllib.TOMLDecodeError as exc:
-            msg = f"{config_path}: {exc}"
-            raise ValueError(msg) from exc
+    return config_path, dict(read_toml(config_path))
 
 
 @dataclass(frozen=True, slots=True)
@@ -272,14 +269,19 @@ def _resolve_settings(
     dirs = _build_profile_dirs(profile_dir)
 
     config_unknown = config.get(_KEY_UNKNOWN_TAGS, _DEFAULT_UNKNOWN_TAGS)
-    for candidate in (unknown_tags, config_unknown):
-        if candidate is not None and candidate not in get_args(UnknownTagStrategy):
-            _fail(f"Invalid unknown_tags value: {candidate!r}")
+    valid = sorted(get_args(UnknownTagStrategy))
+    if unknown_tags is not None and unknown_tags not in valid:
+        _fail(
+            f"Invalid --unknown-tags value: {unknown_tags!r} (expected one of {valid})"
+        )
+    if config_unknown not in valid:
+        _fail(
+            f"Invalid unknown_tags value: {config_unknown!r} (expected one of {valid})"
+        )
 
     if unknown_tags is None:
-        with find_profile_file(effective_profile, dirs).open("rb") as f:
-            if _KEY_UNKNOWN_TAGS in tomllib.load(f):
-                return effective_profile, None, dirs
+        if _KEY_UNKNOWN_TAGS in read_toml(find_profile_file(effective_profile, dirs)):
+            return effective_profile, None, dirs
         unknown_tags = config_unknown
 
     return effective_profile, cast("UnknownTagStrategy", unknown_tags), dirs
@@ -538,18 +540,29 @@ def fix(
             _succeed("No issues found")
 
 
-def _print_listing(title: str, entries: dict[str, Path], default: str) -> None:
-    """Print a titled list of names with their descriptions, marking the default."""
+def _listing_label(name: str, default: str) -> str:
+    """Return the name, followed by the default marker when it is the default."""
+    return f"{name}{_DEFAULT_MARK}" if name == default else name
+
+
+def _print_listing(
+    title: str, descriptions: dict[str, str], default: str, width: int
+) -> None:
+    """Print a titled list of names, marking the default, with descriptions aligned.
+
+    ``width`` is the width of the longest label in every list that is printed.
+    """
     out_console.print(Text(title, style="bold"))
-    for name, path in entries.items():
-        suffix = " (default)" if name == default else ""
+    for name, description in descriptions.items():
+        mark = _DEFAULT_MARK if name == default else ""
+        padding = " " * (width - len(name) - len(mark))
         out_console.print(
             Text.assemble(
                 ("  ", ""),
                 (name, "cyan"),
-                (suffix, "dim"),
-                ("  ", ""),
-                (_read_description(path), "dim"),
+                (mark, "dim"),
+                (f"{padding}  ", ""),
+                (description, "dim"),
             )
         )
 
@@ -578,11 +591,18 @@ def _discover_toml_files(dirs: list[Path], kind: str) -> dict[str, Path]:
     return dict(sorted(found.items()))
 
 
-def _read_description(path: Path) -> str:
-    """Read the ``description`` of a TOML file, empty when it has none."""
-    with path.open("rb") as f:
-        data = tomllib.load(f)
-    return str(data.get("description", ""))
+def _read_descriptions(files: dict[str, Path]) -> dict[str, str]:
+    """Map each name to the ``description`` of its file, empty when it has none.
+
+    A file that is not valid TOML is left out, with a warning.
+    """
+    descriptions: dict[str, str] = {}
+    for name, path in files.items():
+        try:
+            descriptions[name] = str(read_toml(path).get("description", ""))
+        except ValueError as exc:
+            err_console.print(Text.assemble(("! ", "yellow"), (f"Skipped {exc}", "")))
+    return descriptions
 
 
 @profiles_app.command("list")
@@ -598,11 +618,23 @@ def profiles_list(
     default_profile = config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
     default_preset = config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
-    profiles = _discover_toml_files([*dirs, builtin_profiles_path()], "profile")
-    _print_listing("PROFILES", profiles, default_profile)
+    profiles = _read_descriptions(
+        _discover_toml_files([*dirs, builtin_profiles_path()], "profile")
+    )
+    presets = _read_descriptions(
+        _discover_toml_files([builtin_presets_path()], "preset")
+    )
+    width = max(
+        len(_listing_label(name, default))
+        for names, default in (
+            (profiles, default_profile),
+            (presets, default_preset),
+        )
+        for name in names
+    )
+    _print_listing("PROFILES", profiles, default_profile, width)
     out_console.print()
-    presets = _discover_toml_files([builtin_presets_path()], "preset")
-    _print_listing("PRESETS", presets, default_preset)
+    _print_listing("PRESETS", presets, default_preset, width)
 
 
 def _find_profile_or_preset(name: str, dirs: list[Path]) -> tuple[Path, bool]:
@@ -674,8 +706,7 @@ def profiles_show(
     unknown_tags = ""
     try:
         config = _load_user_config().strings
-        with path.open("rb") as f:
-            raw = tomllib.load(f)
+        raw = read_toml(path)
         if is_preset:
             tags = load_preset(name)
         else:

@@ -228,28 +228,9 @@ A `{text}` or `{attr}` value is escaped for Markdown, so `[quote=[x](http://evil
 | `html` | text inside an HTML block, such as `<summary>` | Escapes `&`, `<`, `>`, `"` and `'` |
 | `raw` | a value that must stay as written | Inserts the value unchanged |
 
-When a link target starts with a `url` or `image` value that uses `javascript:`, `vbscript:` or `data:`, the tag renders without the link. A target starts at the start of the template, or after `(`, `<`, `"`, `'`, `=` or whitespace, so `<a href="{attr|url}">` is checked too. Without the link, a template that shows `{content}` gives the content, and one that shows `{text}` gives the text, escaped. One that shows neither gives nothing.
+`{content}` takes no filter, because it is Markdown already. An unknown filter raises `ValueError`, and so does a filter on a fence line, where the value becomes the info string. No check reads the scheme of an `html` value, so write a URL in an HTML attribute with `url`, as in `<a href="{attr|url}">`, or use a Markdown link.
 
-An autolink, `<{text|url}>`, also renders without the link when its value has no scheme and is not an email address. CommonMark would read such a value as an HTML tag or as text. This applies only where Markdown reads the brackets: not in a code block, a code span, or after a backslash. A target with a fixed scheme before the value, such as `mailto:{text|url}`, is not checked:
-
-```python
-from bbcodex import BBCode
-
-print(BBCode().convert("[url=javascript:alert(1)]click me[/url]"))
-```
-
-```text
-click me
-```
-
-Inside a fenced code block in the template, an unfiltered value is inserted as written. Only `html` makes a value safe inside HTML text or an HTML attribute that is not a URL. An unfiltered value in an HTML attribute, as in `<a title="{attr}">`, is escaped for Markdown, not for HTML. No check reads the scheme of an `html` value, so write a URL in an HTML attribute with `url`, as in `<a href="{attr|url}">`, or use a Markdown link. `{content}` takes no filter, because it is Markdown already. An unknown filter raises `ValueError`, and so does a filter on a fence line, where the value becomes the info string.
-
-The text in `{content}` is escaped by where the template puts it:
-
-- In a code span or a fenced code block, it is inserted as written.
-- In an HTML block, it is escaped for HTML. A template paragraph that starts with a tag that opens a CommonMark HTML block, such as `<table>` or `<td>`, is an HTML block. This holds only for a tag at the start of a line whose content has no line break. Elsewhere the content is Markdown, and it is escaped as Markdown.
-- In a `$$` block on a preset with `math`, it stays TeX. Spaces break up `$$`, `<` and `](`, and line breaks become spaces, which TeX ignores. A `\` at the end gets a space, so it can't escape the closing `$$`.
-- Anywhere else, it is escaped for Markdown, with the preset's [flavor syntax](presets.md#flavor-syntax).
+[How a template renders](template-rendering.md) says how bbcodex escapes each value and `{content}`, drops an unsafe link, and places a block or a code fence.
 
 A tag with `distribute` can't use `{text}`, because each line would repeat the text of every line. A `distribute` template and a `content_prefix` can't contain a line break, because each level of nesting would multiply the lines. bbcodex raises `ValueError` for each of these.
 
@@ -262,14 +243,6 @@ A tag picks one of these template fields:
 | `template_with_attr` | The tag has an attribute |
 | `template_block` | The content holds a line break |
 | `template_inline` | The tag follows text on its line and its content holds no line break. A tag with an attribute and a `template_with_attr` uses that template instead |
-
-A tag with a `content_prefix` that follows text on its line, and has no usable `template_inline`, starts a paragraph of its own. A blank line goes before it and after it, so `text [quote]q[/quote] more` renders `text`, a quote, and `more`. After only a list or quote marker it stays on that line, inside the item. Inside a list item, the quote and the text after it are indented to the item. The spaces and line breaks that start the text after the quote are dropped.
-
-A tag whose template has no line break, such as bold, a link or a heading, cannot hold a block. A quote inside it stays on the line: `**text > q more**`. A tag whose template starts with a code fence, a rule (`---`), or a `<table>` or `<details>` tag works the other way. That covers `[hr]`, `[pre]`, a multi-line `[code]`, `[table]` and a spoiler with a title. After text on its line, such a tag starts a paragraph of its own, and the text that follows it starts another. So `[hr]text` is `---`, a blank line and `text`, not `---text`.
-
-Some template lines hold only a code fence: three or more backticks or tildes, with an optional info string. Indentation, `>` or a list marker may come before the fence. bbcodex lengthens such a fence when the content holds a run of the same character that is as long. It does the same for an attribute that holds one, when the attribute sits on another line. The fence gets one more character than the longest run, so the content can't close the block early. An attribute on a fence line becomes the info string of that fence, with backticks removed for a backtick fence.
-
-A code span around `{content}` gets a delimiter one backtick longer than any backtick run in the content. It is padded with a space on each side when the content starts or ends with a backtick, or has a space at both ends. An attribute is joined onto one line wherever a template uses it. A line that holds a fence and `{content}` is left as written.
 
 #### Regex mode
 
@@ -319,20 +292,20 @@ A regex tag runs on the whole input with Python's `re` module, before parsing, a
 
 A body that runs lazily to a closing tag, as in `\[list\]\s*([\s\S]*?)\[/list\]`, is quadratic when the closing tag is missing. From every opening tag, `re` scans to the end of the text before it gives up, so doubling the input quadruples the time. Two changes make such a pattern linear:
 
-1. Stop the body at the next opening tag of the same pattern: `((?:(?!\[list\]).)*?)`. A list of another kind inside it is still converted. A list inside a list of the same kind is converted whole by neither form. The old pattern ends the outer list at the inner closing tag. The new one converts the inner list and leaves the outer `[list]` and its items as text. A regular expression can't match nested tags of one kind.
+1. Stop the body at the next opening tag of the same pattern: `((?:(?!\[list\]).)*?)`. A list of another kind inside it is still converted. Neither form converts a list inside a list of the same kind whole. The built-in pattern converts the inner list, and leaves the outer `[list]` and its items as text. A regular expression can't match nested tags of one kind.
 2. Make each whitespace run possessive, with `\s*+` or `\s++`. A possessive run gives back no characters, so `re` doesn't scan again after each one. For the same reason, an item pattern that checks `\s*$` at every position consumes each run with `\s++` instead.
 
-The `[list]` tag definition above, before and after these changes:
+A quadratic `[list]` tag definition, and the built-in one, which has both changes:
 
 ```toml
-# Before: quadratic on unclosed tags and on long whitespace runs
+# Quadratic on unclosed tags and on long whitespace runs
 [tags.list_unordered]
 pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
 replace = '{1}'
 sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
 
-# After: linear
+# Linear
 [tags.list_unordered]
 pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
 replace = '{1}'
@@ -361,7 +334,7 @@ for pattern, text in CASES:
     print(f"{time.process_time() - start:.3f} s  {text[:8]!r}")
 ```
 
-On one machine it prints the following, each pattern before and then after the changes:
+On one machine it prints the following, for each quadratic pattern and then its linear form:
 
 ```text
 3.774 s  '[list][l'
