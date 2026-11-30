@@ -16,9 +16,9 @@ The limit on the output of `convert` is the larger of two numbers: `max_output_r
 
 ## Regex tags in `validate` and `fix`
 
-`convert` rewrites the text that a regex-mode tag matches, such as `[list]...[/list]` or `[[Page]]`, into Markdown. So `validate` and `fix` hide that text:
+`convert` rewrites the text that a regex-mode tag matches, such as Gazelle's `[headline=1]...[/headline]` or `[[Page]]`, into Markdown. So `validate` and `fix` hide that text:
 
-- `validate` doesn't check it. A tag that opens inside such a stretch and closes outside it, or the reverse, is not paired. So `[list][b][/list][/b]` has an orphan closing tag, although `convert` renders it as bold.
+- `validate` doesn't check it. A tag that opens inside such a stretch and closes outside it, or the reverse, is not paired. So `[headline=1][b]x[/headline][/b]` has an orphan closing tag, although `convert` renders `x` as bold.
 - `fix` keeps it as written, and doesn't close or reopen its tags.
 
 For a profile without regex tags, and below the nesting cap, `convert(text) == convert(fix(text))`. With regex tags, `fix` can leave a newline that `convert` would not keep. With `unknown_tags="strip"`, `fix` closes a tag that exists only as a regex pattern, which completes the pattern.

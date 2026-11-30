@@ -12,7 +12,7 @@ a
 
 - item
 
-   continued
+     continued
 
 ```
     kept in code
@@ -25,24 +25,23 @@ a
 
 - x
 
-   > a
-   > b
+     > a
+     > b
 
 - x
 
-   ```
-   a
-   b
-   ```
-
+     ```
+     a
+     b
+     ```
 - a
 
-   b
+     b
 
-   ```
-   x
-   y
-   ```
+     ```
+     x
+     y
+     ```
 
 **x**
 

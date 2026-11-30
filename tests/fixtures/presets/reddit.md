@@ -74,7 +74,7 @@ line
 
    y
    ```
-1. two
+2. two
 
 [link](http://example.com%20#%20INJECT)
 
@@ -96,13 +96,21 @@ more text
   x
   # INJECT
   ```
-
 - two
-
 - > a
   > b
 
 - two
+
+1. lettered
+   - nested bullet
+2. second letter
+1. roman
+2. numerals
+1. numbered
+   1. nested number
+
+[1. lettered in a link](http://example.com)
 
 | Head |
 | --- |
@@ -219,8 +227,10 @@ l1
 > q
 
 b](http://example.com)
-[a- one
+[a
+- one
 - two
+
 b](http://example.com)
 text
 
@@ -246,7 +256,6 @@ text Title: >!x!< more
 - item
 
   > q
-
 **x > q y**
 [a > q](http://example.com)
 - item

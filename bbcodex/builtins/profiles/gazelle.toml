@@ -54,14 +54,18 @@ template = "{content}"
 template = "<details><summary>Mature: {attr|html}</summary>\n\n{content}\n\n</details>"
 template_no_attr = "<details><summary>Mature content</summary>\n\n{content}\n\n</details>"
 
-# Inline lists (Gazelle-specific, no wrapper tag) — regex
-[tags.star_list]
-pattern = '\[\*\][ \t]*(.*?)(?=\[\*\]|\[#\]|\n|\Z)'
-replace = "- {1}\n"
+# Gazelle lists need no [list]: outside one, each [*] or [#] item is one
+# line. [#] stays numbered inside a [list] too.
+[tags."*"]
+role = "list_item"
+item_of = "list"
+line_item = true
 
-[tags.hash_list]
-pattern = '\[#\][ \t]*(.*?)(?=\[\*\]|\[#\]|\n|\Z)'
-replace = "1. {1}\n"
+[tags."#"]
+template = "1. {content}"
+item_of = "list"
+line_item = true
+own_template = true
 
 # Entity links (render as plain text or markdown links)
 [tags.artist]

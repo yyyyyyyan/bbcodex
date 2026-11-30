@@ -1,24 +1,6 @@
 description = "phpBB forum software"
 layers = ["common"]
 
-[tags.list_ordered_1]
-pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "1. {1}\n"
-
-[tags.list_ordered_a]
-pattern = '\[list=a\]\s*+((?:(?!\[list=a\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
-[tags.list_ordered_i]
-pattern = '\[list=i\]\s*+((?:(?!\[list=i\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
 # The editor writes an inline attachment as [attachment=0]file.png[/attachment].
 # The file is stored on the forum, so the Markdown names it.
 [tags.attachment]

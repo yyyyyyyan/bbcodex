@@ -68,7 +68,7 @@ The CLI uses the first of these that is set:
 
 ## Roles
 
-Every built-in preset defines these 24 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` previews only each role's main template.
+Every built-in preset defines these 26 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` previews only each role's main template.
 
 | Role | Tags in `common` | `commonmark` template |
 |---|---|---|
@@ -96,8 +96,28 @@ Every built-in preset defines these 24 roles. The table shows the tags of the `c
 | `table_row` | `[tr]` | `<tr>\n{content}</tr>\n` |
 | `table_header` | `[th]` | `<th>\n\n{content}\n\n</th>` |
 | `table_cell` | `[td]` | `<td>\n\n{content}\n\n</td>` |
+| `list` | `[list]` | `{content}`, with `template_item = "- {content}"` |
+| `list_item` | `[*]` | `- {content}` |
 
 A table cell and a table header have a blank line before and after their content. An HTML block ends at a blank line, and Markdown inside a cell, such as `**bold**` or a link, is read only after one.
+
+The `list` role renders `[list]` and the `[*]` items directly inside it. Its `template_item` renders each item, and `{n}` in it is the item's number. Its `variants` pick the style from the attribute: `[list]` is a bullet list, and `[list=1]` is a numbered list. Markdown has no lettered or roman lists, so `[list=a]`, `[list=A]`, `[list=i]` and `[list=I]` are HTML `<ol>` lists with a `type`, in every preset but `reddit`, which numbers them. Any other attribute gives a bullet list. The lines of an item after its first are indented to its text, so a nested list, a quote or a code block stays in the item:
+
+```python
+from bbcodex import BBCode
+
+source = "[list=1][*]Install[list][*]with pip[*]with uv[/list][*]Run [code]bbcodex[/code][/list]"
+print(BBCode().convert(source))
+```
+
+```text
+1. Install
+   - with pip
+   - with uv
+2. Run `bbcodex`
+```
+
+The `list_item` role renders a `[*]` that is not directly inside a `[list]`, as a bullet of its own.
 
 The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well. So a one-line callout in the middle of a line is bold (`**{content}**`), and a one-line spoiler without a title is an inline `<details>` element. A spoiler with a title keeps its block form. The `reddit` spoiler is `>!{content}!<` in both places.
 
@@ -124,6 +144,7 @@ The other presets change these roles. A role that a preset doesn't list keeps th
 | `reddit` | `table_row` | `{content}\n` |
 | `reddit` | `table_header` | `**{content}**` and a space |
 | `reddit` | `table_cell` | `{content}` and a space |
+| `reddit` | `list` | `{n}. {content}` items for `[list=a]`, `[list=A]`, `[list=i]` and `[list=I]` |
 | `obsidian` | `strikethrough` | `~~{content}~~` |
 | `obsidian` | `highlight` | `=={content}==` |
 | `obsidian` | `spoiler` | `> [!info]- Spoiler\n{content}` |

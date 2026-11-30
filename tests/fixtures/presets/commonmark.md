@@ -94,7 +94,7 @@ line
 
    y
    ```
-1. two
+2. two
 
 [link](http://example.com%20#%20INJECT)
 
@@ -116,13 +116,58 @@ more text
   x
   # INJECT
   ```
-
 - two
-
 - > a
   > b
 
 - two
+
+<ol type="a">
+
+<li>
+
+lettered
+
+- nested bullet
+
+</li>
+
+<li>
+
+second letter
+
+</li>
+
+</ol>
+
+<ol type="I">
+
+<li>
+
+roman
+
+</li>
+
+<li>
+
+numerals
+
+</li>
+
+</ol>
+
+1. numbered
+   1. nested number
+
+[<ol type="a">
+
+<li>
+
+lettered in a link
+
+</li>
+
+</ol>](http://example.com)
 
 <table>
 
@@ -369,8 +414,10 @@ l1
 > q
 
 b](http://example.com)
-[a- one
+[a
+- one
 - two
+
 b](http://example.com)
 text
 
@@ -404,7 +451,6 @@ more
 - item
 
   > q
-
 **x > q y**
 [a > q](http://example.com)
 - item

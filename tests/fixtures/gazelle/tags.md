@@ -41,9 +41,7 @@ preformatted
 ```
 
 - item one
-
 - item two
 
 1. first
-
 1. second

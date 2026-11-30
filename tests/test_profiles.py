@@ -586,17 +586,20 @@ class TestParseTagDef:
                 _parse_tag_def,
                 "Tag",
                 "['content_prefix', 'distribute', 'item_of', 'line_item', "
-                "'pattern', 'pipe_table', 'raw', 'replace', 'role', "
-                "'self_closing', 'single_line', 'skip_blank', 'sub_pattern', "
-                "'sub_replace', 'template', 'template_block', 'template_inline', "
-                "'template_no_attr', 'template_with_attr']",
+                "'own_template', 'pattern', 'pipe_table', 'raw', 'replace', "
+                "'role', 'self_closing', 'single_line', 'skip_blank', "
+                "'sub_pattern', 'sub_replace', 'template', 'template_block', "
+                "'template_inline', 'template_item', 'template_no_attr', "
+                "'template_with_attr', 'variants']",
             ),
             (
                 _parse_role_def,
                 "Role",
-                "['content_prefix', 'distribute', 'pipe_table', 'self_closing', "
+                "['content_prefix', 'distribute', 'own_template', 'pipe_table', "
+                "'self_closing', "
                 "'single_line', 'skip_blank', 'template', 'template_block', "
-                "'template_inline', 'template_no_attr', 'template_with_attr']",
+                "'template_inline', 'template_item', 'template_no_attr', "
+                "'template_with_attr', 'variants']",
             ),
         ],
         ids=["tag", "role"],
@@ -635,6 +638,58 @@ class TestParseTagDef:
         _write_toml(tmp_path / "r.toml", '[tags.strike]\nrole = "strikethrough"\n')
         profile = load_profile("r", [tmp_path])
         assert profile.tags["strike"] == TagDef(role="strikethrough")
+
+    def test_role_definition_reads_variants(self) -> None:
+        """Convert a role's ``variants`` table into one definition per value."""
+        role = _parse_role_def(
+            "list",
+            {"template": "{content}", "variants": {"1": {"template": "<{content}>"}}},
+        )
+        assert role.variants == {"1": TagDef(template="<{content}>")}
+
+    @pytest.mark.parametrize(
+        ("variants", "error", "match"),
+        [
+            pytest.param(
+                ["a"],
+                TypeError,
+                r"must hold one table per attribute value, got list: \['a'\]",
+                id="not-a-table",
+            ),
+            pytest.param(
+                {"a": "x"},
+                TypeError,
+                "variant 'a' must be a table, got str: 'x'",
+                id="variant-not-a-table",
+            ),
+            pytest.param(
+                {"a": {"raw": True, "template": "x"}},
+                ValueError,
+                r"Role 'list': variant 'a' sets \['raw'\]; a variant sets only how",
+                id="parse-field",
+            ),
+            pytest.param(
+                {"a": {"skip_blank": True}},
+                ValueError,
+                "Role 'list': variant 'a' has no template fields",
+                id="no-template",
+            ),
+        ],
+    )
+    def test_bad_variants_raise(
+        self, variants: object, error: type[Exception], match: str
+    ) -> None:
+        """Reject a ``variants`` value that is not a table of role tables."""
+        with pytest.raises(error, match=match):
+            _parse_role_def("list", {"template": "{content}", "variants": variants})
+
+    def test_variant_error_on_a_profile_tag_names_the_tag(self) -> None:
+        """Call a profile's tag a tag, not a preset role, in a variant's error."""
+        with pytest.raises(ValueError, match=r"^Tag 'ul': variant 'a' sets \['raw'\]"):
+            _parse_tag_def(
+                "ul",
+                {"template": "{content}", "variants": {"a": {"raw": True}}},
+            )
 
     def test_role_tag_keeps_item_fields(self) -> None:
         """Read ``item_of`` and ``line_item`` on a role tag."""
@@ -976,6 +1031,8 @@ _ROLE_VOCABULARY = frozenset(
         "table_row",
         "table_header",
         "table_cell",
+        "list",
+        "list_item",
     }
 )
 _STANDARD_TAGS = frozenset(
@@ -1003,6 +1060,8 @@ _STANDARD_TAGS = frozenset(
         "tr",
         "th",
         "td",
+        "list",
+        "*",
     }
 )
 

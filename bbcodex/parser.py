@@ -90,11 +90,10 @@ class ItemRule:
     the text has one.
 
     :param container: The tag that holds the item, as ``list`` holds ``*``.
-    :param line: Whether the item also ends at the first line break in its
-        own text, as a Gazelle ``[*]`` line does. Such an item needs no
-        container, so one outside its container is not reported. Any item
-        outside its container ends at a line break, so that a stray one
-        doesn't hold the rest of the text.
+    :param line: Whether the item is complete without its container, as a
+        Gazelle ``[*]`` line is, so one outside it is not reported. Any item
+        outside its container ends at the first line break in its own text,
+        so that a stray one doesn't hold the rest of the text.
     """
 
     container: str
@@ -530,7 +529,7 @@ class _NameStack:
         """Pop the innermost tags while each is an item that a line break ends."""
         while self._entries:
             rule = self.scopes.rules.get(self._entries[-1][0])
-            if rule is None or not (rule.line or not self._counts[rule.container]):
+            if rule is None or self._counts[rule.container]:
                 return
             self._pop()
 
@@ -615,7 +614,7 @@ class _TagState:
         self._open.push(name, _reopen_cost(name, attr))
 
     def text(self, text: str) -> None:
-        """Record text outside tags, whose line break ends a line item."""
+        """Record text outside tags, whose line break ends a stray item."""
         if "\n" in text:
             self._open.end_line()
 
@@ -1201,7 +1200,7 @@ def _add_text(
     root: list[Node],
     on_recovery: Callable[[RecoveryInfo], None] | None,
 ) -> None:
-    """Add a text token, ending the innermost line items at a line break in it.
+    """Add a text token, ending the innermost stray items at a line break in it.
 
     An item outside its container ends there too. Only a line break that is
     an item's own text ends it, not one in a child tag that is not an item,
@@ -1224,7 +1223,7 @@ def _ends_at_line(stack: _OpenTags) -> bool:
     if not stack:
         return False
     rule = stack.item_rule(stack[-1].name)
-    return rule is not None and (rule.line or not stack.count(rule.container))
+    return rule is not None and not stack.count(rule.container)
 
 
 def _open_item(

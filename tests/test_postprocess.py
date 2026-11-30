@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from bbcodex.postprocess import normalize_block_spacing
+from tests.conftest import assert_scales_linearly
 
 
 class TestNormalizeBlockSpacing:
@@ -242,8 +243,39 @@ class TestFenceInListItem:
                 "- ```\n  a\n  ```\n\nafter",
                 id="paragraph-after-item-is-separated",
             ),
+            pytest.param(
+                "- - ```\n    x\n    y\n    ```",
+                "- - ```\n    x\n    y\n    ```",
+                id="fence-opens-a-nested-item",
+            ),
+            pytest.param(
+                "- a\n\n     ```\n     x\n     y\n     ```\nb",
+                "- a\n\n     ```\n     x\n     y\n     ```\n\nb",
+                id="indented-fence-in-an-item",
+            ),
+            pytest.param(
+                "   ```\na\n    ```\nb\n```",
+                "   ```\na\n    ```\nb\n```",
+                id="top-level-closer-indented-four-is-code",
+            ),
         ],
     )
     def test_normalizes(self, text: str, expected: str) -> None:
         """Treat the fence as one block that starts on the item's line."""
         assert normalize_block_spacing(text) == expected
+
+
+class TestListMarkersStayLinear:
+    """Read a line of many list markers in time linear in its length."""
+
+    @pytest.mark.parametrize(
+        "marker", ["-    ", "1.   ", "- "], ids=["wide-bullet", "number", "bullet"]
+    )
+    def test_marker_run_without_a_fence(self, marker: str) -> None:
+        """Read markers that end in text, not a fence, without backtracking."""
+        assert_scales_linearly(
+            lambda n: marker * n + "x",
+            normalize_block_spacing,
+            small=4_000,
+            large=32_000,
+        )

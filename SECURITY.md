@@ -66,7 +66,7 @@ A profile can define a tag by a regular expression. bbcodex runs it with Python'
 
 The [profile guide](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/guide/profiles.md#running-time-of-regex-tags) says how to write a pattern whose time is linear in the input.
 
-The built-in patterns take time linear in the input. With the `unit3d` profile, 5,000 unclosed `[list]` tags take about 0.05 seconds of CPU time and 20,000 take about 0.2 seconds. A pattern in a profile that you write can backtrack as badly as you make it, which is one reason to treat profiles as trusted.
+The built-in patterns take time linear in the input. With the `gazelle` profile, 5,000 unclosed `[headline=1]` tags take about 0.06 seconds of CPU time and 20,000 take about 0.26 seconds. A pattern in a profile that you write can backtrack as badly as you make it, which is one reason to treat profiles as trusted.
 
 Report it when a built-in pattern takes more than linear time in the length of the input.
 

@@ -492,7 +492,7 @@ class BBCode:
         Role-mode tags appear already bound: each carries the active
         preset's rendering for its role. Regex-mode definitions are left
         out: they match text by their pattern, and their names, such as
-        ``list_unordered``, are not tags a post can contain.
+        ``headline_1``, are not tags a post can contain.
 
         ```python
         >>> BBCode().tags["b"].template

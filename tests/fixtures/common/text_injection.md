@@ -42,7 +42,6 @@ a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
 \`code\`
 
 - \- nested
-
 - \# heading
 
 [a \[x\](http://evil) b](https://example.com)

@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import re
 
-from bbcodex.transform import LIST_MARKER_PATTERN, MIN_FENCE_LENGTH
+from bbcodex.transform import LIST_MARKER_PATTERN, MIN_FENCE_LENGTH, TAB_WIDTH
 
 _FENCED_RE = re.compile(rf"^(`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})")
 _FENCE_OPENER_RE = re.compile(
-    rf"^(?P<lead>{LIST_MARKER_PATTERN}|[ ]*)"
+    rf"^(?P<lead>(?:(?>{LIST_MARKER_PATTERN}))++|[ ]*+)"
     rf"(?P<fence>`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})"
 )
 _LIST_PREFIX_RE = re.compile(rf"^{LIST_MARKER_PATTERN}")
+_LIST_MARKER_RE = re.compile(LIST_MARKER_PATTERN)
 _BLOCKQUOTE_RE = re.compile(r"^>( |$)")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
 _TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
@@ -45,8 +46,10 @@ def _is_closing_fence(line: str, fence_marker: str, base_indent: int = 0) -> boo
 
     :param line: The raw line to check.
     :param fence_marker: The opening fence marker string.
-    :param base_indent: The column where the content of the opening
-        fence's list item starts, or 0 outside a list item.
+    :param base_indent: The column where the content of the list item
+        that holds the opening fence starts, or 0 outside a list item.
+
+
     :returns: Whether the line closes the fence.
     """
     indent = len(line) - len(line.lstrip()) - base_indent
@@ -62,7 +65,7 @@ def _is_closing_fence(line: str, fence_marker: str, base_indent: int = 0) -> boo
 
 
 def _ensure_blank_before(
-    stripped: str,
+    line: str,
     result: list[str],
     blank_count: int,
 ) -> int:
@@ -70,13 +73,20 @@ def _ensure_blank_before(
 
     In BBCode, single newlines are paragraph breaks, so every line
     transition gets a blank line. Consecutive list items and consecutive
-    blockquote lines stay together.
+    blockquote lines stay together, unless a numbered item follows a
+    bullet at the same indentation, or the reverse: the two lists stay
+    apart.
     """
     if not result or blank_count > 0:
         return blank_count
 
+    stripped = line.lstrip()
     previous = result[-1].lstrip()
-    both_list_items = _is_list_item(stripped) and _is_list_item(previous)
+    both_list_items = (
+        _is_list_item(stripped)
+        and _is_list_item(previous)
+        and not _starts_another_list(line, result[-1])
+    )
     both_blockquotes = bool(
         _BLOCKQUOTE_RE.match(stripped)
         and _BLOCKQUOTE_RE.match(_LIST_PREFIX_RE.sub("", previous))
@@ -85,6 +95,14 @@ def _ensure_blank_before(
         return blank_count
 
     return _append_blank(result, blank_count)
+
+
+def _starts_another_list(line: str, previous: str) -> bool:
+    """Tell whether a list item line changes between bullets and numbers."""
+    indent = len(line) - len(line.lstrip())
+    previous_indent = len(previous) - len(previous.lstrip())
+    numbered = line.lstrip()[0].isdigit()
+    return indent == previous_indent and numbered != previous.lstrip()[0].isdigit()
 
 
 def _continues_table(
@@ -114,37 +132,54 @@ def _is_code_span(opener: re.Match[str], line: str) -> bool:
     return bool(opener.group("fence")[0] == "`" and "`" in line[opener.end() :])
 
 
+def _track_list_items(line: str, columns: list[int]) -> int:
+    """Track the list items open at a line, and return the innermost content column.
+
+    A line ends every item whose content starts right of its indentation,
+    and each list marker that starts it opens an item whose content starts
+    after the marker. ``columns`` holds the open items' content columns,
+    outermost first, and is changed in place.
+    """
+    indent = len(line) - len(line.lstrip(" "))
+    while columns and columns[-1] > indent:
+        columns.pop()
+    position = 0
+    column = 0
+    while (marker := _LIST_MARKER_RE.match(line, position)) is not None:
+        for char in marker.group():
+            column += TAB_WIDTH - column % TAB_WIDTH if char == "\t" else 1
+        position = marker.end()
+        columns.append(column)
+    return columns[-1] if columns else 0
+
+
 def _process_line(
     line: str,
     result: list[str],
     blank_count: int,
+    columns: list[int],
 ) -> tuple[int, str, int]:
     """Add one line outside a fence to ``result`` with the spacing it needs.
 
     Return the new blank count, the marker of the fence that the line opens
     (empty when it opens none), and the column where that fence's container
-    starts its content.
+    starts its content. ``columns`` holds the content columns of the open
+    list items, as ``_track_list_items`` keeps them.
     """
-    lstripped = line.lstrip()
-
+    if not line:
+        return _append_blank(result, blank_count), "", 0
+    column = _track_list_items(line, columns)
     opener = _FENCE_OPENER_RE.match(line)
     if opener and not _is_code_span(opener, line):
         lead = opener.group("lead")
         if lead.strip():
-            blank_count = _ensure_blank_before(lstripped, result, blank_count)
+            blank_count = _ensure_blank_before(line, result, blank_count)
         elif result and blank_count == 0:
             blank_count = _append_blank(result, blank_count)
         result.append(line)
-        return (
-            0,
-            str(opener.group("fence")),
-            len(lead.expandtabs(4)) if lead.strip() else 0,
-        )
+        return 0, str(opener.group("fence")), column
 
-    if not line:
-        return _append_blank(result, blank_count), "", 0
-
-    blank_count = _ensure_blank_before(lstripped, result, blank_count)
+    blank_count = _ensure_blank_before(line, result, blank_count)
     result.append(line)
 
     return 0, "", 0
@@ -176,6 +211,7 @@ def normalize_block_spacing(
     fence_indent = 0
     blank_count = 0
     in_table = False
+    columns: list[int] = []
 
     for index, line in enumerate(lines):
         if fence_marker:
@@ -198,7 +234,7 @@ def normalize_block_spacing(
             result.append(row)
             continue
         blank_count, fence_marker, fence_indent = _process_line(
-            row, result, blank_count
+            row, result, blank_count, columns
         )
 
     while result and result[-1] == "":

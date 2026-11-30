@@ -178,9 +178,10 @@ class TestRegexTagsBreakTheRules:
         ),
     )
     def test_convert_of_the_fixed_text_matches(self) -> None:
-        """Render the fixed text as the original, with a tag across a list."""
-        bb = BBCode(profile="common")
-        source = "[b][list][*]a[/b][/list]"
+        """Render the fixed text as the original, with a tag across a headline."""
+        bb = BBCode(profile="gazelle")
+        source = "[b][headline=1]a[/b][/headline]"
+
         assert bb.convert(source) == bb.convert(bb.fix(source))
 
     @pytest.mark.xfail(strict=True, reason=_REGEX_PATTERN_REASON)

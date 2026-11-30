@@ -28,6 +28,16 @@ if TYPE_CHECKING:
 
 runner = CliRunner()
 
+_NOT_FIXABLE = frozenset(
+    {
+        "Orphan closing tag",
+        "Empty item",
+        "Item outside [list]",
+        "Content outside an item",
+    }
+)
+"""Issues that ``fix`` leaves, since repairing them would change the text's meaning."""
+
 
 class TestGoldenProfiles:
     """Verify every profile fixture converts to its golden file."""
@@ -503,14 +513,12 @@ class TestUnclosedRawTag:
         )
 
     @pytest.mark.parametrize("profile", ALL_PROFILES)
-    def test_a_raw_tag_inside_a_list_runs_to_the_end_of_the_text(
-        self, profile: str
-    ) -> None:
-        """Record the limit: the regex pass rewrites ``[list]``, so nothing ends it."""
+    def test_a_raw_tag_inside_a_list_ends_at_the_list(self, profile: str) -> None:
+        """End an unclosed raw tag in a list item at the list's closing tag."""
         bb = BBCode(profile=profile)
         source = "[list][*][code]x[/list] tail [b]t[/b]"
-        assert bb.convert(source) == "- ```\n  x\n   tail [b]t[/b]\n  ```"
-        assert bb.fix(source) == source
+        assert bb.convert(source) == "- `x`\n\ntail **t**"
+        assert bb.fix(source) == "[list][*][code]x[/code][/list] tail [b]t[/b]"
 
     def test_the_text_before_a_closing_tag_of_a_closed_tag_stays_raw(self) -> None:
         """Do not end the raw content at the closing tag of a tag that is shut."""
@@ -557,10 +565,10 @@ class TestRoundTrip:
     def test_fix_of_a_fixture_is_valid_and_stable(
         self, profile: str, name: str
     ) -> None:
-        """Fix every fixture into BBCode that validates and fixes to itself."""
+        """Fix every fixture into BBCode that is stable and has no fixable issue."""
         bb = BBCode(profile=profile)
         fixed = bb.fix(read_fixture(profile, name, "bbcode"))
-        assert bb.validate(fixed) == []
+        assert {issue.message for issue in bb.validate(fixed)} <= _NOT_FIXABLE
         assert bb.fix(fixed) == fixed
 
     def test_orphan_closing_tags_preserved(self) -> None:
@@ -825,8 +833,10 @@ class TestRegexTagsLeakIntoRawTags:
 
     def test_text_with_placeholder_character_converts(self) -> None:
         """Convert text that already holds the placeholder character."""
-        result = BBCode().convert("\ue0000\ue000 [list][*]a[/list] [code]b[/code]")
-        assert result == "\ue0000\ue000 - a\n\n `b`"
+        result = BBCode(profile="gazelle").convert(
+            "\ue0000\ue000 [headline=1]a[/headline] [code]b[/code]"
+        )
+        assert result == "\ue0000\ue000 # a\n\n `b`"
 
     @pytest.mark.parametrize(
         ("profile", "source", "expected"),
@@ -861,8 +871,8 @@ class TestRegexTagsLeakIntoRawTags:
             pytest.param(
                 "common",
                 "[list][*][code]x[/*][*]b[/list]",
-                "- ```\n  x[/*][*]b\n  ```",
-                id="item-closer-inside",
+                "- `x`\n- b",
+                id="ended-by-the-item-closing-tag",
             ),
         ],
     )
@@ -875,9 +885,10 @@ class TestRegexTagsLeakIntoRawTags:
     def test_raw_self_closing_tag_hides_nothing(self) -> None:
         """Run regex tags after a tag that is both raw and self-closing."""
         bb = BBCode(
-            extra_tags={"hrx": TagDef(template="HR", self_closing=True, raw=True)}
+            profile="gazelle",
+            extra_tags={"hrx": TagDef(template="HR", self_closing=True, raw=True)},
         )
-        assert bb.convert("[hrx][list][*]a[/list]") == "HR- a"
+        assert bb.convert("[hrx][headline=1]a[/headline]") == "HR# a"
 
     def test_placeholder_character_keeps_raw_tags_literal(self) -> None:
         """Keep raw content literal in text that holds the placeholder character."""

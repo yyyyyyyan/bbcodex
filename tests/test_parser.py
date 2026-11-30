@@ -1362,6 +1362,11 @@ class TestItems:
                 id="line-break",
             ),
             pytest.param(
+                "[list][#]a\nb[/list]",
+                (TagNode("list", None, (_item(6, TextNode("a\nb", 9), name="#"),)),),
+                id="line-item-in-its-container-spans-lines",
+            ),
+            pytest.param(
                 "[#][b]a\nb[/b]\nc",
                 (
                     _item(

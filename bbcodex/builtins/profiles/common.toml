@@ -92,20 +92,13 @@ template = "{content}"
 [tags.right]
 template = "{content}"
 
-[tags.list_unordered]
-pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
-[tags.list_ordered]
-pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "1. {1}\n"
+# [*] needs no closing tag: it ends at the next [*] or at [/list].
+[tags.list]
+role = "list"
 
 [tags."*"]
-self_closing = true
+role = "list_item"
+item_of = "list"
 
 [tags."#"]
 self_closing = true

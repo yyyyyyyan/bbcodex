@@ -57,11 +57,9 @@ $$E = mc^2$$
 `inline_code`
 
 - item one
-
 - item two
 
 1. first
-
 1. second
 
 $$a $ $ < b>x< /b> [y] (javascript:alert(1))$ $$

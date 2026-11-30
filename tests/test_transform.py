@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
 import re
 import sys
+from types import MappingProxyType
 from typing import Any, cast, TYPE_CHECKING
 
 import pytest
@@ -13,6 +15,7 @@ from bbcodex import BBCode
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN, TEXT_CLOSE, TEXT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
+from bbcodex.parser import ItemRule, parse
 from bbcodex.profiles import load_profile
 from bbcodex.transform import (
     _literal_head,
@@ -1135,18 +1138,6 @@ class TestBuiltinRegexTags:
     @pytest.mark.parametrize(
         ("profile", "source", "expected"),
         [
-            pytest.param(
-                "common",
-                "[list][*]a[list=1][*]b[/list][/list]",
-                "- a- b\n",
-                id="numbered-list-in-list",
-            ),
-            pytest.param(
-                "common",
-                "[list=1][*]a[list][*]b[/list][/list]",
-                "1. a- b\n\n",
-                id="list-in-numbered-list",
-            ),
             pytest.param(
                 "xenforo",
                 "[heading=1]a[heading=2]b[/heading][/heading]",
@@ -3590,3 +3581,159 @@ class TestTemplateCache:
         for run in range(4, 60):
             bb.convert(f"[f]{'`' * run}[/f]\n\n[s]{'`' * run}[/s]")
         assert _parse_template.cache_info().currsize == size
+
+
+_ITEM = TagDef(template="* {content}", item_of="ol")
+_LIST = TagDef(
+    template="{content}",
+    template_item="- {content}",
+    variants={
+        "1": TagDef(template="{content}", template_item="{n}. {content}"),
+        "x": TagDef(
+            template="<ol>\n\n{content}\n\n</ol>", template_item="<li>{content}</li>"
+        ),
+    },
+)
+_LIST_TAGS = {"ol": _LIST, "li": _ITEM, "b": TagDef(template="**{content}**")}
+
+
+def _render_list(source: str) -> str:
+    """Parse ``source`` with ``[li]`` items of ``[ol]``, and render it."""
+    nodes = parse(source, items={"li": ItemRule("ol")})
+    return transform(nodes, _LIST_TAGS)
+
+
+class TestItemTemplates:
+    """Render the items of a container with its ``template_item``."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[ol][li]a[li]b[/ol]", "- a\n- b", id="bullets"),
+            pytest.param("[ol=1][li]a[li]b[/ol]", "1. a\n2. b", id="numbers"),
+            pytest.param(
+                "[ol=x][li]a[/ol]", "<ol>\n\n<li>a</li>\n\n</ol>", id="variant"
+            ),
+            pytest.param("[ol=y][li]a[/ol]", "- a", id="unknown-attribute"),
+            pytest.param("[ol= 1 ][li]a[/ol]", "1. a", id="attribute-edges"),
+            pytest.param(
+                "[ol]\n  [li] a \n\n[li]b\n[/ol]", "- a\n- b", id="blank-text-dropped"
+            ),
+            pytest.param("[ol=1][li][li]a[/ol]", "1. a", id="empty-item-unnumbered"),
+            pytest.param(
+                "[ol][li]a\nb\n\nc[/ol]", "- a\n  b\n\n  c", id="lines-indented"
+            ),
+            pytest.param(
+                "[ol][li]a[ol=1][li]b[li]c[/ol]d[/ol]",
+                "- a\n  1. b\n  2. c\n\n  d",
+                id="nested",
+            ),
+            pytest.param("x [ol][li]a[/ol] y", "x \n- a\n\ny", id="block-after-text"),
+            pytest.param("[b][ol][li]a[/ol][/b]", "**- a**", id="inside-inline"),
+            pytest.param(
+                "[li]a\nb", "* a\nb", id="own-template-outside-ends-at-line-break"
+            ),
+            pytest.param("[ol]intro[li]a[/ol]", "intro\n- a", id="text-before-items"),
+        ],
+    )
+    def test_render(self, source: str, expected: str) -> None:
+        """Mark each item, number it, and indent its later lines to its text."""
+        assert _render_list(source) == expected
+
+    @pytest.mark.parametrize(
+        ("tags", "source", "expected"),
+        [
+            pytest.param(
+                {"ol": TagDef(template="{content}", template_item="{attr}: {content}")},
+                "[ol][li=q]a[/ol]",
+                "q: a",
+                id="container-template",
+            ),
+            pytest.param(
+                {"li": TagDef(template="- {attr} {content}", item_of="ol")},
+                "[li=z]a",
+                "- z a",
+                id="own-template",
+            ),
+            pytest.param(
+                {"ol": TagDef(template="{content}", template_item="`{content}`")},
+                "[ol][li]a`b[/ol]",
+                "``a`b``",
+                id="code-span-lengthened",
+            ),
+        ],
+    )
+    def test_item_template_fills_every_placeholder(
+        self, tags: dict[str, TagDef], source: str, expected: str
+    ) -> None:
+        """Fill an item's template as any other, with ``{attr}`` the item's own."""
+        nodes = parse(source, items={"li": ItemRule("ol")})
+        assert transform(nodes, {**_LIST_TAGS, **tags}) == expected
+
+    def test_own_template_is_kept_inside_the_container(self) -> None:
+        """Render an item that sets ``own_template`` with its template in a list."""
+        tags = {
+            **_LIST_TAGS,
+            "li": TagDef(template="+ {content}", item_of="ol", own_template=True),
+        }
+        nodes = parse("[ol][li]a[li]b[/ol]", items={"li": ItemRule("ol")})
+        assert transform(nodes, tags) == "+ a\n+ b"
+
+    def test_html_list_keeps_its_lines_in_a_single_line_tag(self) -> None:
+        """Keep an HTML list's lines in a link, as a Markdown list keeps them."""
+        result = BBCode().convert("[url=http://x][list=a][*]x[/list][/url]")
+        assert result.startswith('[<ol type="a">\n')
+
+    def test_wide_numbers_indent_further(self) -> None:
+        """Indent an item numbered 10 by four columns, the width of ``10. ``."""
+        source = "[ol=1]" + "[li]x" * 9 + "[li]a\nb[/ol]"
+        assert _render_list(source).endswith("10. a\n    b")
+
+
+class TestItemDefinitionFields:
+    """Check ``template_item`` and ``variants`` on a definition."""
+
+    def test_definition_with_variants_hashes(self) -> None:
+        """Hash a definition that has variants, as every ``TagDef`` hashes."""
+        assert hash(_LIST) == hash(dataclasses.replace(_LIST, variants=None))
+
+    def test_variants_are_read_only(self) -> None:
+        """Store a definition's variants in a mapping that can't change in place."""
+        assert isinstance(_LIST.variants, MappingProxyType)
+
+    @pytest.mark.parametrize(
+        ("make", "match"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", template_item="- "),
+                "has no {content}",
+                id="item-template-without-content",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", variants={"a": TagDef(role="bold")}),
+                r"variant 'a' sets \['role'\]",
+                id="variant-with-role",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="x", variants={"a": TagDef(template="y", raw=True)}
+                ),
+                r"variant 'a' sets \['raw'\]",
+                id="variant-with-parse-field",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", variants={"a": TagDef(skip_blank=True)}),
+                "variant 'a' has no template fields",
+                id="variant-without-template",
+            ),
+            pytest.param(
+                lambda: TagDef(template_item="* {content}"),
+                "sets template_item without a template for the tag itself",
+                id="item-template-without-template",
+            ),
+        ],
+    )
+    def test_rejected(self, make: Callable[[], TagDef], match: str) -> None:
+        """Raise ``ValueError`` that names the field or the variant."""
+        with pytest.raises(ValueError, match=match):
+            make()

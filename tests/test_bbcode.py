@@ -158,7 +158,7 @@ class TestCodeAndLists:
             pytest.param("[code]x = 1[/code]", "`x = 1`", id="inline-code"),
             pytest.param(
                 "[list=1][*]first[*]second[*]third[/list]",
-                "1. first\n1. second\n1. third",
+                "1. first\n2. second\n3. third",
                 id="ordered-list",
             ),
             pytest.param("[list][*]a[*]b[/list]", "- a\n- b", id="unordered-list"),
@@ -1054,6 +1054,21 @@ class TestDeepNesting:
                 4_000,
                 id="nested-tables",
             ),
+            pytest.param(
+                lambda n: "[list]" + "[*]x\ny" * n + "[/list]",
+                1_500,
+                12_000,
+                id="list-items",
+            ),
+            pytest.param(
+                lambda n: "[list][*]x" * n + "[/list]" * n,
+                1_500,
+                12_000,
+                id="nested-lists",
+            ),
+            pytest.param(
+                lambda n: "[list=1][*]x" * n, 1_500, 12_000, id="unclosed-lists"
+            ),
         ],
     )
     def test_time_is_linear(
@@ -1087,6 +1102,14 @@ class TestDeepNesting:
             pytest.param(
                 lambda depth: "[b]" * depth + "[b]x[/b]" * ((_DEPTH_TAGS - depth) // 2),
                 id="siblings-at-depth",
+            ),
+            pytest.param(
+                lambda depth: (
+                    "[color]" * (depth - 2)
+                    + "[list]"
+                    + "[*]x\ny" * (_DEPTH_TAGS - depth)
+                ),
+                id="list-items-at-depth",
             ),
         ],
     )
@@ -1563,10 +1586,10 @@ _FIX_CASES = [
         id="list",
     ),
     pytest.param(
-        "common",
-        "[list][b][/list][/b]",
-        "[list][b][/list][/b]",
-        id="tags-across-a-list",
+        "gazelle",
+        "[headline=1][b][/headline][/b]",
+        "[headline=1][b][/headline][/b]",
+        id="tags-across-a-headline",
     ),
     pytest.param(
         "gazelle",
@@ -1575,10 +1598,10 @@ _FIX_CASES = [
         id="line-break-ends-a-later-match",
     ),
     pytest.param(
-        "common",
-        "[list][*][code]x[/list] tail [b]t",
-        "[list][*][code]x[/list] tail [b]t",
-        id="raw-tag-opens-inside-a-list",
+        "gazelle",
+        "[headline=1][code]x[/headline] tail [b]t",
+        "[headline=1][code]x[/headline] tail [b]t",
+        id="raw-tag-opens-inside-a-headline",
     ),
 ]
 

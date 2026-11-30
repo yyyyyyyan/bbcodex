@@ -154,7 +154,7 @@ bbcodex convert --profile myforum --profile-dir profiles --preset commonmark pos
 
 ### Tag definition fields
 
-A tag definition uses exactly one of three modes: role, template or regex. A tag may instead set only `self_closing = true`, as `[*]` and `[#]` do in `common`. Such a tag parses without a closing tag, but it has no rendering of its own, so bbcodex handles it like an [unknown tag](#unknown-tag-handling).
+A tag definition uses exactly one of three modes: role, template or regex. A tag may instead set only `self_closing = true`, as `[#]` does in `common`. Such a tag parses without a closing tag, but it has no rendering of its own, so bbcodex handles it like an [unknown tag](#unknown-tag-handling).
 
 #### Role mode
 
@@ -246,14 +246,23 @@ A tag picks one of these template fields:
 
 #### Regex mode
 
-A regex-mode tag rewrites the raw text before parsing, as the built-in profiles do for lists:
+A regex-mode tag rewrites the raw text before parsing. This one turns a `[title]` tag into a heading:
 
 ```toml
-[tags.list_unordered]
-pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
+[tags.title]
+pattern = '\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]'
+replace = '## {1}'
+```
+
+```python
+from bbcodex import BBCode, TagDef
+
+title = TagDef(pattern=r"\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]", replace="## {1}")
+print(BBCode(extra_tags={"title": title}).convert("[title] Release [b]notes[/b][/title]"))
+```
+
+```text
+## Release **notes**
 ```
 
 | Field | Meaning |
@@ -263,22 +272,20 @@ sub_replace = "- {1}\n"
 | `sub_pattern` | Optional. A second regular expression, applied to each group of a match before the group fills `replace`. Set it together with `sub_replace`: a profile that sets only one of the two raises `ValueError` when it loads |
 | `sub_replace` | The text that replaces each match of `sub_pattern`, with its own `{1}`, `{2}` groups. Set it together with `sub_pattern` |
 
-In the example, `pattern` finds each list and `sub_pattern` turns each `[*]` item in it into a Markdown list item.
-
 `{1|url}` percent-encodes a group, and adjacent groups, as in `{1|url}{2|url}`, make one URL. Regex output has no tag to drop, so an unsafe URL also gets its `:` and `&` percent-encoded. A browser then reads it as a relative path. The Markdown that a replacement writes, such as `## `, is not escaped. Neither is a `{1|url}` group in a link target: a Markdown link's destination, an autolink or an HTML attribute. The text of a plain `{1}` group is escaped like any other text, and so is a `{1|url}` group anywhere else.
 
-`validate()` and `fix()` don't check the text that a regex tag matches, because `convert()` rewrites it into Markdown. They hide that text, so a `[b]` that opens in a list and closes after it is not paired. `fix()` returns the text as written, so `fix("[[Page]]")` is `[[Page]]`. A position in a validation issue is still an offset into the source.
+`validate()` and `fix()` don't check the text that a regex tag matches, because `convert()` rewrites it into Markdown. They hide that text, so a `[b]` that opens in a `[title]` and closes after it is not paired. `fix()` returns the text as written, so `fix("[[Page]]")` is `[[Page]]`. A position in a validation issue is still an offset into the source.
 
-This tag definition takes time linear in the length of the input. [Running time of regex tags](#running-time-of-regex-tags) says what keeps a pattern linear.
+This tag definition takes time linear in the length of the input. [Running time of regex tags](#running-time-of-regex-tags) says what keeps a pattern linear. A regular expression can't follow nesting, so a tag that can hold itself, such as `[list]`, is better as a [role-mode](#role-mode) or [template-mode](#template-mode) tag.
 
-Both patterns match without regard to case, as the parser does for tag names, so `[LIST]` and `[List]` match `\[list\]`. Text that a group captures keeps its case. Literal text in the pattern, such as the `pound` in `\[char\]pound\[/char\]`, ignores case too. To make part of a pattern case-sensitive, wrap it in `(?-i:...)`. To make the whole pattern case-sensitive, wrap all of it, as in `(?-i:\[list\]...\[/list\])`, because Python rejects `(?-i)` at the start of a pattern.
+Both patterns match without regard to case, as the parser does for tag names, so `[TITLE]` and `[Title]` match `\[title\]`. Text that a group captures keeps its case. Literal text in the pattern, such as the `pound` in `\[char\]pound\[/char\]`, ignores case too. To make part of a pattern case-sensitive, wrap it in `(?-i:...)`. To make the whole pattern case-sensitive, wrap all of it, as in `(?-i:\[title\]...\[/title\])`, because Python rejects `(?-i)` at the start of a pattern.
 
 ### Additional tag options
 
 | Field | Type | Description |
 |-------|------|-------------|
 | `self_closing` | bool | The tag has no closing tag, as `[hr]` has none |
-| `raw` | bool | The content is not parsed as BBCode, and regex tags leave it as written, as for `[code]`. A fence puts `{content}` on its own lines. When a template does that, the line break after the opening tag is dropped, and so is the one before the closing tag. A raw tag that is never closed holds the text up to the closing tag of a tag around it, or else to the end. An unclosed Markdown code fence does the same inside a block quote. So `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. There are two limits. A raw tag with a closing tag anywhere later is closed by it, even past the closing tag of the tag around it. And an unclosed raw tag inside a `[list]` runs to the end of the text, since regex tags rewrite lists first |
+| `raw` | bool | The content is not parsed as BBCode, and regex tags leave it as written, as for `[code]`. A fence puts `{content}` on its own lines. When a template does that, the line break after the opening tag is dropped, and so is the one before the closing tag. A raw tag that is never closed holds the text up to the closing tag of a tag around it, or else to the end. An unclosed Markdown code fence does the same inside a block quote. So `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. A raw tag with a closing tag anywhere later is closed by it, even past the closing tag of the tag around it |
 | `content_prefix` | string | A prefix for each line of the content, such as `"> "` for a block quote |
 | `distribute` | bool | Apply the template to each line of the content separately, since every line becomes its own paragraph in the output. Whitespace at the start or end of the content, or of a line, moves outside the template as one space. `**` does not open or close next to whitespace. This holds for every `distribute` template, with or without delimiters, and not for a `raw` tag or one with `content_prefix`. A code fence and what it holds, a callout title, a block HTML tag and a rule are left as they are. A quote or list marker stays at the start of its line, so `[b]` around a quote or a code block marks up only the text |
 | `skip_blank` | bool | Render the content alone, without the template, when it is empty or only whitespace. Bold, italic, underline, strikethrough, subscript, superscript and highlight set it in every built-in preset, so `[b][/b]` renders nothing, not `****`, which is a thematic break |
@@ -286,35 +293,102 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
 | `item_of` | string | The tag that holds this one as an item, as `list` holds `*`. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. |
 | An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |  |  |
-| `line_item` | bool | The item also ends at the first line break in its own text, as Gazelle's `[*]` lines do. Such an item needs no `item_of` tag around it, so `validate()` doesn't report it outside one. Set it together with `item_of` |
+| `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
+| `template_item` | string | The template of each item directly inside this tag, as `"- {content}"` renders the `[*]` items of a list. `{n}` is the item's number among them, from 1. The lines of an item after its first are indented to the column where `{content}` starts, so a nested list or a code block stays in the item. The tag starts on a line of its own, the whitespace between its items is dropped, and each item starts a line. An item elsewhere uses its own template, indented the same way. The item's template takes every placeholder, and `{attr}` and `{text}` there are the item's own. An item with no content renders nothing |
+| `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The value is matched as written, without its edge whitespace, so `a` and `A` are two variants. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles |
+| `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
 In role mode, only `self_closing`, `raw`, `item_of` and `line_item` apply. The preset sets the other options for the role.
+
+### Lists
+
+A list is a `[list]` tag that holds `[*]` items. The `common` profile maps them to the `list` and `list_item` roles, and makes `[*]` an item of `[list]`:
+
+```toml
+[tags.list]
+role = "list"
+
+[tags."*"]
+role = "list_item"
+item_of = "list"
+```
+
+The preset renders the list's style from its attribute, as [Roles](presets.md#roles) describes. A list can hold another list, and an item can hold paragraphs, quotes and code blocks:
+
+```python
+from bbcodex import BBCode
+
+source = """[list]
+[*]First line
+second paragraph
+[*]Nested:[list=1][*]one[*]two[/list]
+[*][quote]A quote[/quote]
+[/list]"""
+print(BBCode(profile="phpbb").convert(source))
+```
+
+```text
+- First line
+
+  second paragraph
+
+- Nested:
+  1. one
+  2. two
+- > A quote
+```
+
+`validate()` reports the mistakes that change how a list renders:
+
+```python
+from bbcodex import BBCode
+
+for issue in BBCode().validate("[list]Intro[*]one[*][/list] [*]stray"):
+    print(issue.position, issue.tag, issue.message)
+```
+
+```text
+6 list Content outside an item
+17 * Empty item
+28 * Item outside [list]
+```
+
+Gazelle writes each item on a line of its own, with no `[list]`. The `gazelle` profile makes its `[*]` and `[#]` line items, so outside a `[list]` each one ends at its line break and is not reported. Inside a `[list]` an item can span lines, and `own_template` keeps `[#]` numbered there:
+
+```toml
+[tags."*"]
+role = "list_item"
+item_of = "list"
+line_item = true
+
+[tags."#"]
+template = "1. {content}"
+item_of = "list"
+line_item = true
+own_template = true
+```
 
 ### Running time of regex tags
 
 A regex tag runs on the whole input with Python's `re` module, before parsing, and bbcodex sets no time limit on it. So write each `pattern` and `sub_pattern` to take time linear in the length of the input. The output limit of `convert` bounds the size of the output, not the time spent, as [`SECURITY.md`](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says.
 
-A body that runs lazily to a closing tag, as in `\[list\]\s*([\s\S]*?)\[/list\]`, is quadratic when the closing tag is missing. From every opening tag, `re` scans to the end of the text before it gives up, so doubling the input quadruples the time. Two changes make such a pattern linear:
+A body that runs lazily to a closing tag, as in `\[title\]\s*([\s\S]*?)\[/title\]`, is quadratic when the closing tag is missing. From every opening tag, `re` scans to the end of the text before it gives up, so doubling the input quadruples the time. Two changes make such a pattern linear:
 
-1. Stop the body at the next opening tag of the same pattern: `((?:(?!\[list\]).)*?)`. A list of another kind inside it is still converted. Neither form converts a list inside a list of the same kind whole. The built-in pattern converts the inner list, and leaves the outer `[list]` and its items as text. A regular expression can't match nested tags of one kind.
-2. Make each whitespace run possessive, with `\s*+` or `\s++`. A possessive run gives back no characters, so `re` doesn't scan again after each one. For the same reason, an item pattern that checks `\s*$` at every position consumes each run with `\s++` instead.
+1. Stop the body at the next opening tag of the same pattern: `((?:(?!\[title\]).)*?)`. A tag of the same name inside it is then left as text, which the old pattern did not convert either: it ended the outer tag at the inner closing tag.
+2. Make each whitespace run possessive, with `\s*+` or `\s++`. A possessive run gives back no characters, so `re` doesn't scan again after each one. For the same reason, a pattern that checks `\s*$` at every position consumes each run with `\s++` instead.
 
-A quadratic `[list]` tag definition, and the built-in one, which has both changes:
+A quadratic `[title]` tag definition, and the one above, which has both changes:
 
 ```toml
 # Quadratic on unclosed tags and on long whitespace runs
-[tags.list_unordered]
-pattern = '\[list\]\s*([\s\S]*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*(.*?)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
+[tags.title]
+pattern = '\[title\]\s*([\s\S]*?)\[/title\]'
+replace = '## {1}'
 
 # Linear
-[tags.list_unordered]
-pattern = '\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
+[tags.title]
+pattern = '\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]'
+replace = '## {1}'
 ```
 
 To check a pattern, time it on its opening tag repeated with no closing tag. Time it also on one opening tag followed by a long run of spaces or line breaks. bbcodex compiles every pattern with `re.DOTALL` and `re.IGNORECASE`:
@@ -325,28 +399,24 @@ import time
 
 FLAGS = re.DOTALL | re.IGNORECASE
 CASES = [
-    (r"\[list\]\s*([\s\S]*?)\[/list\]", "[list]" * 8000),
-    (r"\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]", "[list]" * 8000),
-    (r"\[list\]\s*([\s\S]*?)\[/list\]", "[list]" + " " * 8000),
-    (r"\[list\]\s*+((?:(?!\[list\]).)*?)\[/list\]", "[list]" + " " * 8000),
-    (r"\[\*\]\s*(.*?)(?=\[\*\]|\s*$)", "[*]a" + "\n" * 8000 + "x"),
-    (r"\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)", "[*]a" + "\n" * 8000 + "x"),
+    (r"\[title\]\s*([\s\S]*?)\[/title\]", "[title]" * 8000),
+    (r"\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]", "[title]" * 8000),
+    (r"\[title\]\s*([\s\S]*?)\[/title\]", "[title]" + " " * 8000),
+    (r"\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]", "[title]" + " " * 8000),
 ]
 for pattern, text in CASES:
     start = time.process_time()
     re.sub(pattern, "", text, flags=FLAGS)
-    print(f"{time.process_time() - start:.3f} s  {text[:8]!r}")
+    print(f"{time.process_time() - start:.3f} s  {text[:9]!r}")
 ```
 
 On one machine it prints the following, for each quadratic pattern and then its linear form:
 
 ```text
-3.774 s  '[list][l'
-0.001 s  '[list][l'
-0.535 s  '[list]  '
-0.000 s  '[list]  '
-0.397 s  '[*]a\n\n\n\n'
-0.000 s  '[*]a\n\n\n\n'
+3.571 s  '[title][t'
+0.001 s  '[title][t'
+0.489 s  '[title]  '
+0.000 s  '[title]  '
 ```
 
 ## Unknown tag handling

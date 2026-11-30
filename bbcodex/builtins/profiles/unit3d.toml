@@ -26,18 +26,6 @@ template = "###### {content}"
 [tags.small]
 template = "{content}"
 
-[tags.list_ordered_1]
-pattern = '\[list=1\]\s*+((?:(?!\[list=1\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "1. {1}\n"
-
-[tags.list_ordered_a]
-pattern = '\[list=a\]\s*+((?:(?!\[list=a\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
 # YouTube / Video (render as YouTube link)
 [tags.youtube]
 template = "https://www.youtube.com/watch?v={text|url}"

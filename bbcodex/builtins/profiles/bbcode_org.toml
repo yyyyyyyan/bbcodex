@@ -1,12 +1,6 @@
 description = "Tags defined by the bbcode.org specification"
 layers = ["common"]
 
-[tags.list_alpha]
-pattern = '\[list=a\]\s*+((?:(?!\[list=a\]).)*?)\[/list\]'
-replace = '{1}'
-sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
-sub_replace = "- {1}\n"
-
 [tags.li]
 template = "- {content}\n"
 

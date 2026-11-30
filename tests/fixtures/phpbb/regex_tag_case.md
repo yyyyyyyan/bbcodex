@@ -2,7 +2,20 @@
 - two
 
 1. first
-1. second
+2. second
 
-- alpha
-- beta
+<ol type="A">
+
+<li>
+
+alpha
+
+</li>
+
+<li>
+
+beta
+
+</li>
+
+</ol>

@@ -57,3 +57,28 @@ pipe_table = "cell"
 [roles.email]
 template = "{content}"
 template_no_attr = "{content}"
+
+# Reddit renders no HTML, so lettered and roman lists are numbered.
+[roles.list]
+template = "{content}"
+template_item = "- {content}"
+
+[roles.list.variants.1]
+template = "{content}"
+template_item = "{n}. {content}"
+
+[roles.list.variants.a]
+template = "{content}"
+template_item = "{n}. {content}"
+
+[roles.list.variants.A]
+template = "{content}"
+template_item = "{n}. {content}"
+
+[roles.list.variants.i]
+template = "{content}"
+template_item = "{n}. {content}"
+
+[roles.list.variants.I]
+template = "{content}"
+template_item = "{n}. {content}"

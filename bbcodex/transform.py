@@ -8,6 +8,7 @@ import re
 import sys
 from dataclasses import dataclass, field, fields, replace
 from functools import partial
+from types import MappingProxyType
 from typing import cast, get_args, Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
@@ -50,12 +51,15 @@ from bbcodex.parser import ItemRule, raw_content_spans
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator, Mapping, Sequence
 
+
 UnknownTagStrategy = Literal["passthrough", "strip", "error"]
 PipeTablePart = Literal["table", "row", "cell"]
 PIPE_TABLE_PARTS = frozenset(get_args(PipeTablePart))
 
 CONTENT_PLACEHOLDER = "{content}"
 TEXT_PLACEHOLDER = "{text}"
+ITEM_NUMBER_PLACEHOLDER = "{n}"
+"""The placeholder an item's template fills with the item's number."""
 DISTRIBUTE_FIELDS = ("template", "template_no_attr", "template_with_attr")
 
 _REGEX_FLAGS = re.DOTALL | re.IGNORECASE
@@ -75,7 +79,7 @@ _RULE_RE = re.compile(r"[-*_]{3,}$")
 _EDGE = f"[{EDGE_WHITESPACE}]"
 _STRUCTURE = (
     rf"{_EDGE}*(?:[>\d]|[-+*](?:{_EDGE}|(?=\n|\Z))|[-*_]+{_EDGE}*(?=\n|\Z)"
-    r"|</?(?:details|summary|table|tr|td|th)\b|\[!)"
+    r"|</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[!)"
 )
 _FIRST_STRUCTURE_RE = re.compile(_STRUCTURE)
 _NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
@@ -83,7 +87,7 @@ _BLOCK_TEMPLATE_RE = re.compile(
     r"(?:[`~]{3,}|[-*_]{3,}$|</?(?:table|details)\b)", re.IGNORECASE
 )
 _BLOCK_ONLY_RE = re.compile(
-    r"(?:</?(?:details|summary|table|tr|td|th)\b|\[![A-Za-z]+\]|[-*_]{3,}$)"
+    r"(?:</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[![A-Za-z]+\]|[-*_]{3,}$)"
 )
 _NON_MARKER_RE = re.compile(r"[^>+*\-0-9.) \t]")
 _MARKER_SCAN_LIMIT = 256
@@ -118,7 +122,8 @@ _AUTOLINK_RE = re.compile(
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
 )
 """What CommonMark reads as an autolink in ``<…>``: a URL with a scheme, or an email."""
-_TAB_WIDTH = 4
+TAB_WIDTH = 4
+"""Columns from one tab stop to the next, as CommonMark counts them."""
 MIN_FENCE_LENGTH = 3
 """Shortest run of backticks or tildes that makes a Markdown code fence."""
 
@@ -127,6 +132,8 @@ _BACKTICK_RUN_RE = re.compile(r"`+")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
 _MATH_BLOCK_RE = re.compile(r"\$\$\n?\{content\}\n?\$\$")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
+_LINE_START_RE = re.compile(r"\n(?=[^\n])")
+"""A line break before a line that is not empty, which an item's indent follows."""
 _LIST_MARKER = r"(?:[-*+]|\d{1,9}[.)])(?:[ ]{1,4}|\t)"
 LIST_MARKER_PATTERN = rf"[ ]*{_LIST_MARKER}"
 """Regex for the indentation and marker that open a Markdown list item."""
@@ -134,7 +141,8 @@ LIST_MARKER_PATTERN = rf"[ ]*{_LIST_MARKER}"
 _LIST_ITEM_START_RE = re.compile(rf"({LIST_MARKER_PATTERN})")
 _FENCE_RUN_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
 _BLOCK_LINE_RE = re.compile(
-    rf"^(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{_FENCE_RUN_RE.pattern}))", re.MULTILINE
+    rf"^(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{_FENCE_RUN_RE.pattern}|</?(?:ol|ul|li)\b))",
+    re.MULTILINE,
 )
 _TEMPLATE_FENCE_RE = re.compile(
     rf"^(?P<indent>(?:(?>[ ]*(?:>[ ]?|{_LIST_MARKER})))*+[ ]*+)"
@@ -231,9 +239,30 @@ class TagDef:
         its ``item_of`` tag is still an item that also ends at a line
         break, and ``validate`` reports it.
 
-    :param line_item: When ``True``, the item also ends at the first line
-        break in its own text, and is not reported outside its ``item_of``
-        tag, as Gazelle's ``[*]`` lines need no list.
+    :param line_item: When ``True``, the item is complete without its
+        ``item_of`` tag, as Gazelle's ``[*]`` lines are, so ``validate``
+        doesn't report it outside one. Outside it, the item ends at a line
+        break, as any item does there.
+    :param template_item: Template for each item directly inside this tag,
+        such as ``"- {content}"`` for a list. ``{n}`` is the item's number
+        among them, from 1. The lines of an item's content after its first
+        are indented to the column where ``{content}`` starts, so blocks and
+        nested lists stay inside the item. A tag with this template is a
+        block: it starts on a line of its own, its whitespace outside its
+        items is dropped, and each item starts a line. An item that is not
+        directly inside such a tag renders with its own template, indented
+        the same way, unless it sets ``own_template``. An item's template
+        takes every placeholder, and ``{attr}`` and ``{text}`` there are
+        the item's own. An item with no content renders nothing.
+    :param variants: Definitions that replace this one for an attribute
+        value, such as ``"a"`` for ``[list=a]``. A variant holds rendering
+        fields only. The value is matched as written, without its edge
+        whitespace, so ``"a"`` and ``"A"`` are two variants. The mapping is
+        stored read-only, and it doesn't take part in the hash.
+    :param own_template: When ``True``, an item renders with its own
+        template inside its container too, instead of the container's
+        ``template_item``, as Gazelle's ``[#]`` stays numbered in a
+        ``[list]``.
     :raises ValueError: If ``role`` is set together with a rendering field,
         if a template field is set together with a regex field, if a
         template uses ``{content}`` more than once, if a ``distribute``
@@ -241,8 +270,10 @@ class TagDef:
         ``content_prefix`` contains a line break, if a placeholder names
         an unknown filter or filters ``{content}``, if ``pipe_table`` is
         not one of its three parts, if ``item_of`` is set on a raw,
-        self-closing or regex tag, or if ``line_item`` is set without
-        ``item_of``.
+        self-closing or regex tag, if ``line_item`` is set without
+        ``item_of``, if ``template_item`` has no ``{content}`` or the tag
+        has no template of its own beside it, or if a variant sets a field
+        that is not a rendering field.
     :raises TypeError: If ``item_of`` is not a string or ``line_item`` is
         not a bool.
     """
@@ -267,6 +298,9 @@ class TagDef:
     pipe_table: PipeTablePart | None = None
     item_of: str | None = None
     line_item: bool = False
+    template_item: str | None = None
+    variants: Mapping[str, TagDef] | None = field(default=None, hash=False)
+    own_template: bool = False
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -285,11 +319,14 @@ class TagDef:
             ``content_prefix`` contains a line break, if a placeholder
             names an unknown filter or filters ``{content}``, if
             ``pipe_table`` is not one of its three parts, if ``item_of`` is
-            set on a raw, self-closing or regex tag, or if ``line_item`` is
-            set without ``item_of``. ``_check_item`` raises ``TypeError``
-            for an item field of the wrong type.
+            set on a raw, self-closing or regex tag, if ``line_item`` is set
+            without ``item_of``, if ``template_item`` has no ``{content}``
+            or the tag has no template of its own beside it, or if a variant
+            sets a field that is not a rendering field. ``_check_item``
+            raises ``TypeError`` for an item field of the wrong type.
         """
         _check_item(self)
+        _freeze_variants(self)
         if self.role is not None:
             conflicting = _role_conflicts(self)
             if conflicting:
@@ -430,6 +467,54 @@ def item_rules(tags: Mapping[str, TagDef]) -> dict[str, ItemRule]:
     }
 
 
+VARIANT_FIELDS = frozenset(
+    {*TEMPLATE_FIELDS, "content_prefix", "distribute", "skip_blank", "single_line"}
+)
+"""The fields a variant may set: those that say how a tag renders."""
+
+
+def _check_variants(variants: Mapping[str, TagDef]) -> None:
+    """Reject a variant that sets a field that is not a rendering field.
+
+    :param variants: The variants to check, by attribute value.
+    :raises ValueError: If a variant sets a field other than a rendering
+        field, or holds no template.
+    """
+    for value, variant in variants.items():
+        extra = sorted(
+            f.name
+            for f in fields(variant)
+            if f.name not in VARIANT_FIELDS and getattr(variant, f.name) != f.default
+        )
+        if extra:
+            msg = (
+                f"TagDef variant {value!r} sets {extra}; a variant sets only "
+                f"how the tag renders: {sorted(VARIANT_FIELDS)}"
+            )
+            raise ValueError(msg)
+        if all(getattr(variant, name) is None for name in TEMPLATE_FIELDS):
+            msg = f"TagDef variant {value!r} has no template fields"
+            raise ValueError(msg)
+
+
+def _freeze_variants(tag_def: TagDef) -> None:
+    """Check a definition's variants, if it has any, and store them read-only.
+
+    ``_check_variants`` raises ``ValueError`` for a variant that sets a
+    field other than a rendering field, or holds no template.
+
+    :param tag_def: The definition whose ``variants`` to check and store.
+    """
+    if tag_def.variants is None:
+        return
+    _check_variants(tag_def.variants)
+    object.__setattr__(tag_def, "variants", MappingProxyType(dict(tag_def.variants)))
+
+
+_CONTAINER_FIELDS = ("template", "template_no_attr", "template_with_attr")
+"""The fields of which a tag with ``template_item`` needs one, to render itself."""
+
+
 def _check_item(tag_def: TagDef) -> None:
     """Reject item fields of the wrong type, or that contradict how the tag parses.
 
@@ -437,7 +522,8 @@ def _check_item(tag_def: TagDef) -> None:
     :raises TypeError: If ``item_of`` is not a string or ``line_item`` is
         not a bool.
     :raises ValueError: If ``item_of`` is set on a raw, self-closing or
-        regex tag, or ``line_item`` without ``item_of``.
+        regex tag, ``line_item`` without ``item_of``, or a
+        ``template_item`` without ``{content}``.
     """
     if tag_def.item_of is not None and not isinstance(tag_def.item_of, str):
         msg = f"TagDef item_of must be a string, not {type(tag_def.item_of).__name__}"
@@ -449,6 +535,24 @@ def _check_item(tag_def: TagDef) -> None:
         msg = (
             f"TagDef sets item_of {tag_def.item_of!r} with pattern; a regex tag "
             "is rewritten before parsing, so it is never an item"
+        )
+        raise ValueError(msg)
+    if (
+        tag_def.template_item is not None
+        and CONTENT_PLACEHOLDER not in tag_def.template_item
+    ):
+        msg = (
+            f"TagDef template_item {tag_def.template_item!r} has no "
+            f"{CONTENT_PLACEHOLDER}; an item's template holds its content"
+        )
+        raise ValueError(msg)
+    if tag_def.template_item is not None and not any(
+        getattr(tag_def, name) is not None for name in _CONTAINER_FIELDS
+    ):
+        msg = (
+            "TagDef sets template_item without a template for the tag "
+            f"itself; set one of {list(_CONTAINER_FIELDS)}, such as "
+            f"template = {CONTENT_PLACEHOLDER!r}"
         )
         raise ValueError(msg)
     if tag_def.line_item and tag_def.item_of is None:
@@ -903,7 +1007,7 @@ def mask_regex_tags(
     """Hide every stretch that a regex tag matches, keeping its length.
 
     A regex tag stands for markup that ``convert`` rewrites into Markdown.
-    Each stretch that one matches, such as ``[list]...[/list]`` or
+    Each stretch that one matches, such as ``[headline=1]...[/headline]`` or
     ``[[Page]]``, is replaced by one run of a filler character, so the parser
     sees plain text there, and a position in the masked text is a position
     in the source. The matches are found as ``apply_regex_tags`` finds them,
@@ -1175,7 +1279,9 @@ def transform(
             budget.add(len(rendered))
             budget.add(parent.add(rendered, text))
         elif isinstance(node, TextNode):
-            if frame.table_part in ("table", "row") and not node.text.strip():
+            if not node.text.strip() and (
+                frame.table_part in ("table", "row") or frame.item_template is not None
+            ):
                 continue
             _add_text(frame, node.text, walk)
         else:
@@ -1356,6 +1462,9 @@ class _Frame:
         dropped.
     :param pipe: Whether ``tag`` renders as part of a pipe table.
     :param columns: For a pipe table, the number of cells in each row.
+    :param item_template: The ``template_item`` of ``tag``, which renders
+        the items directly inside it, or ``None``.
+    :param items: One item: how many items of ``tag`` have rendered.
     """
 
     children: Iterator[Node]
@@ -1369,6 +1478,8 @@ class _Frame:
     table_part: PipeTablePart | None = None
     pipe: bool = False
     columns: list[int] = field(default_factory=list)
+    item_template: str | None = None
+    items: list[int] = field(default_factory=lambda: [0])
 
     def break_before(self, piece: str) -> tuple[str, str]:
         """Split a part that follows a block into itself and the break before it.
@@ -1417,9 +1528,20 @@ def _holds_blocks(tag_def: TagDef) -> bool:
         tag_def.template_block,
         tag_def.template_inline,
     )
-    return tag_def.content_prefix is not None or any(
-        "\n" in template for template in templates if template is not None
+    return (
+        tag_def.content_prefix is not None
+        or tag_def.template_item is not None
+        or tag_def.item_of is not None
+        or any("\n" in template for template in templates if template is not None)
     )
+
+
+def _definition(tags: dict[str, TagDef], node: TagNode) -> TagDef | None:
+    """Return a tag's definition, or its variant for the tag's attribute."""
+    tag_def = tags.get(node.name)
+    if tag_def is None or tag_def.variants is None or node.attr is None:
+        return tag_def
+    return tag_def.variants.get(node.attr.strip(), tag_def)
 
 
 def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Frame:
@@ -1429,7 +1551,7 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
     parts too. A table is one when markup that holds no block, such as
     bold, is not around it, and ``_is_pipe_table`` accepts it.
     """
-    tag_def = tags.get(node.name)
+    tag_def = _definition(tags, node)
     inline_only = parent.inline_only or (
         tag_def is not None and not _holds_blocks(tag_def)
     )
@@ -1445,6 +1567,7 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
         inline_only,
         table_part=table_part,
         pipe=pipe,
+        item_template=None if tag_def is None else tag_def.template_item,
     )
 
 
@@ -1585,11 +1708,11 @@ def _placement(line: str, rendered: str) -> tuple[str, str] | None:
     item = _LIST_ITEM_START_RE.match(line)
     after_marker = line[item.end() :] if item else line
     if not after_marker.strip():
-        return "item", " " * len(line.expandtabs(_TAB_WIDTH))
+        return "item", " " * len(line.expandtabs(TAB_WIDTH))
     if not (rendered.startswith(_BLOCK_SEPARATOR) or _FENCE_RUN_RE.match(rendered)):
         return None
     lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
-    return "line", " " * len(lead.expandtabs(_TAB_WIDTH))
+    return "line", " " * len(lead.expandtabs(TAB_WIDTH))
 
 
 def _note_indent(parent: _Frame, rendered: str) -> None:
@@ -1817,7 +1940,11 @@ def _render_tag(
     :returns: The rendered Markdown and the text that the tag adds to its
         parent's ``{text}``, or ``None`` when the tag is unknown.
     """
-    tag_def = walk.tags.get(node.name)
+    tag_def = _definition(walk.tags, node)
+    if tag_def is not None and tag_def.item_of is not None:
+        return _render_item(tag_def, node.attr, content, text, walk, parent=parent)
+    if tag_def is not None and tag_def.template_item is not None:
+        return _render_container(tag_def, node.attr, content, text, walk, parent)
     if tag_def is not None and tag_def.skip_blank and not content.strip(_BLANK_OR_MARK):
         return content, text
     if (
@@ -1861,7 +1988,7 @@ def _render_template(
         parent's ``{text}``, or ``None`` when no template applies and the
         tag is unknown.
     """
-    tag_def = walk.tags.get(node.name)
+    tag_def = _definition(walk.tags, node)
     if tag_def is None:
         return None
     is_inline = _last_char(parent.parts) not in ("", "\n")
@@ -1901,6 +2028,107 @@ def _render_template(
     )
     rendered = lead + _substitute(lengthened, content, text, attr, syntax) + separator
     return _with_text(template, rendered, text)
+
+
+def _render_item(
+    tag_def: TagDef,
+    attr: str | None,
+    content: str,
+    text: str,
+    walk: _Walk,
+    *,
+    parent: _Frame,
+) -> tuple[str, str] | None:
+    """Render an item on a line of its own, its later lines indented to its content.
+
+    The item takes its container's ``template_item`` when its parent is the
+    container, unless it sets ``own_template``, else its own template. The
+    template is filled as any other, after ``{n}`` becomes the item's
+    number. An item with no content renders nothing but the marks it
+    holds, so it takes no number. ``None`` means that the item has no
+    template of its own and no container's template.
+    """
+    template = None if tag_def.own_template else parent.item_template
+    if template is None:
+        chosen = _choose_template(tag_def, attr, content, is_inline=False)
+        if chosen is None:
+            return None
+        template = chosen[0]
+    lead, body, trail = _strip_blank_edges(content)
+    if not body.strip(_BLANK_OR_MARK):
+        return lead + body + trail, text
+    parent.items[0] += 1
+    template = template.replace(ITEM_NUMBER_PLACEHOLDER, str(parent.items[0]))
+    content = walk.resolve(template, lead + body + trail, is_inline=False)
+    lengthened = _lengthen_delimiters(template, content, attr, text)
+    newline = "" if _last_char(parent.parts) in ("", "\n") else "\n"
+    affixes = _item_affixes(lengthened, text, attr, walk.syntax)
+    indent = " " * (len(affixes[0]) - affixes[0].rfind("\n") - 1) if affixes else ""
+    walk.budget.check(
+        _size_bound(lengthened, len(content), text, attr)
+        + len(newline)
+        + content.count("\n") * len(indent)
+    )
+    if affixes is None:
+        rendered = _substitute(lengthened, content, text, attr, walk.syntax)
+        return _with_text(template, newline + rendered, text)
+    if indent:
+        content = _LINE_START_RE.sub("\n" + indent, content)
+    return _with_text(template, newline + affixes[0] + content + affixes[1], text)
+
+
+def _item_affixes(
+    template: _Template, text: str, attr: str | None, syntax: frozenset[str]
+) -> tuple[str, str] | None:
+    """Fill an item's template on either side of its content, or return ``None``.
+
+    A template without ``{content}``, or a value that holds the mark that
+    stands for the content, can't be split around it.
+    """
+    if _CONTENT_MARK in text or _CONTENT_MARK in (attr or ""):
+        return None
+    filled = _substitute(template, _CONTENT_MARK, text, attr, syntax)
+    before, found, after = filled.partition(_CONTENT_MARK)
+    return (before, after) if found and _CONTENT_MARK not in after else None
+
+
+def _strip_blank_edges(content: str) -> tuple[str, str, str]:
+    """Split content into the marks before its text, the text, and the marks after it.
+
+    The whitespace around the text is dropped, and its marks are kept.
+    """
+    start = len(content) - len(content.lstrip(_BLANK_OR_MARK))
+    end = max(start, len(content.rstrip(_BLANK_OR_MARK)))
+    return _marks_of(content[:start]), content[start:end], _marks_of(content[end:])
+
+
+def _render_container(
+    tag_def: TagDef,
+    attr: str | None,
+    content: str,
+    text: str,
+    walk: _Walk,
+    parent: _Frame,
+) -> tuple[str, str] | None:
+    """Render a tag that holds items, such as a list, as a block of its own.
+
+    It starts on a new line after text, and the text after it starts a
+    paragraph of its own, inside markup that can't hold a block too, such
+    as bold or a link.
+
+    """
+    chosen = _choose_template(tag_def, attr, content, is_inline=False)
+    if chosen is None:
+        return None
+    template = chosen[0]
+    lead, body, trail = _strip_blank_edges(content)
+    content = walk.resolve(template, lead + body + trail, is_inline=False)
+    newline = "\n" if _last_char(parent.parts) not in ("", "\n") else ""
+    parent.after_block[:] = [_BLOCK_NEXT]
+    lengthened = _lengthen_delimiters(template, content, attr, text)
+    walk.budget.check(_size_bound(lengthened, len(content), text, attr) + len(newline))
+    rendered = _substitute(lengthened, content, text, attr, walk.syntax)
+    return _with_text(template, newline + rendered, text)
 
 
 _RenderMode = Literal["inline", "distribute", "block"]

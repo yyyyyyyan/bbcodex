@@ -29,8 +29,8 @@ def emit_bbcode(
 
     An item gets its closing tag only where the text needs it to end the
     item there: not before an item of the same container, nor at the end
-    of its parent, nor before a line break for a line item or an item
-    outside its container.
+    of its parent, nor before a line break for an item outside its
+    container.
 
     :param nodes: The AST nodes to emit.
     :param items: How each item tag ends, as for ``parse``.
@@ -82,7 +82,7 @@ def _ends_by_itself(
     if after is None:
         return True
     if isinstance(after, TextNode):
-        return (rule.line or outside) and after.text.startswith("\n")
+        return outside and after.text.startswith("\n")
     sibling = items.get(after.name)
     return sibling is not None and sibling.container == rule.container
 

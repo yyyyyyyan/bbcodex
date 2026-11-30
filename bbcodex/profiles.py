@@ -24,6 +24,7 @@ from bbcodex.transform import (
     TagDef,
     TEMPLATE_FIELDS,
     UnknownTagStrategy,
+    VARIANT_FIELDS,
 )
 
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
@@ -409,10 +410,56 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
         msg = f"{label} '{name}' has no template or regex fields"
         raise ValueError(msg)
 
+    config = _with_parsed_variants(name, config, label)
+    try:
+        return TagDef(**config)
+
+    except (ValueError, TypeError) as exc:
+        msg = f"{label} '{name}': {exc}"
+        raise type(exc)(msg) from exc
+
+
+def _with_parsed_variants(
+    name: str, config: dict[str, Any], label: str
+) -> dict[str, Any]:
+    """Convert a definition's ``variants`` table, or raise ``TypeError``."""
+    variants = config.get("variants")
+    if variants is None:
+        return config
+    if not isinstance(variants, dict):
+        msg = (
+            f"{label} '{name}': 'variants' must hold one table per attribute "
+            f"value, got {type(variants).__name__}: {variants!r}"
+        )
+        raise TypeError(msg)
+    parsed: dict[str, TagDef] = {}
+    for value, variant in cast("dict[str, Any]", variants).items():
+        if not isinstance(variant, dict):
+            msg = (
+                f"{label} '{name}': variant {value!r} must be a table, "
+                f"got {type(variant).__name__}: {variant!r}"
+            )
+            raise TypeError(msg)
+        parsed[value] = _parse_variant(name, value, variant, label)
+    return {**config, "variants": parsed}
+
+
+def _parse_variant(name: str, value: str, config: dict[str, Any], label: str) -> TagDef:
+    """Convert one table of a ``variants`` table, which sets only rendering fields."""
+    extra = sorted(config.keys() - VARIANT_FIELDS)
+    if extra:
+        msg = (
+            f"{label} '{name}': variant {value!r} sets {extra}; a variant sets "
+            f"only how the tag renders: {sorted(VARIANT_FIELDS)}"
+        )
+        raise ValueError(msg)
+    if not config.keys() & TEMPLATE_FIELDS:
+        msg = f"{label} '{name}': variant {value!r} has no template fields"
+        raise ValueError(msg)
     try:
         return TagDef(**config)
     except (ValueError, TypeError) as exc:
-        msg = f"{label} '{name}': {exc}"
+        msg = f"{label} '{name}': variant {value!r}: {exc}"
         raise type(exc)(msg) from exc
 
 

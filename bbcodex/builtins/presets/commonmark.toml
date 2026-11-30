@@ -114,3 +114,33 @@ single_line = true
 # Preformatted
 [roles.preformatted]
 template = "```\n{content}\n```"
+
+# Lists. [list] holds [*] items, and its attribute picks the style. Letters
+# and roman numerals have no Markdown syntax, so they are HTML lists.
+[roles.list]
+template = "{content}"
+template_item = "- {content}"
+
+[roles.list.variants.1]
+template = "{content}"
+template_item = "{n}. {content}"
+
+[roles.list.variants.a]
+template = "<ol type=\"a\">\n\n{content}\n\n</ol>"
+template_item = "<li>\n\n{content}\n\n</li>"
+
+[roles.list.variants.A]
+template = "<ol type=\"A\">\n\n{content}\n\n</ol>"
+template_item = "<li>\n\n{content}\n\n</li>"
+
+[roles.list.variants.i]
+template = "<ol type=\"i\">\n\n{content}\n\n</ol>"
+template_item = "<li>\n\n{content}\n\n</li>"
+
+[roles.list.variants.I]
+template = "<ol type=\"I\">\n\n{content}\n\n</ol>"
+template_item = "<li>\n\n{content}\n\n</li>"
+
+# An item outside a list renders as a bullet of its own.
+[roles.list_item]
+template = "- {content}"
