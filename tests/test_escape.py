@@ -305,13 +305,13 @@ class TestRoundTrip:
 
     @pytest.mark.parametrize("preset", ALL_PRESETS)
     def test_link_target_reads_back_as_written(self, preset: str) -> None:
-        """Link every corpus value to itself, with no text leaking out of the link."""
+        """Link every corpus value to itself, trimmed, with no text leaking out."""
         bb = BBCode(preset=preset)
         read = {
             value: _link_and_text(bb.convert(f"[url={value}]t[/url]"))
             for value in _corpus(_URL_ALPHABET, _SEED + 1)
         }
-        assert {v: r for v, r in read.items() if r != ([v], ["t"])} == {}
+        assert {v: r for v, r in read.items() if r != ([v.strip()], ["t"])} == {}
 
 
 def _marked(text: str) -> str:

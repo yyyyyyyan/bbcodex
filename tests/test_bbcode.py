@@ -586,6 +586,34 @@ class TestUnknownTags:
         assert result == r"\[foo\]bar\[/foo\]"
 
 
+class TestPhpbbAttachment:
+    """Test that phpBB's inline attachment names its file."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[attachment=0]file.png[/attachment]",
+                "[Attachment: file.png]",
+                id="attachment",
+            ),
+            pytest.param(
+                "see [attachment=1]a b.txt[/attachment] here",
+                "see [Attachment: a b.txt] here",
+                id="inline",
+            ),
+            pytest.param(
+                "[attachment=0]notes[b].txt[/attachment]",
+                r"[Attachment: notes\[b\].txt]",
+                id="bbcode-like-name",
+            ),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Replace the tag with a line that names the stored file."""
+        assert BBCode(profile="phpbb").convert(source) == expected
+
+
 class TestGazelleHeadings:
     """Test gazelle heading regex patterns match exact ``=`` counts."""
 

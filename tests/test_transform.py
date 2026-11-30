@@ -1427,11 +1427,164 @@ class TestParseAttrs:
             pytest.param('alt="unclosed', {"alt": "unclosed"}, id="unterminated-named"),
             pytest.param("1foo=bar", {"0": "1foo=bar"}, id="digit-leading-key"),
             pytest.param("123=bar", {"0": "123=bar"}, id="digit-only-key"),
+            pytest.param("'John Doe'", {"0": "John Doe"}, id="single-quoted"),
+            pytest.param(
+                "'Mr. Writer' post_id=123",
+                {"0": "Mr. Writer", "post_id": "123"},
+                id="single-quoted-positional-and-named",
+            ),
+            pytest.param(
+                "alt='city gate' width=50",
+                {"alt": "city gate", "width": "50"},
+                id="single-quoted-named",
+            ),
+            pytest.param(
+                '"it\'s" \'a "b"\'',
+                {"0": 'it\'s a "b"'},
+                id="the-other-quote-inside",
+            ),
+            pytest.param(
+                "O'Brien's post", {"0": "O'Brien's post"}, id="apostrophe-in-a-word"
+            ),
+            pytest.param(
+                "'unclosed", {"0": "'unclosed"}, id="unterminated-single-quote"
+            ),
+            pytest.param(
+                "rock 'n roll", {"0": "rock 'n roll"}, id="single-quote-that-is-no-pair"
+            ),
+            pytest.param(
+                "'90s style='bold'",
+                {"0": "'90s", "style": "bold"},
+                id="unclosed-single-quote-before-a-named-pair",
+            ),
+            pytest.param(
+                "'a b' c='d e'",
+                {"0": "a b", "c": "d e"},
+                id="single-quoted-positional-and-named-pair",
+            ),
+            pytest.param(
+                "'Bob's secret'",
+                {"0": "Bob's secret"},
+                id="apostrophe-inside-single-quotes",
+            ),
         ],
     )
     def test_parse_attrs(self, raw: str, expected: dict[str, str]) -> None:
         """Split the attribute into a positional value and named pairs."""
         assert parse_attrs(raw) == expected
+
+    def test_unclosed_single_quotes_scale_linearly(self) -> None:
+        """Read many single quotes that nothing closes in linear time."""
+        assert_scales_linearly(
+            lambda size: "'x " * size,
+            parse_attrs,
+            small=2000,
+            large=8000,
+        )
+
+
+class TestUnquoteAttr:
+    """Test the quotes stripped from a whole attribute value."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param('[x="a b"]t[/x]', "A:a b C:t", id="double"),
+            pytest.param("[x='a b']t[/x]", "A:a b C:t", id="single"),
+            pytest.param(
+                '[x= "a b" ]t[/x]', "A:a b C:t", id="spaces-around-the-quotes"
+            ),
+            pytest.param("[x=a b]t[/x]", "A:a b C:t", id="unquoted"),
+            pytest.param("[x='']t[/x]", "A: C:t", id="empty-pair"),
+            pytest.param(
+                "[x='Bob's secret']t[/x]", "A:Bob's secret C:t", id="apostrophe"
+            ),
+            pytest.param('[x="it\'s"]t[/x]', "A:it's C:t", id="other-quote-inside"),
+            pytest.param("[x='a' 'b']t[/x]", "A:'a' 'b' C:t", id="two-values"),
+            pytest.param("[x=\"a b']t[/x]", "A:\"a b' C:t", id="mismatched"),
+            pytest.param('[x=say "hi"]t[/x]', 'A:say "hi" C:t', id="not-at-the-start"),
+        ],
+    )
+    def test_bare_attr_placeholder_is_unquoted(
+        self, source: str, expected: str
+    ) -> None:
+        """Fill ``{attr}`` without the quotes that wrap the whole attribute."""
+        converter = BBCode(
+            profile="common",
+            extra_tags={"x": TagDef(template_with_attr="A:{attr} C:{content}")},
+        )
+        assert converter.convert(source).strip() == expected
+
+    def test_fix_keeps_the_quotes_as_written(self) -> None:
+        """Leave the quotes in the BBCode that ``fix`` writes."""
+        source = "[url='https://example.com']x"
+        assert BBCode(profile="common").fix(source) == f"{source}[/url]"
+
+
+class TestLinkDestination:
+    """Test how a URL value is trimmed and completed where a template writes it."""
+
+    @pytest.mark.parametrize(
+        ("template", "source", "expected"),
+        [
+            pytest.param(
+                "[{content}]({attr|url})",
+                "[x=www.a.com]t[/x]",
+                "[t](https://www.a.com)",
+                id="link",
+            ),
+            pytest.param(
+                "<{attr|url}>",
+                "[x=www.a.com]t[/x]",
+                "<https://www.a.com>",
+                id="autolink",
+            ),
+            pytest.param(
+                "[{content}]({attr|url})",
+                "[x= WWW.a.com ]t[/x]",
+                "[t](https://WWW.a.com)",
+                id="trimmed-and-capitals",
+            ),
+            pytest.param(
+                "mailto:{attr|url}",
+                "[x=www.a.com]t[/x]",
+                "mailto:www.a.com",
+                id="after-other-text",
+            ),
+            pytest.param(
+                "watch?v={attr|url}",
+                "[x=www.a.com]t[/x]",
+                "watch?v=www.a.com",
+                id="in-a-query",
+            ),
+            pytest.param(
+                "[{content}]({attr|url})",
+                "[x=wwwa.com]t[/x]",
+                "[t](wwwa.com)",
+                id="no-dot",
+            ),
+            pytest.param(
+                "[{content}]({attr|url})", "[x=a.com]t[/x]", "[t](a.com)", id="no-www"
+            ),
+            pytest.param(
+                "[{content}]({attr|url}{attr|url})",
+                "[x=www.a.com]t[/x]",
+                "[t](https://www.a.comwww.a.com)",
+                id="a-run-completes-once",
+            ),
+        ],
+    )
+    def test_url_value(self, template: str, source: str, expected: str) -> None:
+        """Trim any URL, and complete only a ``www.`` host that opens a destination."""
+        converter = BBCode(
+            profile="common", extra_tags={"x": TagDef(template_with_attr=template)}
+        )
+        assert converter.convert(source).strip() == expected
+
+    def test_fix_keeps_the_url_as_written(self) -> None:
+        """Leave the URL as written in the BBCode that ``fix`` writes."""
+        source = "[url= www.example.com ]x"
+        assert BBCode(profile="common").fix(source) == f"{source}[/url]"
 
 
 class TestTemplateSinglePass:
@@ -2545,7 +2698,8 @@ class TestUnsafeLinks:
         ("text", "expected"),
         [
             pytest.param("script", "script", id="html-tag"),
-            pytest.param("www.example.com", "www.example.com", id="no-scheme"),
+            pytest.param("example.com", "example.com", id="no-scheme"),
+            pytest.param("www.example.com", "<https://www.example.com>", id="www-host"),
             pytest.param("", "", id="empty"),
             pytest.param("https://ok.example", "<https://ok.example>", id="scheme"),
             pytest.param("a@b.example", "<a@b.example>", id="email"),

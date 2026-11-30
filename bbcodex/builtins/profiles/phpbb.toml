@@ -18,3 +18,9 @@ pattern = '\[list=i\]\s*+((?:(?!\[list=i\]).)*?)\[/list\]'
 replace = '{1}'
 sub_pattern = '\[\*\]\s*+((?:(?!\[\*\])\S|\s++(?!$))*)(?=\[\*\]|\s*$)'
 sub_replace = "- {1}\n"
+
+# The editor writes an inline attachment as [attachment=0]file.png[/attachment].
+# The file is stored on the forum, so the Markdown names it.
+[tags.attachment]
+template = "[Attachment: {content}]"
+raw = true

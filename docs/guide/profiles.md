@@ -202,7 +202,7 @@ A template-mode tag renders as its template says, under every preset. Use it for
 |---|---|
 | `{content}` | The tag's inner content, rendered as Markdown |
 | `{text}` | The tag's inner content as text on one line, without Markdown |
-| `{attr}` | The tag's attribute value, as in `[url=https://...]` |
+| `{attr}` | The tag's attribute value, as in `[url=https://...]`. One pair of `"` or `'` that wraps the whole value, as in `[url="https://..."]`, is removed |
 | `{attr.0}` | A positional attribute |
 | `{attr.KEY}` | A named attribute |
 

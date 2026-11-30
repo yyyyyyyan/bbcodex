@@ -41,6 +41,10 @@ plugins:
             show_root_heading: true
             members_order: source
 
+exclude_docs: |
+  code-standard.md
+  writing-standard.md
+
 nav:
   - Home: index.md
   - Getting started: getting-started.md
@@ -52,7 +56,6 @@ nav:
   - API reference: api.md
   - Contributing:
       - Contributor guide: contributing.md
-      - Writing standard: writing-standard.md
       - Release bbcodex: releasing.md
 
 markdown_extensions:

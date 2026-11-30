@@ -55,8 +55,10 @@ TEXT_PLACEHOLDER = "{text}"
 DISTRIBUTE_FIELDS = ("template", "template_no_attr", "template_with_attr")
 
 _REGEX_FLAGS = re.DOTALL | re.IGNORECASE
+_QUOTES = frozenset("\"'")
 _NAMED_PAIR_RE = re.compile(r"^([a-zA-Z_][a-zA-Z0-9_]*)=(.*)", re.DOTALL)
 _IDENTIFIER_RE = re.compile(r"^[a-zA-Z_][a-zA-Z0-9_]*$")
+_SINGLE_QUOTED_KEY_RE = re.compile(r"(?<!\S)[a-zA-Z_][a-zA-Z0-9_]*='")
 _TEMPLATE_PLACEHOLDER_RE = re.compile(
     r"\{(content|text|attr(?:\.([^}|]+))?)(?:\|([^}]*))?\}"
 )
@@ -93,6 +95,9 @@ _BLANK_OR_MARK = " \t\n\r\x0b\x0c\u00a0" + SPAN_MARKS
 _URL_STOPS = " \t\n\"'<>()"
 """Characters that end a URL that a regex template writes before a group."""
 _URL_OPENERS = frozenset("(<\"'=\n\t ")
+_DESTINATION_OPENERS = frozenset("(<\n")
+_WWW_PREFIX = "www."
+_URL_SCHEME = "https://"
 _AUTOLINK_RE = re.compile(
     r"[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*"
     r"|[A-Za-z0-9.!#$%&'*+/=?^_`{|}~-]+@[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?"
@@ -371,7 +376,11 @@ def parse_attrs(raw: str) -> dict[str, str]:
     Splitting rules:
 
     - Tokens are split on unquoted whitespace.
-    - Quoted values ("...") are preserved as single tokens, quotes stripped.
+    - Quoted values (``"..."`` or ``'...'``) are preserved as single tokens,
+      quotes stripped. A double quote closes at the next double quote. A
+      single quote closes only at a single quote that ends a token, so
+      ``O'Brien's`` holds no quote, and never past the ``key='`` of a later
+      named pair; a single quote that nothing closes is plain text.
     - A token matching ``identifier=value`` (where identifier is
       ``[a-zA-Z_][a-zA-Z0-9_]*``) is a named pair.
     - All other tokens are concatenated (space-joined) as the positional value,
@@ -403,34 +412,33 @@ def _tokenize_attrs(raw: str) -> list[str]:
     tokens: list[str] = []
     i = 0
     length = len(raw)
+    marks = _single_quote_marks(raw)
 
     while i < length:
         if raw[i].isspace():
             i += 1
             continue
 
-        if raw[i] == '"':
-            end = raw.find('"', i + 1)
-            if end == -1:
-                tokens.append(raw[i + 1 :])
-                break
-            tokens.append(raw[i + 1 : end])
-            i = end + 1
-            continue
+        if raw[i] in _QUOTES:
+            quoted = _read_quoted(raw, i, marks)
+            if quoted is not None:
+                value, i = quoted
+                tokens.append(value)
+                continue
 
         eq_before_quote = _find_eq_in_token(raw, i)
         if eq_before_quote is not None:
             eq_pos = eq_before_quote
             key_part = raw[i:eq_pos]
             is_identifier = _IDENTIFIER_RE.match(key_part)
-            has_quote = eq_pos + 1 < length and raw[eq_pos + 1] == '"'
-            if is_identifier and has_quote:
-                quote_end = raw.find('"', eq_pos + 2)
-                if quote_end == -1:
-                    tokens.append(key_part + "=" + raw[eq_pos + 2 :])
-                    break
-                tokens.append(key_part + "=" + raw[eq_pos + 2 : quote_end])
-                i = quote_end + 1
+            quoted = (
+                _read_quoted(raw, eq_pos + 1, marks)
+                if is_identifier and raw[eq_pos + 1 : eq_pos + 2] in _QUOTES
+                else None
+            )
+            if quoted is not None:
+                value, i = quoted
+                tokens.append(f"{key_part}={value}")
                 continue
 
         end = i
@@ -440,6 +448,65 @@ def _tokenize_attrs(raw: str) -> list[str]:
         i = end
 
     return tokens
+
+
+def _single_quote_marks(raw: str) -> tuple[list[int], list[int]]:
+    """Find, in one pass, the single quotes that close a value and that open a key's.
+
+    The first list holds each single quote that ends a token. The second
+    holds the quote of each ``key='`` that starts a token.
+    """
+    closers = [
+        i
+        for i, char in enumerate(raw)
+        if char == "'" and not raw[i + 1 : i + 2].strip()
+    ]
+    openers = [m.end() - 1 for m in _SINGLE_QUOTED_KEY_RE.finditer(raw)]
+    return closers, openers
+
+
+def _read_quoted(
+    raw: str, start: int, marks: tuple[list[int], list[int]]
+) -> tuple[str, int] | None:
+    """Read the quoted value that opens at ``start``; return it and where it ends.
+
+    A double quote closes at the next double quote, or at the end of the text
+    when none follows. A single quote closes at the first single quote after
+    it that ends a token, unless the ``key='`` of a named pair comes first,
+    which is the opening of another value. Return ``None`` for a single quote
+    that nothing closes. ``marks`` is ``_single_quote_marks(raw)``, so a
+    search costs a bisection, not a scan of the rest of the text.
+    """
+    quote = raw[start]
+    if quote == '"':
+        end = raw.find(quote, start + 1)
+        if end == -1:
+            return raw[start + 1 :], len(raw)
+        return raw[start + 1 : end], end + 1
+    closers, openers = marks
+    closing = bisect.bisect_right(closers, start)
+    if closing == len(closers):
+        return None
+    end = closers[closing]
+    opening = bisect.bisect_right(openers, start)
+    if opening < len(openers) and openers[opening] < end:
+        return None
+    return raw[start + 1 : end], end + 1
+
+
+def _unquote_attr(value: str) -> str:
+    """Strip the one pair of quotes that wraps a whole attribute value.
+
+    ``"John Doe"`` and ``'John Doe'`` give ``John Doe``, also with spaces
+    around the quotes. The quotes are read as ``parse_attrs`` reads them, so
+    ``'it's'`` is one value, while ``"a" "b"``, which is two, stays as written.
+    """
+    inner = value.strip()
+    if inner[:1] in _QUOTES and len(inner) > 1 and inner.endswith(inner[0]):
+        quoted = _read_quoted(inner, 0, _single_quote_marks(inner))
+        if quoted is not None and quoted[1] == len(inner):
+            return quoted[0]
+    return value
 
 
 def _find_eq_in_token(raw: str, start: int) -> int | None:
@@ -1656,10 +1723,9 @@ def _size_bound(
     def size(m: re.Match[str], line: _TemplateLine) -> int:
         if m.group(1) == "content":
             return content_size
-        value = values.of(m)
         if line.fence is not None:
-            return len(value) + 1
-        return encoded_length(value, line.filter_of(m))
+            return len(values.of(m)) + 1
+        return encoded_length(values.placed(m, line.text), line.filter_of(m))
 
     return len(template.text) + sum(
         size(m, line)
@@ -1956,9 +2022,9 @@ def _substitute(
     def fill(m: re.Match[str], line: _TemplateLine) -> str:
         if m.group(1) == "content":
             return content
-        value = values.of(m)
         if line.fence is not None:
-            return _info_string(value, line.fence)
+            return _info_string(values.of(m), line.fence)
+        value = values.placed(m, line.text)
         line_start = _starts_line(line.text, m.start())
         return encode(value, line.filter_of(m), line_start=line_start, syntax=syntax)
 
@@ -2124,7 +2190,8 @@ class _PlaceholderValues:
     """Hold a tag's placeholder values, with its attribute parsed once.
 
     :param text: The children's text.
-    :param attr: The raw attribute, or ``""`` when there is none.
+    :param attr: The attribute, without the quotes that wrap it whole, or
+        ``""`` when there is none.
     :param parsed: The attribute's key-value pairs.
     """
 
@@ -2138,7 +2205,7 @@ class _PlaceholderValues:
     ) -> _PlaceholderValues:
         """Read the values, parsing the attribute only if the template has keys."""
         parsed = parse_attrs(attr) if template.keyed and attr is not None else {}
-        return cls(text, attr if attr is not None else "", parsed)
+        return cls(text, _unquote_attr(attr) if attr is not None else "", parsed)
 
     def of(self, m: re.Match[str]) -> str:
         """Return the one-line value of a ``{text}`` or ``{attr…}`` placeholder."""
@@ -2147,6 +2214,22 @@ class _PlaceholderValues:
         if m.group(2) is None:
             return _single_line(self.attr)
         return _single_line(self.parsed.get(m.group(2), ""))
+
+    def placed(self, m: re.Match[str], line: str) -> str:
+        """Return ``of(m)`` as the placeholder at ``m`` in ``line`` will use it.
+
+        A URL value is trimmed, and a ``www.`` host that opens a link
+        destination, as in ``](www.example.com)`` or ``<www.example.com>``,
+        gets ``https://`` so that it is no relative link.
+        """
+        value = self.of(m)
+        if m.group(3) not in URL_FILTERS:
+            return value
+        url = value.strip()
+        opens = m.start() == 0 or line[m.start() - 1] in _DESTINATION_OPENERS
+        if opens and url[: len(_WWW_PREFIX)].lower() == _WWW_PREFIX:
+            return f"{_URL_SCHEME}{url}"
+        return url
 
 
 def _without_link(
@@ -2193,7 +2276,7 @@ def _drops_link(template: str, text: str, attr: str | None) -> bool:
         return False
     values = _PlaceholderValues.read(parsed, text, attr)
     for run in parsed.url_runs:
-        url = "".join(values.of(m) for m in run.placeholders)
+        url = "".join(values.placed(m, parsed.text) for m in run.placeholders)
         if is_unsafe_url(url, image=run.image):
             return True
         if run.autolink and not _AUTOLINK_RE.fullmatch(encode_url(url)):

@@ -59,9 +59,9 @@ The targets run `uv run --locked`, so they fail when `uv.lock` is out of date wi
 
 ## Code style
 
-[Ruff](https://docs.astral.sh/ruff/) formats and lints the code, and [ty](https://docs.astral.sh/ty/) checks types with every rule at error level. [AGENTS.md](https://github.com/yyyyyyyan/bbcodex/blob/main/AGENTS.md) sets the rest of the code standard: structure, errors, type annotations, docstrings, comments, suppressions and tests.
+[Ruff](https://docs.astral.sh/ruff/) formats and lints the code, and [ty](https://docs.astral.sh/ty/) checks types with every rule at error level. The [code standard](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/code-standard.md) sets the rest: structure, errors, type annotations, docstrings, comments, suppressions and tests.
 
-The documentation, `README.md`, docstrings, CLI help and error messages follow the [writing standard](https://yyyyyyyan.github.io/bbcodex/writing-standard/).
+The documentation, `README.md`, docstrings, CLI help and error messages follow the [writing standard](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/writing-standard.md).
 
 ## Pull requests
 
