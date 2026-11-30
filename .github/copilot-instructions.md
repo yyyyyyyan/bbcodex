@@ -1,6 +1,6 @@
 # Copilot instructions for bbcodex
 
-bbcodex converts BBCode to Markdown. It is a Python 3.11+ library with no runtime dependencies, plus a Typer command-line tool behind the `cli` extra. Text goes through `bbcodex/parser.py`, `bbcodex/transform.py` and `bbcodex/postprocess.py`. A profile in `bbcodex/builtins/profiles/` maps each tag to a role or a template. A preset in `bbcodex/builtins/presets/` renders roles for one Markdown flavor.
+bbcodex converts BBCode to Markdown. It is a Python 3.12+ library with no runtime dependencies, plus a Typer command-line tool behind the `cli` extra. Text goes through `bbcodex/parser.py`, `bbcodex/transform.py` and `bbcodex/postprocess.py`. A profile in `bbcodex/builtins/profiles/` maps each tag to a role or a template. A preset in `bbcodex/builtins/presets/` renders roles for one Markdown flavor.
 
 - Use uv with the project's `.venv`. `make check` runs pre-commit, ty and pytest, and fails below 99% coverage. `make docs` builds the site in strict mode.
 - `bbcodex.__all__` and the public methods of `BBCode` are the public API. Changing them breaks callers.

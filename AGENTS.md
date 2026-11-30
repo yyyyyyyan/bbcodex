@@ -4,7 +4,7 @@ This file holds the instructions for coding agents that work on bbcodex. People 
 
 ## Project
 
-bbcodex converts BBCode to Markdown. It is a Python 3.11+ library with no runtime dependencies, plus a command-line tool built on Typer and Rich behind the `cli` extra. The license is GPL-3.0-only (`COPYING`).
+bbcodex converts BBCode to Markdown. It is a Python 3.12+ library with no runtime dependencies, plus a command-line tool built on Typer and Rich behind the `cli` extra. The license is GPL-3.0-only (`COPYING`).
 
 The package is `bbcodex/` in a flat layout. Tests are in `tests/`, and the MkDocs site is in `docs/`. Decision records are in `docs/adr/`. `scripts/` holds the CI check for the built packages (`scripts/check_dist.py`). The code standard applies to `scripts/` too, and `tests/` tests it.
 

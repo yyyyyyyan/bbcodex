@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TypeAlias
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,4 +35,4 @@ class TagNode:
     position: int = 0
 
 
-Node: TypeAlias = TextNode | TagNode
+type Node = TextNode | TagNode

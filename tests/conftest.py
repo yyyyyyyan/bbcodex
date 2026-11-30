@@ -5,7 +5,7 @@ from __future__ import annotations
 import os
 import time
 from pathlib import Path
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING
 
 import pytest
 
@@ -13,8 +13,6 @@ import bbcodex
 
 if TYPE_CHECKING:
     from collections.abc import Callable
-
-T = TypeVar("T")
 
 FIXTURES_DIR = Path(__file__).parent / "fixtures"
 PRESET_FIXTURES = "presets"
@@ -32,7 +30,7 @@ _REPEATS = 3
 _TIMER_TICKS_IN_FLOOR = 3
 
 
-def _fastest_seconds(
+def _fastest_seconds[T](
     run: Callable[[T], object], value: T, repeats: int, timer: Callable[[], float]
 ) -> float:
     """Return the least time of ``repeats`` runs, the measure load disturbs least."""
@@ -60,7 +58,7 @@ def _check_arguments(low: int, high: int, repeats: int) -> None:
         raise ValueError(msg)
 
 
-def assert_scales_linearly(
+def assert_scales_linearly[T](
     build: Callable[[int], T],
     run: Callable[[T], object],
     *,
@@ -99,7 +97,7 @@ def assert_scales_linearly(
     )
 
 
-def assert_cost_independent_of_depth(
+def assert_cost_independent_of_depth[T](
     build: Callable[[int], T],
     run: Callable[[T], object],
     *,

@@ -1,6 +1,6 @@
 # Getting started
 
-bbcodex needs Python 3.11 or later. This tutorial uses the library and the `bbcodex` command, so install bbcodex with the `cli` extra:
+bbcodex needs Python 3.12 or later. This tutorial uses the library and the `bbcodex` command, so install bbcodex with the `cli` extra:
 
 ```bash
 pip install "bbcodex[cli]"
