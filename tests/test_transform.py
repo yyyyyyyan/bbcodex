@@ -2331,6 +2331,61 @@ class TestTagDefPipeTable:
             TagDef(template="{content}", pipe_table=cast("Any", "column"))
 
 
+class TestTagDefItemFields:
+    """Check the fields that make a tag an item."""
+
+    def test_item_fields_allowed_with_role(self) -> None:
+        """Allow the item fields, which set how a tag parses, on a role."""
+        tag_def = TagDef(role="list_item", item_of="list", line_item=True)
+        assert (tag_def.item_of, tag_def.line_item) == ("list", True)
+
+    @pytest.mark.parametrize(
+        ("make", "match"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", line_item=True),
+                "sets line_item without item_of",
+                id="line-item-alone",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", item_of="list", raw=True),
+                "sets item_of 'list' with raw",
+                id="raw",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", item_of="list", self_closing=True),
+                "sets item_of 'list' with self_closing",
+                id="self-closing",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="x", replace="y", item_of="list"),
+                "sets item_of 'list' with pattern",
+                id="regex",
+            ),
+        ],
+    )
+    def test_contradictions_raise(self, make: Callable[[], TagDef], match: str) -> None:
+        """Reject item fields that contradict how the tag parses."""
+        with pytest.raises(ValueError, match=match):
+            make()
+
+    @pytest.mark.parametrize(
+        ("fields", "match"),
+        [
+            pytest.param({"item_of": ["list"]}, "item_of must be a string, not list"),
+            pytest.param(
+                {"item_of": "list", "line_item": "no"},
+                "line_item must be a bool, not str",
+            ),
+        ],
+        ids=["item-of", "line-item"],
+    )
+    def test_wrong_types_raise(self, fields: dict[str, Any], match: str) -> None:
+        """Reject item fields of the wrong type when the definition is made."""
+        with pytest.raises(TypeError, match=match):
+            TagDef(template="{content}", **fields)
+
+
 class TestTagDefModes:
     """Test that a ``TagDef`` is in one mode, template or regex."""
 

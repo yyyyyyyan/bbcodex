@@ -41,6 +41,10 @@ from tests.conftest import (
 )
 
 _DEPTH_TAGS = 10_000
+_UL_TAGS = {
+    "ul": TagDef(template="{content}"),
+    "li": TagDef(template="- {content}\n", item_of="ul"),
+}
 
 _PUBLIC_NAMES = [
     "BBCode",
@@ -804,6 +808,41 @@ class TestRoles:
         bb = BBCode().with_tags(rule=TagDef(role="hr"))
         assert bb.tags["rule"].self_closing
         assert bb.convert("a\n[rule]\nb") == "a\n\n---\n\nb"
+
+    def test_bound_tag_keeps_item_fields(self) -> None:
+        """Keep the tag's ``item_of`` and ``line_item`` when binding."""
+        bb = BBCode().with_tags(li=TagDef(role="bold", item_of="ul", line_item=True))
+        assert (bb.tags["li"].item_of, bb.tags["li"].line_item) == ("ul", True)
+
+    def test_item_tags_reach_fix(self) -> None:
+        """End items in ``fix`` as their tags say."""
+        bb = BBCode().with_tags(_UL_TAGS)
+        assert bb.fix("[ul][li]a[li]b") == "[ul][li]a[li]b[/ul]"
+
+    def test_item_tags_reach_validate(self) -> None:
+        """Report an item outside its container in ``validate``."""
+        bb = BBCode().with_tags(_UL_TAGS)
+        assert [issue.message for issue in bb.validate("[li]a")] == [
+            "Item outside [ul]"
+        ]
+
+    def test_item_of_ignores_case(self) -> None:
+        """Scope an item by a container named in another case, as tags are parsed."""
+        bb = BBCode().with_tags(
+            ul=TagDef(template="{content}"),
+            li=TagDef(template="- {content}\n", item_of="UL"),
+        )
+        assert bb.validate("[ul][li]a[ul][li]b[/ul][li]c[/ul]") == []
+
+    def test_regex_tags_skip_raw_content_after_an_ended_item(self) -> None:
+        """Keep a regex tag out of an unclosed raw tag once a line item has ended."""
+        bb = BBCode(
+            extra_tags={
+                "smile": TagDef(pattern=r":\)", replace="SMILE"),
+                "#": TagDef(template="1. {content}", item_of="list", line_item=True),
+            }
+        )
+        assert bb.convert("[#]a\n[code]x[/#] :)") == "1. a\n\n`x[/#] :)`"
 
     def test_tags_property_shows_bound_definition(self) -> None:
         """Expose the preset's rendering for role tags in ``tags``."""

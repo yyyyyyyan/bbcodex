@@ -9,6 +9,7 @@ import bbcodex.parser
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.parser import (
     _tokenize,
+    ItemRule,
     MAX_NESTING_DEPTH,
     ParagraphEnds,
     parse,
@@ -1279,3 +1280,342 @@ class TestParagraphTags:
             small=5_000,
             large=20_000,
         )
+
+
+_ITEMS = {
+    "*": ItemRule("list"),
+    "#": ItemRule("list", line=True),
+    "li": ItemRule("ul"),
+}
+
+
+def _item(position: int, *children: Node, name: str = "*") -> TagNode:
+    """Build an item node, as the parser builds one."""
+    return TagNode(name, None, children, position=position)
+
+
+class TestItems:
+    """End items, which have no closing tag, where their rule says."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[list][*]a[*]b[/list]",
+                (
+                    TagNode(
+                        "list",
+                        None,
+                        (_item(6, TextNode("a", 9)), _item(10, TextNode("b", 13))),
+                        position=0,
+                    ),
+                ),
+                id="sibling-and-container-close",
+            ),
+            pytest.param(
+                "[list][*]a[list][*]b[/list][*]c[/list]",
+                (
+                    TagNode(
+                        "list",
+                        None,
+                        (
+                            _item(
+                                6,
+                                TextNode("a", 9),
+                                TagNode(
+                                    "list",
+                                    None,
+                                    (_item(16, TextNode("b", 19)),),
+                                    position=10,
+                                ),
+                            ),
+                            _item(27, TextNode("c", 30)),
+                        ),
+                        position=0,
+                    ),
+                ),
+                id="nested-container-keeps-outer-item-open",
+            ),
+            pytest.param(
+                "[b][*]x[/b]y",
+                (TagNode("b", None, (_item(3, TextNode("x", 6)),)), TextNode("y", 11)),
+                id="enclosing-close",
+            ),
+            pytest.param(
+                "[*]a[/*] b",
+                (_item(0, TextNode("a", 3)), TextNode(" b", 8)),
+                id="own-closing-tag",
+            ),
+            pytest.param(
+                "[list][*]a\nb",
+                (TagNode("list", None, (_item(6, TextNode("a\nb", 9)),)),),
+                id="end-of-text",
+            ),
+            pytest.param(
+                "[*]a\nb",
+                (_item(0, TextNode("a", 3)), TextNode("\nb", 4)),
+                id="line-break-outside-the-container",
+            ),
+            pytest.param(
+                "[#]a\nb",
+                (_item(0, TextNode("a", 3), name="#"), TextNode("\nb", 4)),
+                id="line-break",
+            ),
+            pytest.param(
+                "[#][b]a\nb[/b]\nc",
+                (
+                    _item(
+                        0,
+                        TagNode("b", None, (TextNode("a\nb", 6),), position=3),
+                        name="#",
+                    ),
+                    TextNode("\nc", 13),
+                ),
+                id="line-break-in-a-child-tag",
+            ),
+            pytest.param(
+                "[*]a[#]b",
+                (_item(0, TextNode("a", 3)), _item(4, TextNode("b", 7), name="#")),
+                id="other-item-of-the-same-container",
+            ),
+            pytest.param(
+                "[list][*]a[li]b[*]c[/list]",
+                (
+                    TagNode(
+                        "list",
+                        None,
+                        (
+                            _item(
+                                6,
+                                TextNode("a", 9),
+                                _item(10, TextNode("b", 14), name="li"),
+                            ),
+                            _item(15, TextNode("c", 18)),
+                        ),
+                    ),
+                ),
+                id="item-of-another-container-does-not-scope",
+            ),
+            pytest.param(
+                "[list][*]a[ul][li]b[*]c[/list]",
+                (
+                    TagNode(
+                        "list",
+                        None,
+                        (
+                            _item(
+                                6,
+                                TextNode("a", 9),
+                                TagNode(
+                                    "ul",
+                                    None,
+                                    (_item(14, TextNode("b", 18), name="li"),),
+                                    position=10,
+                                ),
+                            ),
+                            _item(19, TextNode("c", 22)),
+                        ),
+                    ),
+                ),
+                id="container-of-another-kind-does-not-scope",
+            ),
+            pytest.param(
+                "[#]a[li]b\nc",
+                (
+                    _item(
+                        0,
+                        TextNode("a", 3),
+                        _item(4, TextNode("b", 8), name="li"),
+                        name="#",
+                    ),
+                    TextNode("\nc", 9),
+                ),
+                id="line-break-ends-every-line-ending-item",
+            ),
+        ],
+    )
+    def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
+        """Build each item as a tag that holds what comes before its end."""
+        assert parse(source, items=_ITEMS, repair=Repair.REOPEN) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[list][*]a[*]b[/list]", [], id="well-formed"),
+            pytest.param("[list][*]a", [("list", "Unclosed tag", 0)], id="unclosed"),
+            pytest.param(
+                "[list][*]a[*][/list]", [("*", "Empty item", 10)], id="empty-item"
+            ),
+            pytest.param(
+                "[list][*] \n[*]b[/list]", [("*", "Empty item", 6)], id="blank-item"
+            ),
+            pytest.param(
+                "[list]\n[*]a[/list]", [], id="line-break-before-the-first-item"
+            ),
+            pytest.param(
+                "[list]intro[*]a[/list]",
+                [("list", "Content outside an item", 6)],
+                id="text-before-the-first-item",
+            ),
+            pytest.param(
+                "[list]x [b]y[/b][*]a[/*]z[/list]",
+                [
+                    ("list", "Content outside an item", 6),
+                    ("list", "Content outside an item", 24),
+                ],
+                id="each-run-outside-items",
+            ),
+            pytest.param(
+                "[*]a", [("*", "Item outside [list]", 0)], id="outside-container"
+            ),
+            pytest.param("[#]a", [], id="line-item-outside-container"),
+            pytest.param(
+                "[/list]", [("list", "Orphan closing tag", 0)], id="orphan-close"
+            ),
+            pytest.param(
+                "[list][*][b]a[*]b[/list]",
+                [("b", "Unclosed tag", 9)],
+                id="tag-left-open-in-an-item",
+            ),
+            pytest.param(
+                "[list][*]a[ul][li]b[*]c[/list]",
+                [("ul", "Unclosed tag", 10)],
+                id="container-left-open-in-an-item",
+            ),
+        ],
+    )
+    def test_reports(self, source: str, expected: list[tuple[str, str, int]]) -> None:
+        """Report the mistakes around items, and not the ends of items."""
+        events: list[RecoveryInfo] = []
+        parse(source, on_recovery=events.append, items=_ITEMS, repair=Repair.REOPEN)
+        assert [(e.tag, e.message, e.position) for e in events] == expected
+
+    def test_tag_left_open_is_not_opened_again_in_the_next_item(self) -> None:
+        """Keep a later closing tag of a tag that an item ended as text."""
+        nodes = parse("[*][b]a[*]b[/b]", items=_ITEMS, repair=Repair.REOPEN)
+        assert nodes[1] == _item(7, TextNode("b", 10), TextNode("[/b]", 11))
+
+    def test_line_break_in_a_reopened_tag_does_not_end_the_item(self) -> None:
+        """Keep a line item open past a line break in a tag opened again inside it."""
+        nodes = parse("[#][b]a[i]b[/b]c\nd", items=_ITEMS, repair=Repair.REOPEN)
+        assert [node.name for node in nodes if isinstance(node, TagNode)] == ["#"]
+        assert len(nodes) == 1
+
+    def test_item_is_not_opened_again_after_a_closing_tag(self) -> None:
+        """Leave an item ended by its container's closing tag ended."""
+        nodes = parse("[list][*]a[/list]b", items=_ITEMS, repair=Repair.REOPEN)
+        assert nodes[1] == TextNode("b", 17)
+
+    def test_unclosed_raw_tag_in_an_item_ends_at_the_container(self) -> None:
+        """End raw content at the closing tag of the item's container."""
+        nodes = parse(
+            "[list][*][code]x[*]y[/list]z",
+            raw_tags={"code"},
+            items=_ITEMS,
+            repair=Repair.REOPEN,
+        )
+        code = TagNode("code", None, (TextNode("x[*]y", 15),), position=9)
+        assert nodes == (
+            TagNode("list", None, (_item(6, code),), position=0),
+            TextNode("z", 27),
+        )
+
+    def test_closing_tag_of_an_ended_item_does_not_end_raw_content(self) -> None:
+        """Keep raw content past ``[/*]`` once the item it would close has ended."""
+        tokens = _tokenize(
+            "[list][*]a[/list][code]x[/*]y",
+            raw_tags={"code"},
+            reopen_budget=1_000,
+            items=_ITEMS,
+        )
+        assert tokens[-1] == Token(TokenKind.LITERAL, "x[/*]y", None, 23)
+
+    def test_item_past_the_cap_gets_no_closing_tag(self) -> None:
+        """Add no text closing tag for an item that is text past the cap."""
+        source = "[b]" * MAX_NESTING_DEPTH + "[*]x"
+        node = parse(source, items=_ITEMS, repair=Repair.CLOSE_TEXT)[0]
+        while isinstance(node, TagNode) and isinstance(node.children[0], TagNode):
+            node = node.children[0]
+        assert isinstance(node, TagNode)
+        assert node.children == (TextNode("[*]", 300), TextNode("x", 303))
+
+    def test_item_cut_at_a_blank_line_in_an_unclosed_link(self) -> None:
+        """End an item in an unclosed link at its blank line, and report it if empty."""
+        events: list[RecoveryInfo] = []
+        nodes = parse(
+            "[url=x][list][*]\n\nb",
+            on_recovery=events.append,
+            items=_ITEMS,
+            repair=Repair.REOPEN,
+            paragraphs=ParagraphEnds(frozenset({"url"})),
+        )
+        link = TagNode(
+            "url", "x", (TagNode("list", None, (_item(13),), position=7),), position=0
+        )
+        assert nodes == (link, TextNode("\n\n", 16), TextNode("b", 18))
+        assert [(e.tag, e.message, e.position) for e in events] == [
+            ("*", "Empty item", 13),
+            ("list", "Unclosed tag", 7),
+            ("url", "Unclosed tag", 0),
+        ]
+
+    def test_line_break_in_a_tag_kept_as_text_does_not_end_an_item(self) -> None:
+        """End a line item at a line break in its text, not in a tag kept as text."""
+        nodes = parse("[#]a[x=1\n2]b\nc", known_tags={"#"}, items=_ITEMS)
+        item = _item(
+            0, TextNode("a", 3), TextNode("[x=1\n2]", 4), TextNode("b", 11), name="#"
+        )
+        assert nodes == (item, TextNode("\nc", 12))
+
+
+def _many_items(n: int) -> str:
+    """Build One list of ``n`` items."""
+    return "[list]" + "[*]x" * n + "[/list]"
+
+
+def _nested_lists(n: int) -> str:
+    """Build ``n`` lists, each in the one item of the one around it."""
+    return "[list][*]x" * n + "[/list]" * n
+
+
+def _unclosed_lists(n: int) -> str:
+    """Build ``n`` nested lists that are never closed."""
+    return "[list][*]x" * n
+
+
+def _items_in_deep_tags(n: int) -> str:
+    """Build ``n`` closed items under tags just short of the nesting cap."""
+    return "[list]" + "[b]" * (MAX_NESTING_DEPTH - 2) + "[*]x[/*]" * n
+
+
+class TestItemsStayLinear:
+    """Parse items in time that grows linearly with the input."""
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(_many_items, id="many-items"),
+            pytest.param(_nested_lists, id="nested-lists"),
+            pytest.param(_unclosed_lists, id="unclosed-lists"),
+            pytest.param(_items_in_deep_tags, id="items-under-deep-tags"),
+        ],
+    )
+    def test_time_grows_linearly(self, build: Callable[[int], str]) -> None:
+        """Take about as many times as long as the input is longer, not its square."""
+
+        def run(source: str) -> object:
+            return parse(source, items=_ITEMS, repair=Repair.REOPEN)
+
+        assert_scales_linearly(build, run, small=2_000, large=16_000)
+
+    def test_cost_does_not_grow_with_depth(self) -> None:
+        """Take about as long on items 100 levels deep as on items 10 levels deep."""
+        tags = 400
+
+        def build(depth: int) -> str:
+            return "[list][*]x" * (depth // 2) + "[*]x" * (tags - depth)
+
+        def run(source: str) -> object:
+            return parse(source, items=_ITEMS, repair=Repair.REOPEN)
+
+        assert_cost_independent_of_depth(build, run, shallow=10, deep=MAX_NESTING_DEPTH)

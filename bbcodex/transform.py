@@ -45,10 +45,10 @@ from bbcodex.escape import (
     VERBATIM_OPEN,
 )
 from bbcodex.exceptions import BBCodexError, OutputTooLargeError, UnknownTagError
-from bbcodex.parser import raw_content_spans
+from bbcodex.parser import ItemRule, raw_content_spans
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
 UnknownTagStrategy = Literal["passthrough", "strip", "error"]
 PipeTablePart = Literal["table", "row", "cell"]
@@ -222,13 +222,29 @@ class TagDef:
         literal text. Useful for code blocks (``[code]``, ``[php]``).
     :param role: Semantic construct this tag renders as (e.g.
         ``strikethrough``). The active preset supplies the rendering.
+    :param item_of: The tag that holds this one as an item, as ``list``
+        holds ``*``. An item needs no closing tag: it ends where the next
+        item of the same tag opens, unless that one is in a nested
+        ``item_of`` tag, and where a tag around it closes. Items and tags of
+        another ``item_of`` don't keep it open. The value is compared
+        without regard to case, as tag names are. An item outside
+        its ``item_of`` tag is still an item that also ends at a line
+        break, and ``validate`` reports it.
+
+    :param line_item: When ``True``, the item also ends at the first line
+        break in its own text, and is not reported outside its ``item_of``
+        tag, as Gazelle's ``[*]`` lines need no list.
     :raises ValueError: If ``role`` is set together with a rendering field,
         if a template field is set together with a regex field, if a
         template uses ``{content}`` more than once, if a ``distribute``
         definition uses ``{text}`` or a line break in a template, if
         ``content_prefix`` contains a line break, if a placeholder names
-        an unknown filter or filters ``{content}``, or if ``pipe_table`` is
-        not one of its three parts.
+        an unknown filter or filters ``{content}``, if ``pipe_table`` is
+        not one of its three parts, if ``item_of`` is set on a raw,
+        self-closing or regex tag, or if ``line_item`` is set without
+        ``item_of``.
+    :raises TypeError: If ``item_of`` is not a string or ``line_item`` is
+        not a bool.
     """
 
     template: str | None = None
@@ -249,6 +265,8 @@ class TagDef:
     raw: bool = False
     role: str | None = None
     pipe_table: PipeTablePart | None = None
+    item_of: str | None = None
+    line_item: bool = False
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -256,16 +274,22 @@ class TagDef:
         A definition is in one mode, role, template or regex. The rules
         that stop the output from multiplying at every level of nesting
         are that a second ``{content}`` doubles it, and that a line break
-        in a prefix or a per-line template doubles the lines.
+        in a prefix or a per-line template doubles the lines. An item holds
+        content and is ended by the tags around it, so it can be neither
+        self-closing nor raw.
 
         :raises ValueError: If ``role`` is set together with a rendering field,
             if a template field is set together with a regex field, if a
             template uses ``{content}`` more than once, if a ``distribute``
             definition uses ``{text}`` or a line break in a template, if
             ``content_prefix`` contains a line break, if a placeholder
-            names an unknown filter or filters ``{content}``, or if
-            ``pipe_table`` is not one of its three parts.
+            names an unknown filter or filters ``{content}``, if
+            ``pipe_table`` is not one of its three parts, if ``item_of`` is
+            set on a raw, self-closing or regex tag, or if ``line_item`` is
+            set without ``item_of``. ``_check_item`` raises ``TypeError``
+            for an item field of the wrong type.
         """
+        _check_item(self)
         if self.role is not None:
             conflicting = _role_conflicts(self)
             if conflicting:
@@ -385,7 +409,58 @@ def _check_filters(field: str, template: str) -> None:
             raise ValueError(msg)
 
 
-ROLE_COMPATIBLE_FIELDS = frozenset({"role", "raw", "self_closing"})
+ROLE_COMPATIBLE_FIELDS = frozenset(
+    {"role", "raw", "self_closing", "item_of", "line_item"}
+)
+
+
+def item_rules(tags: Mapping[str, TagDef]) -> dict[str, ItemRule]:
+    """Return how each item tag ends, for the parser.
+
+    Tag names are lowercase when parsed, so ``item_of`` is compared in
+    lowercase too.
+
+    :param tags: Tag definitions.
+    :returns: An ``ItemRule`` for each tag that sets ``item_of``.
+    """
+    return {
+        name: ItemRule(tag_def.item_of.lower(), line=tag_def.line_item)
+        for name, tag_def in tags.items()
+        if tag_def.item_of is not None
+    }
+
+
+def _check_item(tag_def: TagDef) -> None:
+    """Reject item fields of the wrong type, or that contradict how the tag parses.
+
+    :param tag_def: The definition to check.
+    :raises TypeError: If ``item_of`` is not a string or ``line_item`` is
+        not a bool.
+    :raises ValueError: If ``item_of`` is set on a raw, self-closing or
+        regex tag, or ``line_item`` without ``item_of``.
+    """
+    if tag_def.item_of is not None and not isinstance(tag_def.item_of, str):
+        msg = f"TagDef item_of must be a string, not {type(tag_def.item_of).__name__}"
+        raise TypeError(msg)
+    if not isinstance(tag_def.line_item, bool):
+        msg = f"TagDef line_item must be a bool, not {type(tag_def.line_item).__name__}"
+        raise TypeError(msg)
+    if tag_def.item_of is not None and tag_def.pattern is not None:
+        msg = (
+            f"TagDef sets item_of {tag_def.item_of!r} with pattern; a regex tag "
+            "is rewritten before parsing, so it is never an item"
+        )
+        raise ValueError(msg)
+    if tag_def.line_item and tag_def.item_of is None:
+        msg = "TagDef sets line_item without item_of; set item_of too"
+        raise ValueError(msg)
+    if tag_def.item_of is not None and (tag_def.raw or tag_def.self_closing):
+        flag = "raw" if tag_def.raw else "self_closing"
+        msg = (
+            f"TagDef sets item_of {tag_def.item_of!r} with {flag}; an item "
+            f"holds parsed content up to where it ends, so remove {flag}"
+        )
+        raise ValueError(msg)
 
 
 def _role_conflicts(tag_def: TagDef) -> list[str]:
@@ -681,7 +756,9 @@ def apply_regex_tags(
     self_closing_tags = {name for name, tag_def in tags.items() if tag_def.self_closing}
     saved: list[str] = []
     if raw_tags:
-        text, saved = _mask_raw_content(text, raw_tags, self_closing_tags)
+        text, saved = _mask_raw_content(
+            text, raw_tags, self_closing_tags, item_rules(tags)
+        )
 
     unmask = partial(_saved_content, saved)
 
@@ -855,7 +932,9 @@ def mask_regex_tags(
     working = text
     raw_spans: list[tuple[int, int]] = []
     if raw_tags:
-        raw_spans = raw_content_spans(text, raw_tags, self_closing_tags)
+        raw_spans = raw_content_spans(
+            text, raw_tags, self_closing_tags, item_rules(tags)
+        )
         working = _fill_spans(text, raw_spans, [fillers[0]] * len(raw_spans))
     spans: list[tuple[int, int]] = []
 
@@ -1011,10 +1090,13 @@ def _has_top_level_alternative(pattern: str) -> bool:
 
 
 def _mask_raw_content(
-    text: str, raw_tags: set[str], self_closing_tags: set[str]
+    text: str,
+    raw_tags: set[str],
+    self_closing_tags: set[str],
+    items: dict[str, ItemRule],
 ) -> tuple[str, list[str]]:
     """Swap raw content and every U+E000 for numbered placeholders, kept in the list."""
-    spans = raw_content_spans(text, raw_tags, self_closing_tags)
+    spans = raw_content_spans(text, raw_tags, self_closing_tags, items)
     if not spans:
         return text, []
     pieces: list[str] = []

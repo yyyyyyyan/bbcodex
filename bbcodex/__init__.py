@@ -27,11 +27,12 @@ from bbcodex.exceptions import (
     ProfileNotFoundError,
     UnknownTagError,
 )
-from bbcodex.parser import ParagraphEnds, parse, Repair
+from bbcodex.parser import ItemRule, ParagraphEnds, parse, Repair
 from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import load_profile, resolve_preset
 from bbcodex.transform import (
     apply_regex_tags,
+    item_rules,
     mask_regex_tags,
     restore_regex_tags,
     TagDef,
@@ -119,6 +120,7 @@ class _ResolvedConfig:
         ``passthrough``, where any other tag is text, written as it is. A
         tag defined only by a regex pattern is rewritten before the text is
         parsed, so it is not one of them.
+    :param items: The tags that need no closing tag, and how each one ends.
     """
 
     unknown_tags: UnknownTagStrategy
@@ -132,6 +134,7 @@ class _ResolvedConfig:
     raw_tags: set[str] = dataclasses.field(default_factory=set)
     paragraph_tags: set[str] = dataclasses.field(default_factory=set)
     known_tags: set[str] | None = None
+    items: dict[str, ItemRule] = dataclasses.field(default_factory=dict)
 
     def with_tags(self, tags: dict[str, TagDef]) -> _ResolvedConfig:
         """Return a copy that uses ``tags``, with the tag sets derived from them."""
@@ -147,6 +150,7 @@ class _ResolvedConfig:
                 if self.unknown_tags == "passthrough"
                 else None
             ),
+            items=item_rules(tags),
         )
 
 
@@ -189,8 +193,8 @@ def _bind_roles(
 ) -> dict[str, TagDef]:
     """Replace each role-mode tag with the preset's definition of its role.
 
-    The bound definition keeps the tag's own ``raw`` flag and is
-    self-closing if either the tag or the role is.
+    The bound definition keeps the tag's own ``raw``, ``item_of`` and
+    ``line_item``, and is self-closing if either the tag or the role is.
 
     :param tags: Tag definitions, some of which may name a ``role``.
     :param roles: Role definitions of the active preset.
@@ -214,6 +218,8 @@ def _bind_roles(
             role_def,
             raw=tag_def.raw,
             self_closing=tag_def.self_closing or role_def.self_closing,
+            item_of=tag_def.item_of,
+            line_item=tag_def.line_item,
         )
     return bound
 
@@ -383,6 +389,7 @@ class BBCode:
             paragraphs=ParagraphEnds(
                 frozenset(self._config.paragraph_tags), tuple(written)
             ),
+            items=self._config.items,
         )
         if text.endswith("\n") and _ends_in_raw_tag(nodes, self._config.raw_tags):
             had_trailing_newline = False
@@ -434,6 +441,7 @@ class BBCode:
             raw_tags=self._config.raw_tags,
             known_tags=self._config.known_tags,
             paragraph_tags=self._config.paragraph_tags,
+            items=self._config.items,
         )
 
     def fix(self, text: str) -> str:
@@ -464,6 +472,7 @@ class BBCode:
             raw_tags=self._config.raw_tags,
             known_tags=self._config.known_tags,
             paragraph_tags=self._config.paragraph_tags,
+            items=self._config.items,
         )
         return restore_regex_tags(fixed, saved, fillers)
 

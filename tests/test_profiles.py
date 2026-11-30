@@ -585,10 +585,11 @@ class TestParseTagDef:
             (
                 _parse_tag_def,
                 "Tag",
-                "['content_prefix', 'distribute', 'pattern', 'pipe_table', 'raw', "
-                "'replace', 'role', 'self_closing', 'single_line', 'skip_blank', "
-                "'sub_pattern', 'sub_replace', 'template', 'template_block', "
-                "'template_inline', 'template_no_attr', 'template_with_attr']",
+                "['content_prefix', 'distribute', 'item_of', 'line_item', "
+                "'pattern', 'pipe_table', 'raw', 'replace', 'role', "
+                "'self_closing', 'single_line', 'skip_blank', 'sub_pattern', "
+                "'sub_replace', 'template', 'template_block', 'template_inline', "
+                "'template_no_attr', 'template_with_attr']",
             ),
             (
                 _parse_role_def,
@@ -634,6 +635,29 @@ class TestParseTagDef:
         _write_toml(tmp_path / "r.toml", '[tags.strike]\nrole = "strikethrough"\n')
         profile = load_profile("r", [tmp_path])
         assert profile.tags["strike"] == TagDef(role="strikethrough")
+
+    def test_role_tag_keeps_item_fields(self) -> None:
+        """Read ``item_of`` and ``line_item`` on a role tag."""
+        tag_def = _parse_tag_def(
+            "*", {"role": "list_item", "item_of": "list", "line_item": True}
+        )
+        assert tag_def == TagDef(role="list_item", item_of="list", line_item=True)
+
+    def test_item_field_of_the_wrong_type_names_the_tag(self) -> None:
+        """Name the tag when an item field has the wrong type."""
+        with pytest.raises(TypeError, match=r"^Tag 'li': TagDef item_of must be"):
+            _parse_tag_def("li", {"role": "x", "item_of": ["list"]})
+
+    def test_role_tag_item_contradiction_names_the_tag(self) -> None:
+        """Name the tag when its item fields contradict how it parses."""
+        with pytest.raises(ValueError, match=r"^Tag 'li': TagDef sets item_of"):
+            _parse_tag_def("li", {"role": "x", "item_of": "list", "raw": True})
+
+    @pytest.mark.parametrize("key", ["item_of", "line_item"])
+    def test_role_definition_rejects_item_fields(self, key: str) -> None:
+        """Keep how a tag parses out of a preset's role."""
+        with pytest.raises(ValueError, match=rf"Role 'x' sets \['{key}'\]"):
+            _parse_role_def("x", {"template": "{content}", key: "list"})
 
 
 class TestErrorCases:

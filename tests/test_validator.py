@@ -2,21 +2,31 @@
 
 from __future__ import annotations
 
-from typing import Literal
+from typing import Literal, TYPE_CHECKING
 
 import pytest
 
 from bbcodex import BBCode
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.emit import emit_bbcode
-from bbcodex.parser import parse, RecoveryInfo
+from bbcodex.parser import ItemRule, parse, RecoveryInfo, Repair
 from bbcodex.transform import TagDef
 from bbcodex.validator import fix, validate, ValidationIssue
+from tests.conftest import assert_scales_linearly
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
+
 
 _B = TagDef(template="**{content}**")
 _I = TagDef(template="*{content}*")
 _TAGS = {"b": _B, "i": _I}
 _CODE = TagDef(template="`{content}`", template_block="```\n{content}\n```", raw=True)
+_ITEMS = {
+    "*": ItemRule("list"),
+    "#": ItemRule("list", line=True),
+    "li": ItemRule("ul"),
+}
 
 
 class TestValidate:
@@ -491,6 +501,104 @@ class TestEmit:
     def test_emits(self, nodes: tuple[Node, ...], expected: str) -> None:
         """Write each node as the BBCode it was parsed from."""
         assert emit_bbcode(nodes) == expected
+
+
+def _shape(nodes: tuple[Node, ...]) -> list[object]:
+    """Return a tree without positions, so trees parsed from two texts compare."""
+    return [
+        node.text
+        if isinstance(node, TextNode)
+        else (node.name, node.attr, _shape(node.children))
+        for node in nodes
+    ]
+
+
+class TestFixItems:
+    """Write items back with a closing tag only where they need one."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("[list][*]a[*]b[/list]", "[list][*]a[*]b[/list]", id="list"),
+            pytest.param("[list][*]a[*]b", "[list][*]a[*]b[/list]", id="unclosed-list"),
+            pytest.param(
+                "[list][*]a[/*][*]b[/*][/list]",
+                "[list][*]a[*]b[/list]",
+                id="closing-tags-not-needed",
+            ),
+            pytest.param(
+                "[list][*]a[/*] x[*]b[/list]",
+                "[list][*]a[/*] x[*]b[/list]",
+                id="closing-tag-before-content-outside-items",
+            ),
+            pytest.param("[#]a\n[#]b", "[#]a\n[#]b", id="line-items"),
+            pytest.param("[#]a[/#] b", "[#]a[/#] b", id="line-item-before-text"),
+            pytest.param("[*]a\nb", "[*]a\nb", id="item-outside-list"),
+            pytest.param(
+                "[list][*]a[/*]\nb[*]c[/list]",
+                "[list][*]a[/*]\nb[*]c[/list]",
+                id="closing-tag-before-a-line-break-in-a-list",
+            ),
+            pytest.param(
+                "[list][*][b]a[*]b[/list]",
+                "[list][*][b]a[/b][*]b[/list]",
+                id="tag-left-open-in-an-item",
+            ),
+            pytest.param(
+                "[list][*]a[list][*]b[*]c[/list][*]d[/list]",
+                "[list][*]a[list][*]b[*]c[/list][*]d[/list]",
+                id="nested",
+            ),
+        ],
+    )
+    def test_fixes(self, text: str, expected: str) -> None:
+        """Close the containers, and keep the items' implicit ends implicit."""
+        assert fix(text, items=_ITEMS) == expected
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "[list]" + "[*]x" * n + "[/list]", id="items"),
+            pytest.param(lambda n: "[list]" + "[*]x[/*]" * n, id="closed-items"),
+            pytest.param(lambda n: "[#]x\n" * n, id="line-items"),
+        ],
+    )
+    def test_time_is_linear(self, build: Callable[[int], str]) -> None:
+        """Fix many items in time that grows linearly with their number."""
+        assert_scales_linearly(
+            build, lambda text: fix(text, items=_ITEMS), small=2_000, large=16_000
+        )
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[list][*]a[li]b[/li][*]c[/list]",
+            "[#]a[li]b[/li]\nc",
+            "[list][*]a[ul][li]b[*]c[/list]",
+            "[list][*]a[/*] x[*]b",
+            "[b][*]a[/*]x[/b]",
+        ],
+    )
+    def test_fixed_text_parses_into_the_same_tree(self, text: str) -> None:
+        """Write items back so that parsing the result gives the tree that was fixed."""
+        fixed = fix(text, items=_ITEMS)
+        before = parse(text, items=_ITEMS, repair=Repair.REOPEN | Repair.CLOSE_TEXT)
+        after = parse(fixed, items=_ITEMS, repair=Repair.REOPEN | Repair.CLOSE_TEXT)
+        assert _shape(after) == _shape(before)
+
+    @pytest.mark.parametrize(
+        "text",
+        [
+            "[list][*]a[/*] x[*]b",
+            "[*][b]a[*]b[/b]",
+            "[list]x[*]a[list][*]b",
+            "[b][*]a[/b]c[#]d\ne",
+        ],
+    )
+    def test_fixing_twice_changes_nothing(self, text: str) -> None:
+        """Give text that fixing again leaves as it is."""
+        once = fix(text, items=_ITEMS)
+        assert fix(once, items=_ITEMS) == once
 
 
 class TestRecoveryInfo:

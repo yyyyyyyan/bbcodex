@@ -11,14 +11,14 @@ import itertools
 import re
 from bisect import bisect_left, bisect_right
 from collections import Counter, deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from enum import auto, Enum, Flag
 from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator
+    from collections.abc import Callable, Iterator, Mapping
 
 MAX_NESTING_DEPTH = 100
 """Deepest tag nesting the parser builds; deeper opening tags stay text.
@@ -77,6 +77,75 @@ class _TagMatch:
     closing: bool
     name: str
     attr: str | None
+
+
+@dataclass(frozen=True, slots=True)
+class ItemRule:
+    """Say where an item tag, which needs no closing tag, ends.
+
+    An item ends where the next item of the same container opens, unless a
+    container of the same kind opened after it is still open, as a nested
+    ``[list]`` is. Items and containers of another kind don't scope it. It
+    also ends where a tag around it closes, and at its own closing tag if
+    the text has one.
+
+    :param container: The tag that holds the item, as ``list`` holds ``*``.
+    :param line: Whether the item also ends at the first line break in its
+        own text, as a Gazelle ``[*]`` line does. Such an item needs no
+        container, so one outside its container is not reported. Any item
+        outside its container ends at a line break, so that a stray one
+        doesn't hold the rest of the text.
+    """
+
+    container: str
+    line: bool = False
+
+
+class _ItemScopes:
+    """Track the open items and containers, to find the item that a new one ends.
+
+    Each container has its own stack of the stack indices of its open
+    items and of its own open tags, so the innermost one is found in
+    constant time however many other tags, items or containers are open
+    above it. Only a container of the same kind scopes an item.
+    """
+
+    __slots__ = ("_scopes", "containers", "rules")
+
+    def __init__(self, rules: Mapping[str, ItemRule]) -> None:
+        self.rules = rules
+        self.containers = frozenset(rule.container for rule in rules.values())
+        self._scopes: dict[str, list[int]] = {name: [] for name in self.containers}
+
+    def _scopes_of(self, name: str) -> Iterator[list[int]]:
+        """Yield the stacks that a tag named ``name`` belongs to."""
+        if name in self.containers:
+            yield self._scopes[name]
+        rule = self.rules.get(name)
+        if rule is not None and rule.container != name:
+            yield self._scopes[rule.container]
+
+    def pushed(self, name: str, index: int) -> None:
+        """Record a tag pushed at ``index``, if it is an item or a container."""
+        for scope in self._scopes_of(name):
+            scope.append(index)
+
+    def popped(self, name: str, index: int) -> None:
+        """Forget the tag ``name`` that was at ``index``, which has been popped."""
+        for scope in self._scopes_of(name):
+            if scope and scope[-1] == index:
+                scope.pop()
+
+    def sibling(self, name: str, names: Callable[[int], str]) -> int | None:
+        """Return the index of the open item that an opening item ``name`` ends.
+
+        ``names`` gives the name of the tag at a stack index.
+        """
+        container = self.rules[name].container
+        scope = self._scopes[container]
+        if not scope or names(scope[-1]) == container:
+            return None
+        return scope[-1]
 
 
 class _TagScanner:
@@ -264,6 +333,8 @@ class _OpenTags:
         own, and what follows it is not its content.
     :param paragraphs: Which unclosed tags end at a blank line, and which
         blank lines count.
+    :param items: How each item tag ends. An item is never opened again,
+        since ending where a tag around it closes is how it ends.
     """
 
     __slots__ = (
@@ -275,6 +346,7 @@ class _OpenTags:
         "paragraph_tags",
         "raw_tags",
         "reopen_budget",
+        "scopes",
     )
 
     def __init__(
@@ -282,6 +354,7 @@ class _OpenTags:
         reopen_budget: int = 0,
         raw_tags: frozenset[str] = frozenset(),
         paragraphs: ParagraphEnds | None = None,
+        items: Mapping[str, ItemRule] | None = None,
     ) -> None:
         paragraphs = paragraphs or ParagraphEnds()
         self._entries: list[_StackEntry] = []
@@ -292,6 +365,7 @@ class _OpenTags:
         self.reopen_budget = reopen_budget
         self.raw_tags = raw_tags
         self.paragraph_tags = frozenset(tag.lower() for tag in paragraphs.tags)
+        self.scopes = _ItemScopes(items or {})
 
     def __len__(self) -> int:
         """Return the number of open tags."""
@@ -303,6 +377,7 @@ class _OpenTags:
 
     def push(self, entry: _StackEntry) -> None:
         """Push an open tag."""
+        self.scopes.pushed(entry.name, len(self._entries))
         self._entries.append(entry)
         self._counts[entry.name] += 1
         self._open_paragraphs += self.ends_at_paragraph(entry)
@@ -310,6 +385,7 @@ class _OpenTags:
     def pop(self) -> _StackEntry:
         """Pop the innermost open tag."""
         entry = self._entries.pop()
+        self.scopes.popped(entry.name, len(self._entries))
         self._counts[entry.name] -= 1
         self._open_paragraphs -= self.ends_at_paragraph(entry)
         return entry
@@ -355,6 +431,14 @@ class _OpenTags:
         i = bisect_right(self._regex_starts, end - 1) - 1
         return i >= 0 and self._regex_ends[i] > start
 
+    def sibling(self, name: str) -> int | None:
+        """Return the index of the open item that an opening item ``name`` ends."""
+        return self.scopes.sibling(name, lambda index: self._entries[index].name)
+
+    def item_rule(self, name: str) -> ItemRule | None:
+        """Return how a tag ends if it is an item, else ``None``."""
+        return self.scopes.rules.get(name)
+
     def children_or(self, root: list[Node]) -> list[Node]:
         """Return the child list of the innermost open tag, or ``root`` if none."""
         entries = self._entries
@@ -384,13 +468,18 @@ class _NameStack:
 
     The counts let ``close`` reject a closing tag that matches no open
     name in constant time instead of scanning the stack.
+
+    :param items: How each item tag ends, so that ``end_sibling`` and
+        ``end_line`` find the items that end.
+
     """
 
-    __slots__ = ("_counts", "_entries")
+    __slots__ = ("_counts", "_entries", "scopes")
 
-    def __init__(self) -> None:
+    def __init__(self, items: Mapping[str, ItemRule] | None = None) -> None:
         self._entries: list[tuple[str, int]] = []
         self._counts: Counter[str] = Counter()
+        self.scopes = _ItemScopes(items or {})
 
     def __contains__(self, name: object) -> bool:
         """Report whether a tag with this name is on the stack."""
@@ -402,8 +491,17 @@ class _NameStack:
 
     def push(self, name: str, cost: int = 0) -> None:
         """Push a tag name, and what it costs to open the tag again."""
+        self.scopes.pushed(name, len(self._entries))
         self._entries.append((name, cost))
         self._counts[name] += 1
+
+    def _pop(self) -> tuple[str, int]:
+        """Pop the innermost tag name and its cost."""
+        top = self._entries.pop()
+        self.scopes.popped(top[0], len(self._entries))
+
+        self._counts[top[0]] -= 1
+        return top
 
     def close(self, name: str) -> list[tuple[str, int]] | None:
         """Pop the innermost tag with a name, and the tags opened inside it.
@@ -415,12 +513,26 @@ class _NameStack:
             return None
         above: list[tuple[str, int]] = []
         while True:
-            top = self._entries.pop()
-            self._counts[top[0]] -= 1
+            top = self._pop()
             if top[0] == name:
                 above.reverse()
                 return above
             above.append(top)
+
+    def end_sibling(self, name: str) -> None:
+        """Pop the open item that an opening item ``name`` ends, if there is one."""
+        index = self.scopes.sibling(name, lambda i: self._entries[i][0])
+        if index is not None:
+            for _ in range(len(self._entries) - index):
+                self._pop()
+
+    def end_line(self) -> None:
+        """Pop the innermost tags while each is an item that a line break ends."""
+        while self._entries:
+            rule = self.scopes.rules.get(self._entries[-1][0])
+            if rule is None or not (rule.line or not self._counts[rule.container]):
+                return
+            self._pop()
 
     def clear(self) -> None:
         """Forget every tag."""
@@ -445,6 +557,7 @@ class _TagState:
     :param self_closing_tags: Tag names that have no closing tag.
     :param known_tags: Tag names that structure the text, or ``None`` if
         every tag does. Any other tag stays text, as written.
+    :param items: How each item tag ends, as for the parser.
     """
 
     __slots__ = (
@@ -463,8 +576,9 @@ class _TagState:
         raw_tags: set[str],
         self_closing_tags: set[str],
         known_tags: set[str] | None,
+        items: Mapping[str, ItemRule] | None = None,
     ) -> None:
-        self._open = _NameStack()
+        self._open = _NameStack(items)
         self._unknown: Counter[str] = Counter()
         self._missing_close: dict[str, int] = {}
         self.reopen_budget = reopen_budget
@@ -495,8 +609,15 @@ class _TagState:
             self._unknown[name] -= 1
 
     def open(self, name: str, attr: str | None) -> None:
-        """Record an opening tag."""
+        """Record an opening tag, which ends the item that it is a sibling of."""
+        if name in self._open.scopes.rules:
+            self._open.end_sibling(name)
         self._open.push(name, _reopen_cost(name, attr))
+
+    def text(self, text: str) -> None:
+        """Record text outside tags, whose line break ends a line item."""
+        if "\n" in text:
+            self._open.end_line()
 
     def find_raw_close(self, text: str, name: str, start: int) -> int:
         """Find the closing tag of a raw tag, searching each stretch once.
@@ -514,7 +635,7 @@ class _TagState:
     def close(self, name: str) -> None:
         """Record a closing tag, which also ends the tags opened inside it."""
         for above, cost in self._open.close(name) or ():
-            if self.reopen_budget >= cost:
+            if above not in self._open.scopes.rules and self.reopen_budget >= cost:
                 self.reopen_budget -= cost
                 self._open.push(above, cost)
 
@@ -606,6 +727,7 @@ def _tokenize(
     self_closing_tags: set[str] | None = None,
     reopen_budget: int = 0,
     known_tags: set[str] | None = None,
+    items: Mapping[str, ItemRule] | None = None,
 ) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
@@ -615,8 +737,8 @@ def _tokenize(
     content runs to the closing tag of a tag open around it, or to the end
     of the text. A tag that is also self-closing has no content, so it is
     never raw. A tag that is not in ``known_tags`` is kept as text, and
-    ``reopen_budget`` is the parser's, so that the tags it opens again
-    count as open here too.
+    ``reopen_budget`` and ``items`` are the parser's, so that the tags it
+    opens again count as open here too, and the items it ends do not.
     """
     if raw_tags is None:
         raw_tags = set()
@@ -624,7 +746,7 @@ def _tokenize(
         self_closing_tags = set()
 
     tokens: list[Token] = []
-    state = _TagState(reopen_budget, raw_tags, self_closing_tags, known_tags)
+    state = _TagState(reopen_budget, raw_tags, self_closing_tags, known_tags, items)
     last_end = 0
     scanner = _TagScanner(text)
 
@@ -632,6 +754,7 @@ def _tokenize(
         start = m.start
         if start > last_end:
             tokens.append(Token(TokenKind.TEXT, text[last_end:start], None, last_end))
+            state.text(text[last_end:start])
 
         last_end = _tokenize_tag(m, text, tokens, state)
 
@@ -642,7 +765,10 @@ def _tokenize(
 
 
 def raw_content_spans(
-    text: str, raw_tags: set[str], self_closing_tags: set[str] | None = None
+    text: str,
+    raw_tags: set[str],
+    self_closing_tags: set[str] | None = None,
+    items: Mapping[str, ItemRule] | None = None,
 ) -> list[tuple[int, int]]:
     """Return the source spans of raw-tag contents, in order.
 
@@ -659,6 +785,8 @@ def raw_content_spans(
         of them may be self-closing.
     :param self_closing_tags: Tag names that have no closing tag, as passed
         to ``parse``. They are never open around a raw tag.
+    :param items: How each item tag ends, as passed to ``parse``. An item
+        that has ended is not open around a raw tag.
     :returns: ``(start, end)`` offsets of each non-empty raw content.
     """
     names = "|".join(re.escape(name) for name in sorted(raw_tags))
@@ -669,7 +797,7 @@ def raw_content_spans(
         spans = _closed_raw_spans(text, opener_re)
         if spans is not None:
             return spans
-    tokens = _tokenize(text, raw_tags, self_closing_tags)
+    tokens = _tokenize(text, raw_tags, self_closing_tags, items=items)
     return [
         (content.position, content.position + len(content.name))
         for opening, content in itertools.pairwise(tokens)
@@ -707,14 +835,55 @@ def _closed_raw_spans(
     return spans
 
 
-def _close_top(stack: _OpenTags, root: list[Node]) -> None:
-    """Pop the top tag and add it to its parent, unless it was reopened and is empty."""
+def _close_top(
+    stack: _OpenTags,
+    root: list[Node],
+    on_recovery: Callable[[RecoveryInfo], None] | None = None,
+) -> None:
+    """Pop the top tag and add it to its parent, unless it was reopened and is empty.
+
+    ``on_recovery`` hears of an item with no content, and of content in a
+    container that sits outside its items.
+    """
     entry = stack.pop()
     if entry.reopened and not entry.children:
         return
+    if on_recovery is not None:
+        _check_items(entry, stack.scopes, on_recovery)
     stack.children_or(root).append(
         TagNode(entry.name, entry.attr, tuple(entry.children), position=entry.position)
     )
+
+
+def _check_items(
+    entry: _StackEntry,
+    scopes: _ItemScopes,
+    on_recovery: Callable[[RecoveryInfo], None],
+) -> None:
+    """Report an empty item, and each run of a container's content outside its items."""
+    if entry.name in scopes.rules:
+        if all(_is_blank(child) for child in entry.children):
+            on_recovery(RecoveryInfo(entry.name, "Empty item", entry.position))
+        return
+    if entry.name not in scopes.containers:
+        return
+    outside = False
+    for child in entry.children:
+        stray = not _is_blank(child) and not (
+            isinstance(child, TagNode)
+            and (rule := scopes.rules.get(child.name)) is not None
+            and rule.container == entry.name
+        )
+        if stray and not outside:
+            on_recovery(
+                RecoveryInfo(entry.name, "Content outside an item", child.position)
+            )
+        outside = stray
+
+
+def _is_blank(node: Node) -> bool:
+    """Tell whether a node is text that holds only whitespace."""
+    return isinstance(node, TextNode) and not node.text.strip()
 
 
 def _find_matching_open(stack: _OpenTags, name: str) -> int | None:
@@ -728,6 +897,7 @@ def _auto_close_above(
     stack: _OpenTags,
     match_index: int,
     root: list[Node],
+    on_recovery: Callable[[RecoveryInfo], None] | None = None,
 ) -> list[tuple[str, str | None]]:
     """Close the tags above ``match_index``, and return their names and attributes.
 
@@ -736,7 +906,7 @@ def _auto_close_above(
     closed: list[tuple[str, str | None]] = []
     while len(stack) - 1 > match_index:
         closed.append((stack[-1].name, stack[-1].attr))
-        _close_top(stack, root)
+        _close_top(stack, root, on_recovery)
     closed.reverse()
     return closed
 
@@ -747,9 +917,14 @@ def _notify_mismatched(
     closing_name: str,
     on_recovery: Callable[[RecoveryInfo], None],
 ) -> None:
-    """Report each tag above ``match_index``, which a closing tag is about to end."""
+    """Report each tag above ``match_index``, which a closing tag is about to end.
+
+    An item is not reported, since it ends where a tag around it closes.
+    """
     for i in range(len(stack) - 1, match_index, -1):
         entry = stack[i]
+        if stack.item_rule(entry.name) is not None:
+            continue
         message = (
             "Unclosed tag"
             if entry.name in stack.raw_tags
@@ -779,11 +954,15 @@ def _handle_close_token(
 
     if on_recovery is not None:
         _notify_mismatched(stack, match_index, token.name, on_recovery)
-    closed = _auto_close_above(stack, match_index, root)
-    _close_top(stack, root)
+    closed = _auto_close_above(stack, match_index, root, on_recovery)
+    _close_top(stack, root, on_recovery)
     for name, attr in closed:
         cost = _reopen_cost(name, attr)
-        if name not in stack.raw_tags and stack.reopen_budget >= cost:
+        if (
+            name not in stack.raw_tags
+            and stack.item_rule(name) is None
+            and stack.reopen_budget >= cost
+        ):
             stack.reopen_budget -= cost
             stack.push(_StackEntry(name, attr, token.position, reopened=True))
     return True
@@ -798,6 +977,8 @@ def _drain_stack(
 ) -> None:
     """Close the tags left open, and report each one that the text opened.
 
+    An item is not reported, since the end of the text ends it.
+
     With ``cut_paragraphs``, an unclosed tag that cannot span paragraphs, such as a
     link, ends at the first blank line in its text or in the text of the
     unclosed tags inside it, and so do those tags. What follows the line
@@ -808,13 +989,17 @@ def _drain_stack(
     moved: deque[list[Node]] = deque()
     while stack:
         entry = stack[-1]
-        if on_recovery is not None and not entry.reopened:
+        if (
+            on_recovery is not None
+            and not entry.reopened
+            and stack.item_rule(entry.name) is None
+        ):
             on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
         cut = cuts[len(stack) - 1]
         if isinstance(cut, _Gap):
-            moved.appendleft(_close_at_gap(stack, root, cut))
+            moved.appendleft(_close_at_gap(stack, root, cut, on_recovery))
         else:
-            _close_top(stack, root)
+            _close_top(stack, root, on_recovery)
         if moved and (not stack or cuts[len(stack) - 1] is None):
             stack.children_or(root).extend(itertools.chain.from_iterable(moved))
             moved.clear()
@@ -843,8 +1028,16 @@ def _paragraph_cuts(stack: _OpenTags) -> list[_Gap | Literal["inside"] | None]:
     return cuts
 
 
-def _close_at_gap(stack: _OpenTags, root: list[Node], gap: _Gap) -> list[Node]:
-    """Pop the top tag, ending it at its gap, and return what follows the gap."""
+def _close_at_gap(
+    stack: _OpenTags,
+    root: list[Node],
+    gap: _Gap,
+    on_recovery: Callable[[RecoveryInfo], None] | None,
+) -> list[Node]:
+    """Pop the top tag, ending it at its gap, and return what follows the gap.
+
+    ``on_recovery`` hears of an item left with no content.
+    """
     entry = stack.pop()
     index, text, start, end = gap.index, gap.text, gap.start, gap.end
     children = entry.children
@@ -856,6 +1049,8 @@ def _close_at_gap(stack: _OpenTags, root: list[Node], gap: _Gap) -> list[Node]:
         after.append(TextNode(text.text[end:], text.position + end))
     after.extend(children[index + 1 :])
     if before or not entry.reopened:
+        if on_recovery is not None:
+            _check_items(replace(entry, children=before), stack.scopes, on_recovery)
         stack.children_or(root).append(
             TagNode(entry.name, entry.attr, tuple(before), position=entry.position)
         )
@@ -883,10 +1078,13 @@ class _Overflow:
         token: Token,
         text: str,
         on_recovery: Callable[[RecoveryInfo], None] | None,
+        *,
+        item: bool = False,
     ) -> TextNode:
         """Record an opening tag past the cap, and return its source as text.
 
         ``on_recovery`` is called when the nesting first goes past the cap.
+        An ``item`` is not recorded, as it needs no closing tag.
         """
         if not self.reported and on_recovery is not None:
             self.reported = True
@@ -897,7 +1095,8 @@ class _Overflow:
                     token.position,
                 )
             )
-        self.stack.push(token.name)
+        if not item:
+            self.stack.push(token.name)
         length = len(token.name) + 2
         if token.attr is not None:
             length += len(token.attr) + 1
@@ -963,7 +1162,7 @@ def _end_raw_tag(
         return
     if on_recovery is not None:
         on_recovery(RecoveryInfo(token.name, "Unclosed tag", stack[-1].position))
-    _close_top(stack, root)
+    _close_top(stack, root, on_recovery)
 
 
 def _split_trailing_whitespace(
@@ -996,6 +1195,88 @@ def _split_trailing_whitespace(
     return trailing
 
 
+def _add_text(
+    token: Token,
+    stack: _OpenTags,
+    root: list[Node],
+    on_recovery: Callable[[RecoveryInfo], None] | None,
+) -> None:
+    """Add a text token, ending the innermost line items at a line break in it.
+
+    An item outside its container ends there too. Only a line break that is
+    an item's own text ends it, not one in a child tag that is not an item,
+    nor one in text that is not the post's own, such as a tag kept as text.
+    """
+    prose = token.kind is TokenKind.TEXT
+    cut = token.name.find("\n") if prose else -1
+    if cut == -1 or not _ends_at_line(stack):
+        stack.add_text(TextNode(token.name, token.position), root, prose=prose)
+        return
+    if cut:
+        stack.add_text(TextNode(token.name[:cut], token.position), root, prose=True)
+    while _ends_at_line(stack):
+        _close_top(stack, root, on_recovery)
+    stack.add_text(TextNode(token.name[cut:], token.position + cut), root, prose=True)
+
+
+def _ends_at_line(stack: _OpenTags) -> bool:
+    """Tell whether the innermost tag is an item that a line break ends."""
+    if not stack:
+        return False
+    rule = stack.item_rule(stack[-1].name)
+    return rule is not None and (rule.line or not stack.count(rule.container))
+
+
+def _open_item(
+    token: Token,
+    rule: ItemRule,
+    stack: _OpenTags,
+    root: list[Node],
+    on_recovery: Callable[[RecoveryInfo], None] | None,
+) -> None:
+    """End the item that an opening item is a sibling of, and check where it opens.
+
+    The tags left open in the item that ends are closed with it, and are
+    not opened again in the new item.
+    """
+    sibling = stack.sibling(token.name)
+    if sibling is not None:
+        while len(stack) - 1 > sibling:
+            entry = stack[-1]
+            if (
+                on_recovery is not None
+                and not entry.reopened
+                and stack.item_rule(entry.name) is None
+            ):
+                on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
+            _close_top(stack, root, on_recovery)
+        _close_top(stack, root, on_recovery)
+    if on_recovery is not None and not rule.line and not stack.count(rule.container):
+        on_recovery(
+            RecoveryInfo(token.name, f"Item outside [{rule.container}]", token.position)
+        )
+
+
+def _open_tag(
+    token: Token,
+    text: str,
+    stack: _OpenTags,
+    root: list[Node],
+    overflow: _Overflow,
+    on_recovery: Callable[[RecoveryInfo], None] | None,
+) -> None:
+    """Open a tag that has content, past the cap as text, ending its item sibling."""
+    rule = stack.item_rule(token.name)
+    if rule is not None:
+        _open_item(token, rule, stack, root, on_recovery)
+    if len(stack) >= MAX_NESTING_DEPTH:
+        stack.children_or(root).append(
+            overflow.open_as_text(token, text, on_recovery, item=rule is not None)
+        )
+    else:
+        stack.push(_StackEntry(token.name, token.attr, token.position))
+
+
 def parse(
     text: str,
     self_closing_tags: set[str] | None = None,
@@ -1005,6 +1286,7 @@ def parse(
     repair: Repair = Repair.NONE,
     known_tags: set[str] | None = None,
     paragraphs: ParagraphEnds | None = None,
+    items: Mapping[str, ItemRule] | None = None,
 ) -> tuple[Node, ...]:
     """Parse BBCode text into an AST.
 
@@ -1029,17 +1311,25 @@ def parse(
         their text, such as a link, and which blank lines count. Tags past
         the nesting cap that are kept as text and left open turn this off,
         so that ``fix`` closes them where it always has.
+    :param items: The tags that need no closing tag, such as ``*``, and how
+        each one ends (see ``ItemRule``). An item that ends is never
+        reported, but ``on_recovery`` hears of an item with no content, of
+        one outside its container, of the tags left open in one, and of the
+        content of a container that sits outside its items.
     :returns: A tuple of top-level AST nodes.
     """
     self_closing_tags = {tag.lower() for tag in self_closing_tags or ()}
     reopen_budget = len(text) + _REOPEN_ALLOWANCE if Repair.REOPEN in repair else 0
-    tokens = _tokenize(text, raw_tags, self_closing_tags, reopen_budget, known_tags)
+    tokens = _tokenize(
+        text, raw_tags, self_closing_tags, reopen_budget, known_tags, items
+    )
     trailing = _split_trailing_whitespace(tokens, raw_tags, self_closing_tags)
 
     stack = _OpenTags(
         reopen_budget=reopen_budget,
         raw_tags=frozenset(raw_tags or ()),
         paragraphs=paragraphs,
+        items=items,
     )
     root: list[Node] = []
     close_text_tags = Repair.CLOSE_TEXT in repair
@@ -1048,29 +1338,21 @@ def parse(
     for token in tokens:
         match token.kind:
             case TokenKind.TEXT | TokenKind.LITERAL:
-                stack.add_text(
-                    TextNode(token.name, token.position),
-                    root,
-                    prose=token.kind is TokenKind.TEXT,
+                _add_text(token, stack, root, on_recovery)
+
+            case TokenKind.OPEN if token.name in self_closing_tags:
+                stack.children_or(root).append(
+                    TagNode(
+                        token.name,
+                        token.attr,
+                        (),
+                        self_closing=True,
+                        position=token.position,
+                    )
                 )
 
             case TokenKind.OPEN:
-                if token.name in self_closing_tags:
-                    stack.children_or(root).append(
-                        TagNode(
-                            token.name,
-                            token.attr,
-                            (),
-                            self_closing=True,
-                            position=token.position,
-                        )
-                    )
-                elif len(stack) >= MAX_NESTING_DEPTH:
-                    stack.children_or(root).append(
-                        overflow.open_as_text(token, text, on_recovery)
-                    )
-                else:
-                    stack.push(_StackEntry(token.name, token.attr, token.position))
+                _open_tag(token, text, stack, root, overflow, on_recovery)
 
             case TokenKind.CLOSE:
                 _close_tag(token, text, stack, root, overflow, on_recovery)

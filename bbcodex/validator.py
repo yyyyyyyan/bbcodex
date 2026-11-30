@@ -10,6 +10,9 @@ from bbcodex.emit import emit_bbcode
 from bbcodex.parser import ParagraphEnds, parse, RecoveryInfo, Repair
 
 if TYPE_CHECKING:
+    from collections.abc import Mapping
+
+    from bbcodex.parser import ItemRule
     from bbcodex.transform import TagDef
 
 
@@ -35,6 +38,7 @@ def validate(
     raw_tags: set[str] | None = None,
     known_tags: set[str] | None = None,
     paragraph_tags: set[str] | None = None,
+    items: Mapping[str, ItemRule] | None = None,
 ) -> list[ValidationIssue]:
     """Validate BBCode text and return a list of issues.
 
@@ -52,6 +56,7 @@ def validate(
         tag structures the text.
     :param paragraph_tags: Tag names that cannot span paragraphs. One
         left unclosed ends at the first blank line in its content.
+    :param items: The tags that need no closing tag, and how each one ends.
     :returns: A list of validation issues sorted by position.
     """
     issues: list[ValidationIssue] = []
@@ -67,6 +72,7 @@ def validate(
         known_tags=known_tags,
         paragraphs=ParagraphEnds(frozenset(paragraph_tags or ())),
         raw_tags=raw_tags,
+        items=items,
     )
 
     if unknown_tags == "error":
@@ -82,6 +88,7 @@ def fix(
     raw_tags: set[str] | None = None,
     known_tags: set[str] | None = None,
     paragraph_tags: set[str] | None = None,
+    items: Mapping[str, ItemRule] | None = None,
 ) -> str:
     """Fix structural issues in BBCode text.
 
@@ -112,6 +119,8 @@ def fix(
         structures the text.
     :param paragraph_tags: Tag names that cannot span paragraphs. One
         left unclosed ends at the first blank line in its content.
+    :param items: The tags that need no closing tag, and how each one ends.
+        An item gets a closing tag only where it would otherwise not end.
     :returns: The fixed BBCode text.
     """
     ast = parse(
@@ -121,8 +130,9 @@ def fix(
         repair=Repair.REOPEN | Repair.CLOSE_TEXT,
         known_tags=known_tags,
         paragraphs=ParagraphEnds(frozenset(paragraph_tags or ())),
+        items=items,
     )
-    return emit_bbcode(ast)
+    return emit_bbcode(ast, items)
 
 
 def _check_unknown_tags(

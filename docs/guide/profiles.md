@@ -169,7 +169,7 @@ role = "code"
 raw = true
 ```
 
-Only `raw` and `self_closing` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `raw`, `self_closing`, `item_of` and `line_item` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
@@ -284,8 +284,11 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `skip_blank` | bool | Render the content alone, without the template, when it is empty or only whitespace. Bold, italic, underline, strikethrough, subscript, superscript and highlight set it in every built-in preset, so `[b][/b]` renders nothing, not `****`, which is a thematic break |
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
+| `item_of` | string | The tag that holds this one as an item, as `list` holds `*`. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. |
+| An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |  |  |
+| `line_item` | bool | The item also ends at the first line break in its own text, as Gazelle's `[*]` lines do. Such an item needs no `item_of` tag around it, so `validate()` doesn't report it outside one. Set it together with `item_of` |
 
-In role mode, only `self_closing` and `raw` apply. The preset sets the other options for the role.
+In role mode, only `self_closing`, `raw`, `item_of` and `line_item` apply. The preset sets the other options for the role.
 
 ### Running time of regex tags
 

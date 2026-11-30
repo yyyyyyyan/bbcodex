@@ -27,7 +27,9 @@ from bbcodex.transform import (
 )
 
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
-_ROLE_FORBIDDEN_FIELDS = frozenset(REGEX_FIELDS) | {"raw", "role"}
+_ROLE_FORBIDDEN_FIELDS = frozenset(REGEX_FIELDS) | (
+    ROLE_COMPATIBLE_FIELDS - {"self_closing"}
+)
 _FORBIDDEN_NAME_CHARS = frozenset("/\\:")
 _WINDOWS_DEVICE_NAMES = frozenset(
     {"con", "prn", "aux", "nul"}
@@ -409,9 +411,9 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
 
     try:
         return TagDef(**config)
-    except ValueError as exc:
+    except (ValueError, TypeError) as exc:
         msg = f"{label} '{name}': {exc}"
-        raise ValueError(msg) from exc
+        raise type(exc)(msg) from exc
 
 
 def _parse_role_tag(name: str, config: dict[str, Any]) -> TagDef:
@@ -427,11 +429,11 @@ def _parse_role_tag(name: str, config: dict[str, Any]) -> TagDef:
             f"renders the role, so remove {extra} or remove 'role'"
         )
         raise ValueError(msg)
-    return TagDef(
-        role=role,
-        raw=config.get("raw", False),
-        self_closing=config.get("self_closing", False),
-    )
+    try:
+        return TagDef(**config)
+    except (ValueError, TypeError) as exc:
+        msg = f"Tag '{name}': {exc}"
+        raise type(exc)(msg) from exc
 
 
 def _validate_string_list(data: dict[str, Any], key: str) -> list[str]:
