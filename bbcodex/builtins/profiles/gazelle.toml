@@ -69,7 +69,7 @@ line_item = true
 
 [tags."#"]
 template = "1. {content}"
-item_of = "list"
+item_of = ["olist", "list"]
 line_item = true
 own_template = true
 

@@ -801,6 +801,79 @@ class TestGazelleNoTrigger:
         assert BBCode(profile="gazelle").convert(source) == expected
 
 
+class TestGazelleNestedNumberedItem:
+    """Test that an inline ``[#]`` nests in a ``[*]`` line, as in Gazelle."""
+
+    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[*] one\n[*] two [#] two.one",
+                "- one\n- two\n  1. two.one",
+                id="numbered-in-a-bullet-line",
+            ),
+            pytest.param(
+                "[#] a [*] b\n[#] c",
+                "1. a\n   - b\n1. c",
+                id="bullet-in-a-numbered-line",
+            ),
+            pytest.param(
+                "[list][#]a[#]b[/list]",
+                "1. a\n1. b",
+                id="numbered-items-in-a-list",
+            ),
+            pytest.param(
+                "[list][#]a\nmore[#]b[/list]",
+                "1. a\n\n   more\n\n1. b",
+                id="numbered-item-in-a-list-spans-lines",
+            ),
+            pytest.param(
+                "[#]x\n[#]y\n[*]z",
+                "1. x\n1. y\n\n- z",
+                id="lines-end-the-items",
+            ),
+            pytest.param(
+                "[list][#]a[list][#]b[/list][#]c[/list]",
+                "1. a\n   1. b\n1. c",
+                id="nested-lists-of-numbered-items",
+            ),
+            pytest.param(
+                "[list][*]a[list][#]b[/list][*]c[/list]",
+                "- a\n  1. b\n- c",
+                id="numbered-list-in-a-bullet-item",
+            ),
+            pytest.param(
+                "[list][#]a[list][*]b[*]c[/list][#]d[/list]",
+                "1. a\n   - b\n   - c\n1. d",
+                id="bullet-list-in-a-numbered-item",
+            ),
+            pytest.param(
+                "[list][#]a[list][#]b[list][#]c[/list][#]d[/list][#]e[/list]",
+                "1. a\n   1. b\n      1. c\n   1. d\n1. e",
+                id="three-levels",
+            ),
+        ],
+    )
+    def test_converts(self, profile: str, source: str, expected: str) -> None:
+        """Nest the numbered item, and keep the items of a ``[list]`` as items."""
+        assert BBCode(profile=profile).convert(source) == expected
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "[*] one\n[*] two [#] two.one",
+            "[list][#]a[#]b[/list]",
+            "[#]x\n[*]y",
+            "[list][#]a[list][#]b[/list][#]c[/list]",
+            "[list][*]a[list][#]b[/list][*]c[/list]",
+        ],
+    )
+    def test_validate_reports_nothing(self, source: str) -> None:
+        """Report no issue for a nested item, or an item in a ``[list]``."""
+        assert BBCode(profile="gazelle").validate(source) == []
+
+
 class TestGazelleQuoteAuthor:
     """Test that a Gazelle quote shows its author without the post number."""
 

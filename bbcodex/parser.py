@@ -190,10 +190,13 @@ class _ItemScopes:
     Each container has its own stack of the stack indices of its open
     items and of its own open tags, so the innermost one is found in
     constant time however many other tags, items or containers are open
-    above it. Only a container of the same kind scopes an item.
+    above it. Only a container of the same kind scopes an item. A container
+    that several kinds of item name, as ``list`` does for ``*`` and ``#``
+    in Gazelle, is in the stack of each kind, so it bounds the items of every
+    kind.
     """
 
-    __slots__ = ("_kinds", "_scopes", "containers", "rules")
+    __slots__ = ("_kinds", "_members", "_scopes", "containers", "rules")
 
     def __init__(self, rules: Mapping[str, ItemRule]) -> None:
         self.rules = rules
@@ -203,14 +206,19 @@ class _ItemScopes:
                 self._kinds.setdefault(name, rule.container)
         self.containers = frozenset(self._kinds)
         self._scopes: dict[str, list[int]] = {kind: [] for kind in self._kinds.values()}
+        kinds_of: dict[str, set[str]] = {}
+        for item, rule in rules.items():
+            kind = self._kinds[rule.container]
+            for name in (*rule.containers, item):
+                kinds_of.setdefault(name, set()).add(kind)
+        self._members = {
+            name: tuple(self._scopes[kind] for kind in sorted(kinds))
+            for name, kinds in kinds_of.items()
+        }
 
-    def _scopes_of(self, name: str) -> Iterator[list[int]]:
-        """Yield the stacks that a tag named ``name`` belongs to."""
-        if name in self._kinds:
-            yield self._scopes[self._kinds[name]]
-        rule = self.rules.get(name)
-        if rule is not None and name not in rule.containers:
-            yield self._scopes[self._kinds[rule.container]]
+    def _scopes_of(self, name: str) -> tuple[list[int], ...]:
+        """Return the stacks that a tag named ``name`` belongs to."""
+        return self._members.get(name, ())
 
     def pushed(self, name: str, index: int) -> None:
         """Record a tag pushed at ``index``, if it is an item or a container."""

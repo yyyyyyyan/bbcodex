@@ -1587,6 +1587,90 @@ class TestItemInSeveralContainers:
         assert [(e.tag, e.message, e.position) for e in events] == expected
 
 
+_GAZELLE_ITEMS = {
+    "*": ItemRule("list", line=True),
+    "#": ItemRule("olist", line=True, also=("list",)),
+}
+
+
+def _shape(nodes: tuple[Node, ...]) -> tuple[object, ...]:
+    """Reduce nodes to nested ``(name, children)`` pairs and text."""
+    return tuple(
+        (n.name, _shape(n.children)) if isinstance(n, TagNode) else n.text
+        for n in nodes
+    )
+
+
+class TestItemKindsSharingAContainer:
+    """Keep each kind of item in its own scope, bounded by the shared container."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[list][#]a[list][#]b[/list][#]c[/list]",
+                (
+                    (
+                        "list",
+                        (
+                            ("#", ("a", ("list", (("#", ("b",)),)))),
+                            ("#", ("c",)),
+                        ),
+                    ),
+                ),
+                id="a-nested-list-bounds-the-numbered-items",
+            ),
+            pytest.param(
+                "[list][*]a[list][#]b[/list][*]c[/list]",
+                (
+                    (
+                        "list",
+                        (
+                            ("*", ("a", ("list", (("#", ("b",)),)))),
+                            ("*", ("c",)),
+                        ),
+                    ),
+                ),
+                id="a-numbered-list-in-a-bullet-item",
+            ),
+            pytest.param(
+                "[list][#]a[list][*]b[*]c[/list][#]d[/list]",
+                (
+                    (
+                        "list",
+                        (
+                            (
+                                "#",
+                                ("a", ("list", (("*", ("b",)), ("*", ("c",))))),
+                            ),
+                            ("#", ("d",)),
+                        ),
+                    ),
+                ),
+                id="a-bullet-list-in-a-numbered-item",
+            ),
+            pytest.param(
+                "[list][#]a[#]b[/list]",
+                (("list", (("#", ("a",)), ("#", ("b",)))),),
+                id="numbered-siblings",
+            ),
+            pytest.param(
+                "[*]a [#]b",
+                (("*", ("a ", ("#", ("b",)))),),
+                id="inline-numbered-item-nests-in-a-bullet",
+            ),
+            pytest.param(
+                "[list][*]a [#]b[*]c[/list]",
+                (("list", (("*", ("a ", ("#", ("b",)))), ("*", ("c",)))),),
+                id="inline-numbered-item-nests-in-a-list-item",
+            ),
+        ],
+    )
+    def test_parse(self, source: str, expected: tuple[object, ...]) -> None:
+        """Nest an inline item, but never let a nested ``[list]`` merge siblings."""
+        assert _shape(parse(source, items=_GAZELLE_ITEMS)) == expected
+
+
 class TestItems:
     """End items, which have no closing tag, where their rule says."""
 

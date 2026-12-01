@@ -414,7 +414,7 @@ for issue in BBCode().validate("[list]Intro[*]one[*][/list] [*]stray"):
 28 * Item outside [list]
 ```
 
-Gazelle writes each item on a line of its own, with no `[list]`. The `gazelle` profile makes its `[*]` and `[#]` line items, so outside a `[list]` each one ends at its line break and is not reported. Inside a `[list]` an item can span lines, and `own_template` keeps `[#]` numbered there:
+Gazelle writes each item on a line of its own, with no `[list]`. The `gazelle` profile makes its `[*]` and `[#]` line items, so outside a `[list]` each one ends at its line break and is not reported. Inside a `[list]` an item can span lines, and `own_template` keeps `[#]` numbered there. `[#]` lists `olist` first, so it has its own scope and does not end an open `[*]`: in a `[*]` line, a `[#]` is a numbered item nested in it, as Gazelle shows it. No `[olist]` tag exists; the name only separates the scopes, and `[list]` still holds `[#]` items.
 
 ```toml
 [tags."*"]
@@ -424,7 +424,7 @@ line_item = true
 
 [tags."#"]
 template = "1. {content}"
-item_of = "list"
+item_of = ["olist", "list"]
 line_item = true
 own_template = true
 ```
