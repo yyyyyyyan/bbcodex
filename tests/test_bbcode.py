@@ -1029,6 +1029,81 @@ class TestGazelleNestedNumberedItem:
         assert BBCode(profile="gazelle").validate(source) == []
 
 
+class TestGazelleImageWithUrl:
+    """Test that ``[img=URL]`` is one whole tag in Gazelle, with no ``[/img]``."""
+
+    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "a [img=https://e.com/x.png] b\nnext [b]line[/b]",
+                "a ![](https://e.com/x.png) b\n\nnext **line**",
+                id="url-then-text",
+            ),
+            pytest.param("[img=/up/x.png]", "![](/up/x.png)", id="site-path"),
+            pytest.param(
+                "[img=500]https://e.com/x.png[/img]",
+                "![](https://e.com/x.png)",
+                id="size-then-content",
+            ),
+            pytest.param(
+                "[plain][img=https://e.com/x.png][/plain]",
+                r"\[img=<https://e.com/x.png>\]",
+                id="raw-stays-text",
+            ),
+        ],
+    )
+    def test_converts(self, profile: str, source: str, expected: str) -> None:
+        """Write the image at the URL, and keep the text after the tag as text."""
+        assert BBCode(profile=profile).convert(source) == expected
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize(
+        "url", ["https://e.com/x.png", "/up/x.png", "http://e.com/a_(b)*.png"]
+    )
+    def test_renders_through_the_image_role_of_every_preset(
+        self, profile: str, preset: str, url: str
+    ) -> None:
+        """Write what the preset writes for ``[img]URL[/img]``, not a fixed form."""
+        bb = BBCode(profile=profile, preset=preset)
+        assert bb.convert(f"[img={url}]") == bb.convert(f"[img]{url}[/img]")
+
+    @pytest.mark.parametrize(
+        ("preset", "expected"),
+        [
+            pytest.param("reddit", "[image](https://e.com/x.png)", id="reddit"),
+            pytest.param("gfm", "![](https://e.com/x.png)", id="gfm"),
+        ],
+    )
+    def test_preset_sets_the_form(self, preset: str, expected: str) -> None:
+        """Follow the preset: Reddit has no inline image, so it writes a link."""
+        bb = BBCode(profile="gazelle", preset=preset)
+        assert bb.convert("[img=https://e.com/x.png]") == expected
+
+    def test_validate_reports_nothing(self) -> None:
+        """Report no unclosed ``[img]`` for a tag that needs no closing tag."""
+        assert BBCode(profile="gazelle").validate("a [img=https://e.com/x.png] b") == []
+
+    @pytest.mark.parametrize("operation", ["convert", "validate"])
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "[img=https://e.com/x.png" * n, id="unclosed-tags"),
+            pytest.param(lambda n: "[img=https://" + "a" * (20 * n), id="long-url"),
+        ],
+    )
+    def test_time_is_linear(self, operation: str, build: Callable[[int], str]) -> None:
+        """Take about four times as long on four times the input, not sixteen.
+
+        A URL that stops at ``]`` only would scan to the end of the text from
+        each unclosed ``[img=``.
+        """
+        bb = BBCode(profile="gazelle")
+        assert_scales_linearly(build, getattr(bb, operation), small=1_000, large=4_000)
+
+
 class TestGazelleQuoteAuthor:
     """Test that a Gazelle quote shows its author without the post number."""
 

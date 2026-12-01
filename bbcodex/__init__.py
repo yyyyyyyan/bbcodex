@@ -34,6 +34,7 @@ from bbcodex.transform import (
     apply_regex_tags,
     item_rules,
     mask_regex_tags,
+    regex_role_replacement,
     restore_regex_tags,
     TagDef,
     transform,
@@ -202,7 +203,9 @@ def _bind_roles(
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
     ``line_item``, ``reopen`` and ``attr_pattern``, and is self-closing if
-    either the tag or the role is.
+    either the tag or the role is. A role tag that has a ``pattern`` is a
+    regex tag that writes what the role writes, with the first group of the
+    match as its text.
 
     :param tags: Tag definitions, some of which may name a ``role``.
     :param roles: Role definitions of the active preset.
@@ -222,6 +225,12 @@ def _bind_roles(
                 f"which preset '{preset}' does not define"
             )
             raise ValueError(msg)
+        if tag_def.pattern is not None:
+            bound[name] = TagDef(
+                pattern=tag_def.pattern,
+                replace=regex_role_replacement(tag_def.role, role_def),
+            )
+            continue
         bound[name] = dataclasses.replace(
             role_def,
             raw=tag_def.raw,

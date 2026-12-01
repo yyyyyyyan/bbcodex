@@ -889,8 +889,8 @@ class TestParseTagDef:
             ),
             pytest.param(
                 {"role": "x", "pattern": "a", "replace": "b"},
-                r"\['pattern', 'replace'\]",
-                id="role-and-regex",
+                r"\['replace'\]",
+                id="role-and-replacement",
             ),
         ],
     )

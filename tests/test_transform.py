@@ -24,6 +24,7 @@ from bbcodex.transform import (
     item_rules,
     mask_regex_tags,
     parse_attrs,
+    regex_role_replacement,
     restore_regex_tags,
     TagDef,
     transform,
@@ -1179,6 +1180,55 @@ class TestBuiltinRegexTags:
         assert apply_regex_tags(source, tags) == expected
 
 
+class TestRegexTagWithRole:
+    """Test a regex tag that renders through a role of the preset."""
+
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param("![{attr.alt}]({text|image})", "![]({1|url})", id="image"),
+            pytest.param("[image]({text|url})", "[image]({1|url})", id="url"),
+            pytest.param("<{text}>", "<{1}>", id="text"),
+        ],
+    )
+    def test_role_template_becomes_the_replacement(
+        self, template: str, expected: str
+    ) -> None:
+        """Put group 1 where ``{text}`` is, and drop the attributes."""
+        assert regex_role_replacement("r", TagDef(template=template)) == expected
+
+    @pytest.mark.parametrize(
+        ("role_def", "message"),
+        [
+            pytest.param(
+                TagDef(template="{content}"), r"uses \{content\}", id="content"
+            ),
+            pytest.param(
+                TagDef(template="{text|html}"), r"uses \{text\|html\}", id="html"
+            ),
+            pytest.param(
+                TagDef(template="x", template_inline="y"),
+                r"sets \['template_inline'\]",
+                id="inline-variant",
+            ),
+            pytest.param(
+                TagDef(self_closing=True), r"sets \['no template'\]", id="no-template"
+            ),
+        ],
+    )
+    def test_role_that_a_regex_group_cannot_fill_raises(
+        self, role_def: TagDef, message: str
+    ) -> None:
+        """Reject a role whose template needs more than the text of the match."""
+        with pytest.raises(ValueError, match=message):
+            regex_role_replacement("r", role_def)
+
+    def test_role_with_a_pattern_and_a_replacement_raises(self) -> None:
+        """Keep ``replace`` out of a tag that the role writes."""
+        with pytest.raises(ValueError, match="also sets"):
+            TagDef(role="image", pattern="(a)", replace="x")
+
+
 class TestSubPattern:
     """Test ``sub_pattern``/``sub_replace`` secondary regex within matches."""
 
@@ -2313,7 +2363,7 @@ class TestTagDefRoleField:
             (lambda: TagDef(role="s", content_prefix="> "), "content_prefix"),
             (lambda: TagDef(role="s", distribute=True), "distribute"),
             (lambda: TagDef(role="s", pipe_table="cell"), "pipe_table"),
-            (lambda: TagDef(role="s", pattern="x"), "pattern"),
+            (lambda: TagDef(role="s", sub_pattern="x"), "sub_pattern"),
         ],
     )
     def test_role_with_rendering_field_raises(

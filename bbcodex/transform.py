@@ -559,8 +559,60 @@ def _check_filters(field: str, template: str) -> None:
 
 
 ROLE_COMPATIBLE_FIELDS = frozenset(
-    {"role", "raw", "self_closing", "item_of", "line_item", "reopen", "attr_pattern"}
+    {
+        "role",
+        "raw",
+        "self_closing",
+        "item_of",
+        "line_item",
+        "reopen",
+        "attr_pattern",
+        "pattern",
+    }
 )
+
+
+def regex_role_replacement(role: str, role_def: TagDef) -> str:
+    """Turn a preset role's template into the replacement of a regex tag.
+
+    A regex tag that names a role writes what the role writes, with the
+    first group of the match as ``{text}``. A value filtered for a URL is
+    encoded as a regex group is, and the role's attributes are empty.
+
+    :param role: The role's name, for the error message.
+    :param role_def: The preset's definition of the role.
+    :returns: The replacement, with ``{1}`` and ``{1|url}`` placeholders.
+    :raises ValueError: If the role sets a template field beside
+        ``template``, or its template uses ``{content}`` or a filter that a
+        regex group has no equivalent of.
+    """
+    others = [
+        name
+        for name in TEMPLATE_FIELDS
+        if name != "template" and getattr(role_def, name) is not None
+    ]
+    if role_def.template is None or others:
+        msg = (
+            f"Role {role!r} can't render a regex tag: it needs a plain "
+            f"'template' and sets {others or ['no template']}"
+        )
+        raise ValueError(msg)
+
+    def replace(m: re.Match[str]) -> str:
+        how = m.group(3)
+        if m.group(1).startswith("attr"):
+            return ""
+        if m.group(1) == "text" and how is None:
+            return "{1}"
+        if m.group(1) == "text" and how in URL_FILTERS:
+            return "{1|url}"
+        msg = (
+            f"Role {role!r} can't render a regex tag: its template uses "
+            f"{m.group()}, which a regex group has no equivalent of"
+        )
+        raise ValueError(msg)
+
+    return _TEMPLATE_PLACEHOLDER_RE.sub(replace, role_def.template)
 
 
 def item_rules(tags: Mapping[str, TagDef]) -> dict[str, ItemRule]:
