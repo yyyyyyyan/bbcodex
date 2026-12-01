@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import re
+import unicodedata
 
+from bbcodex.escape import encode_url, HTML_BLOCK_RE
 from bbcodex.parser import MAX_NESTING_DEPTH
 from bbcodex.transform import LIST_MARKER_PATTERN, MIN_FENCE_LENGTH, TAB_WIDTH
 
@@ -26,6 +28,48 @@ _TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 _MAX_FENCE_INDENT = 3
 
 _MAX_CONSECUTIVE_BLANKS = 1
+
+_CONTENT_START_RE = re.compile(rf"(?:(?>{LIST_MARKER_PATTERN}))*+[ ]*+")
+"""The indentation and list markers before the content of a line."""
+_URL_MARK_RE = re.compile(
+    r"[\\`<\[\]]|(?<![A-Za-z])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ff][Tt][Pp])://|www\."
+)
+"""What the URL guard stops at: an escape, a code span, ``<``, a bracket, or a URL.
+
+A scheme counts only with no letter before it, since GFM reads the letters
+before ``://`` as the scheme.
+"""
+_ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
+_ANGLE_RE = re.compile(
+    r"<(?:[A-Za-z][A-Za-z0-9+.-]{1,31}:[^\x00-\x20<>]*"
+    r"|/?[A-Za-z][A-Za-z0-9-]*(?:\s[^<>]*)?/?|!--.*?--)>"
+)
+"""An autolink, an HTML tag or an HTML comment, which GFM reads no URL in."""
+_RUN_END_RE = re.compile(r"[ \t\n\v\f\r<]")
+"""Where GFM stops reading a bare URL."""
+_ENTITY_RE = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]*);")
+_URL_CUT_RE = re.compile(rf"[\x00-\x20\x7f<>\[\]`|]|{_ENTITY_RE.pattern}")
+"""Where a URL that the guard wraps ends at the latest.
+
+These are characters that no URL holds as written, and an entity, which
+renderers read differently inside ``<…>``. ``_read_url`` decides on
+backslashes.
+"""
+_URL_BREAK_RE = re.compile(rf"[\\>]|{_ENTITY_RE.pattern}")
+"""What GFM would wrongly take into a bare URL's link.
+
+That is a backslash, an entity, and a ``>``, which ends an autolink whose
+``<`` is escaped.
+"""
+_HOST_END_RE = re.compile(r"[^\w.-]")
+"""The first character after a domain: one that no host name holds."""
+_URL_TRAILING = frozenset("?!.,:*_~'\"")
+_URL_ESCAPED = frozenset("!#$%'()*+,-./:;=?@^_~")
+"""The characters that a URL holds as written, which Markdown may escape."""
+_WWW_BEFORE = frozenset("*_~(")
+"""The characters other than a space that GFM links a ``www.`` URL after."""
+_MAX_UNDERSCORE_DOTS = 10
+"""More dots than this let a domain's last segments hold ``_``, as in cmark-gfm."""
 
 
 def _is_list_item(line: str) -> bool:
@@ -167,6 +211,297 @@ def _track_list_items(line: str, columns: list[int]) -> int:
     return columns[-1] if columns else 0
 
 
+def guard_bare_urls(line: str) -> str:
+    r"""Keep backslashes and entities out of the bare URLs that GFM links.
+
+    GFM's autolink extension links a bare ``http://``, ``https://``,
+    ``ftp://`` or ``www.`` URL as the Markdown writes it, up to the next
+    space or ``<``. A backslash, such as that of the ``\[`` in
+    ``\[/url\]``, an entity or a ``>`` in that run would become part of
+    the link. A URL whose run holds one is written as an autolink,
+    ``<https://…>``, which holds no escapes, and a ``www.`` URL as a link
+    to ``http://`` and the URL, as ``_read_url`` reads it. A ``www.`` that
+    no valid domain follows gets its dot escaped, so GFM does not link it.
+    GFM links no URL in a code span, in ``<…>``, in a link's text or
+    destination, or after a letter, and neither does the guard.
+
+    :param line: One line of Markdown, outside code blocks.
+    :returns: The line, with each such URL wrapped.
+    """
+    if "://" not in line and "www." not in line:
+        return line
+    if "\\" not in line and "&" not in line and ">" not in line:
+        return line
+    out: list[str] = []
+    cursor = 0
+    scan = _InlineScan(line)
+    run_end = broken_at = -1
+    while (start := scan.next_url()) is not None:
+        if start >= run_end:
+            run = _RUN_END_RE.search(line, start)
+            run_end = run.start() if run else len(line)
+            broken_at = -1
+        if broken_at < start:
+            found = _URL_BREAK_RE.search(line, start, run_end)
+            broken_at = found.start() if found else run_end
+        www = line.startswith("www.", start)
+        replacement, end = _wrap_url(
+            line, start, run_end, www=www, broken=broken_at < run_end
+        )
+        if replacement is None:
+            scan.index = max(scan.index, end)
+            continue
+        out.append(line[cursor:start])
+        if start and scan.literal_backslash == start - 1:
+            out.append("\\")
+        out.append(replacement)
+        cursor = scan.index = end
+    out.append(line[cursor:])
+    return "".join(out)
+
+
+class _InlineScan:
+    """Find, left to right, the bare URLs that GFM would link in a line.
+
+    The scan steps over escapes, code spans, ``<…>`` and link
+    destinations, and counts the open link brackets, since GFM links no URL
+    in a link's text.
+
+    :param line: The line of Markdown.
+    """
+
+    def __init__(self, line: str) -> None:
+        self.line = line
+        self.index = 0
+        self.depth = 0
+        self.literal_backslash = -1
+
+    def next_url(self) -> int | None:
+        """Return where the next bare URL starts, or ``None`` when no other follows."""
+        line = self.line
+        while (m := _URL_MARK_RE.search(line, self.index)) is not None:
+            start, self.index = m.span()
+            mark = m.group()
+            if mark in ("\\", "`", "<", "[", "]"):
+                self._step_over(mark, start)
+            elif self.depth == 0 and (mark != "www." or _starts_www_link(line, start)):
+                return start
+        return None
+
+    def _step_over(self, mark: str, start: int) -> None:
+        """Move past the escape, code span, ``<…>`` or bracket at ``start``."""
+        line = self.line
+        if mark == "\\":
+            if self.index < len(line) and line[self.index] in _ASCII_PUNCTUATION:
+                self.index += 1
+            else:
+                self.literal_backslash = start
+        elif mark == "`":
+            self.index = _code_span_end(line, start)
+        elif mark == "<":
+            angle = _ANGLE_RE.match(line, start)
+            self.index = angle.end() if angle else self.index
+        elif mark == "[":
+            self.depth += 1
+        else:
+            self.depth = max(self.depth - 1, 0)
+            if line.startswith("(", self.index):
+                self.index = _destination_end(line, self.index)
+
+
+def _starts_www_link(line: str, start: int) -> bool:
+    """Tell whether GFM links a ``www.`` URL after the character before it."""
+    return not start or line[start - 1].isspace() or line[start - 1] in _WWW_BEFORE
+
+
+def _wrap_url(
+    line: str, start: int, run_end: int, *, www: bool, broken: bool
+) -> tuple[str | None, int]:
+    """Write the bare URL at ``start`` so that GFM takes no escape into its link.
+
+    :param line: The line.
+    :param start: Where the URL starts.
+    :param run_end: Where GFM stops reading the URL.
+    :param www: Whether the URL starts with ``www.``.
+    :param broken: Whether the run from ``start`` to ``run_end`` holds a
+        character of ``_URL_BREAK_RE``.
+    :returns: What replaces the line from ``start``, and where the
+        replaced part ends. With ``None``, the line stays as it is up to
+        that point.
+    """
+    if not broken:
+        return None, _trim_url(line, start, run_end)
+    url, end = _read_url(line, start, run_end, www=www)
+    if end is None:
+        if www:
+            return "www\\", start + len("www")
+        return None, start + 1
+    if www:
+        return f"[{line[start:end]}]({encode_url('http://' + url)})", end
+    return f"<{url}>", end
+
+
+def _guard_line(row: str) -> str:
+    """Guard the bare URLs of a line, unless it opens an HTML block."""
+    lead = _CONTENT_START_RE.match(row)
+    if lead is not None and HTML_BLOCK_RE.match(row, lead.end()):
+        return row
+    return guard_bare_urls(row)
+
+
+def _code_span_end(line: str, start: int) -> int:
+    """Find where a code span that starts at a backtick run ends.
+
+    :param line: The line.
+    :param start: Where the opening backtick run starts.
+    :returns: The end of the closing run of as many backticks, or of the
+        opening run when no such run follows, as CommonMark reads it.
+    """
+    end = start
+    while end < len(line) and line[end] == "`":
+        end += 1
+    ticks = end - start
+    search = end
+    while (close := line.find("`" * ticks, search)) != -1:
+        after = close + ticks
+        if (close == 0 or line[close - 1] != "`") and (
+            after == len(line) or line[after] != "`"
+        ):
+            return after
+        while after < len(line) and line[after] == "`":
+            after += 1
+        search = after
+    return end
+
+
+def _destination_end(line: str, start: int) -> int:
+    """Find the end of a link destination that starts at ``(``.
+
+    Its parentheses are balanced, as CommonMark reads them.
+    """
+    depth = 0
+    index = start
+    while index < len(line):
+        char = line[index]
+        if char == "\\":
+            index += 2
+            continue
+        if char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+        index += 1
+    return len(line)
+
+
+def _read_url(
+    line: str, start: int, run_end: int, *, www: bool
+) -> tuple[str, int | None]:
+    r"""Read the URL that a bare URL in Markdown means, as GFM would link it.
+
+    An escaped character that a URL holds, such as the ``~`` of ``\~``,
+    is read without its backslash. The URL ends before an escaped
+    character that no URL holds as written, a backslash that escapes
+    nothing, and the characters of ``_URL_CUT_RE``. Then the trailing
+    punctuation that GFM leaves out of a link is dropped.
+
+    :param line: The line.
+    :param start: Where ``http://``, ``https://``, ``ftp://`` or ``www.``
+        starts.
+    :param run_end: Where GFM stops reading the URL.
+    :param www: Whether the URL starts with ``www.``.
+    :returns: The URL, and where it ends in the line, or ``None`` for the
+        end when the URL holds no valid domain.
+    """
+    domain = start if www else line.index("://", start) + len("://")
+    if domain >= run_end or not (www or _is_host_char(line[domain])):
+        return "", None
+    host = _HOST_END_RE.search(line, domain + 1, run_end)
+    host_end = host.start() + 1 if host else run_end
+    if not _valid_domain(line[domain:host_end], short=not www):
+        return "", None
+    chars: list[str] = []
+    ends: list[int] = []
+    index = start
+    while index < run_end:
+        char = line[index]
+        if char == "\\":
+            if index + 1 >= run_end or line[index + 1] not in _URL_ESCAPED:
+                break
+            char = line[index + 1]
+            index += 1
+        elif _URL_CUT_RE.match(line, index):
+            break
+        chars.append(char)
+        index += 1
+        ends.append(index)
+    url = "".join(chars)
+    domain -= start
+    size = _trim_url(url, 0, len(url))
+    if size <= (domain + len("www.") if www else domain):
+        return url, None
+    return url[:size], ends[size - 1]
+
+
+def _valid_domain(domain: str, *, short: bool) -> bool:
+    """Tell whether GFM reads a valid domain at the start of the text.
+
+    The domain's last two segments hold no ``_``, and a ``www.`` domain
+    has a dot, as cmark-gfm's ``check_domain`` reads them.
+    """
+    dots = underscores = last_underscores = 0
+    index = 1
+    while index < len(domain) - 1:
+        char = domain[index]
+        if char == "_":
+            underscores += 1
+        elif char == ".":
+            last_underscores, underscores = underscores, 0
+            dots += 1
+        elif char != "-" and not _is_host_char(char):
+            break
+        index += 1
+    if (last_underscores or underscores) and dots <= _MAX_UNDERSCORE_DOTS:
+        return False
+    return short or dots > 0
+
+
+def _trim_url(line: str, start: int, end: int) -> int:
+    """Drop the end of a URL that GFM leaves out of its autolink.
+
+    That is trailing ``?!.,:*_~'"``, a ``)`` that no ``(`` opens, and an
+    entity such as ``&amp;``.
+    """
+    opened = line.count("(", start, end)
+    closed = line.count(")", start, end)
+    while end > start:
+        char = line[end - 1]
+        if char == ")":
+            if closed <= opened:
+                break
+            closed -= 1
+            end -= 1
+        elif char in _URL_TRAILING:
+            end -= 1
+        elif char == ";":
+            index = end - 2
+            while index > start and line[index].isascii() and line[index].isalpha():
+                index -= 1
+            end = index if index < end - 2 and line[index] == "&" else end - 1
+        else:
+            break
+    return end
+
+
+def _is_host_char(char: str) -> bool:
+    """Tell whether a character can be part of a host name, as GFM reads one."""
+    if char.isascii():
+        return char.isalnum()
+    return unicodedata.category(char)[0] not in "CPSZ"
+
+
 def _process_line(
     line: str,
     result: list[str],
@@ -209,7 +544,13 @@ def _match_quote(line: str) -> re.Match[str] | None:
 
 
 def _quote_run(
-    lines: list[str], start: int, first: re.Match[str], *, tables: bool, depth: int
+    lines: list[str],
+    start: int,
+    first: re.Match[str],
+    *,
+    tables: bool,
+    autolinks: bool,
+    depth: int,
 ) -> tuple[list[str], int]:
     """Space out the lines of one block quote as the lines outside it.
 
@@ -226,6 +567,8 @@ def _quote_run(
     :param start: The index of the quote's first line.
     :param first: The match of ``_match_quote`` on the first line.
     :param tables: Whether the flavor has pipe tables.
+    :param autolinks: Whether to keep escapes out of bare URLs, with
+        ``guard_bare_urls``.
     :param depth: How many quotes hold this one.
     :returns: The quote's lines, and the index of the line after it.
     """
@@ -243,7 +586,9 @@ def _quote_run(
             break
         content.append(line[quote.end() :])
         end += 1
-    spaced = _space_lines(content, tables=tables, depth=depth + 1) or [""]
+    spaced = _space_lines(
+        content, tables=tables, autolinks=autolinks, depth=depth + 1
+    ) or [""]
     indent = " " * width
     quoted = [
         (lead if number == 0 else indent) + ("> " + line if line else ">")
@@ -252,7 +597,9 @@ def _quote_run(
     return quoted, end
 
 
-def _space_lines(lines: list[str], *, tables: bool, depth: int) -> list[str]:
+def _space_lines(
+    lines: list[str], *, tables: bool, autolinks: bool, depth: int
+) -> list[str]:
     """Space out lines as ``normalize_block_spacing`` describes.
 
     A quote nested deeper than ``MAX_NESTING_DEPTH`` keeps its lines as
@@ -262,10 +609,12 @@ def _space_lines(lines: list[str], *, tables: bool, depth: int) -> list[str]:
 
     :param lines: The lines to space out.
     :param tables: Whether the flavor has pipe tables.
+    :param autolinks: Whether to keep escapes out of bare URLs, with
+        ``guard_bare_urls``.
     :param depth: How many quotes hold the lines.
     :returns: The spaced lines, with no blank line at the end.
     """
-    result = _space_blocks(lines, tables=tables, depth=depth)
+    result = _space_blocks(lines, tables=tables, autolinks=autolinks, depth=depth)
     while result and result[-1] == "":
         result.pop()
     if (
@@ -279,7 +628,9 @@ def _space_lines(lines: list[str], *, tables: bool, depth: int) -> list[str]:
     return result
 
 
-def _space_blocks(lines: list[str], *, tables: bool, depth: int) -> list[str]:
+def _space_blocks(
+    lines: list[str], *, tables: bool, autolinks: bool, depth: int
+) -> list[str]:
     """Space out lines as ``_space_lines`` does, before its last touches.
 
     ``_space_lines`` drops the blank lines at the end, and the blank line
@@ -289,6 +640,8 @@ def _space_blocks(lines: list[str], *, tables: bool, depth: int) -> list[str]:
 
     :param lines: The lines to space out.
     :param tables: Whether the flavor has pipe tables.
+    :param autolinks: Whether to keep escapes out of bare URLs, with
+        ``guard_bare_urls``.
     :param depth: How many quotes hold the lines.
     :returns: The spaced lines.
     """
@@ -316,16 +669,23 @@ def _space_blocks(lines: list[str], *, tables: bool, depth: int) -> list[str]:
             continue
 
         row = line.rstrip()
+        quote = _match_quote(row)
+        if autolinks and not (quote and depth < MAX_NESTING_DEPTH):
+            row = _guard_line(row)
         in_table = tables and _continues_table(
             row, result, blank_count, in_table=in_table
         )
         if in_table:
             result.append(row)
             continue
-        quote = _match_quote(row)
         if quote and depth < MAX_NESTING_DEPTH:
             quoted, index = _quote_run(
-                lines, index - 1, quote, tables=tables, depth=depth
+                lines,
+                index - 1,
+                quote,
+                tables=tables,
+                autolinks=autolinks,
+                depth=depth,
             )
             _track_list_items(quoted[0], columns)
             _ensure_blank_before(quoted[0], result, blank_count)
@@ -343,6 +703,7 @@ def normalize_block_spacing(
     *,
     trailing_newline: bool = False,
     tables: bool = False,
+    autolinks: bool = False,
 ) -> str:
     """Normalize blank lines around block-level Markdown elements.
 
@@ -351,15 +712,19 @@ def normalize_block_spacing(
     and consecutive blockquote lines are kept together, and the lines
     inside a block quote are spaced out by the same rules. Strip trailing
     whitespace from lines outside fenced code blocks. Collapse runs of
-    multiple consecutive blank lines to one.
+    multiple consecutive blank lines to one. With ``autolinks``, keep
+    escapes out of the bare URLs that GFM links, with ``guard_bare_urls``,
+    on every line outside a code block or an HTML block.
 
     :param text: The raw Markdown text.
     :param trailing_newline: Whether to preserve a trailing newline.
     :param tables: Whether the flavor has pipe tables, whose rows stay
         together from the header row on.
+    :param autolinks: Whether the flavor links bare URLs, as GFM does,
+        and the text is escaped.
     :returns: The normalized Markdown text.
     """
-    result = _space_lines(text.split("\n"), tables=tables, depth=0)
+    result = _space_lines(text.split("\n"), tables=tables, autolinks=autolinks, depth=0)
     if not result:
         return ""
 

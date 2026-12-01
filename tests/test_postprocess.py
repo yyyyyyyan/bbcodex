@@ -11,7 +11,7 @@ import pytest
 
 from bbcodex import BBCode
 from bbcodex.parser import MAX_NESTING_DEPTH
-from bbcodex.postprocess import normalize_block_spacing
+from bbcodex.postprocess import guard_bare_urls, normalize_block_spacing
 from tests.conftest import assert_scales_linearly
 
 if TYPE_CHECKING:
@@ -420,4 +420,166 @@ class TestListMarkersStayLinear:
             normalize_block_spacing,
             small=4_000,
             large=32_000,
+        )
+
+
+class TestGuardBareUrls:
+    """Keep backslashes and entities out of the bare URLs that GFM links."""
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            pytest.param(
+                "\\[url\\]https://e.com\\[/url\\]",
+                "\\[url\\]<https://e.com>\\[/url\\]",
+                id="tag-after-a-url",
+            ),
+            pytest.param(
+                "https://e.com/\\~u", "<https://e.com/~u>", id="escape-in-a-url"
+            ),
+            pytest.param(
+                "https://e.com/a\\_", "<https://e.com/a>\\_", id="punctuation"
+            ),
+            pytest.param("see https://e.com\\*", "see <https://e.com>\\*", id="after"),
+            pytest.param(
+                "a\\https://e.com\\[", "a\\\\<https://e.com>\\[", id="backslash-before"
+            ),
+            pytest.param(
+                "&lt;https://e.com>", "&lt;<https://e.com>>", id="angle-brackets"
+            ),
+            pytest.param(
+                "https://e.com&lt;b", "<https://e.com>&lt;b", id="entity-after"
+            ),
+            pytest.param(
+                "https://e.com/?a&amp;b x",
+                "<https://e.com/?a>&amp;b x",
+                id="entity-in-a-url",
+            ),
+            pytest.param("HTTPS://E.COM\\[", "<HTTPS://E.COM>\\[", id="upper-case"),
+            pytest.param("ftp://e.com\\[", "<ftp://e.com>\\[", id="ftp"),
+            pytest.param(
+                "(https://e.com/a_(b))\\*",
+                "(<https://e.com/a_(b)>)\\*",
+                id="parentheses",
+            ),
+            pytest.param("https://e.com,|\\[", "<https://e.com>,|\\[", id="pipe"),
+            pytest.param(
+                "https://e.com\\[https://f.com\\]",
+                "<https://e.com>\\[<https://f.com>\\]",
+                id="two-urls",
+            ),
+            pytest.param(
+                "**https://e.com**\\[",
+                "**<https://e.com>**\\[",
+                id="escape-after-markup",
+            ),
+            pytest.param(
+                "www.e.com\\[x\\]", "[www.e.com](http://www.e.com)\\[x\\]", id="www"
+            ),
+            pytest.param(
+                "www.e.com(\\_",
+                "[www.e.com(](http://www.e.com%28)\\_",
+                id="www-parenthesis",
+            ),
+            pytest.param(
+                "a \\_www.e.com/\\_x",
+                "a \\_[www.e.com/\\_x](http://www.e.com/_x)",
+                id="www-after-an-escape",
+            ),
+            pytest.param("www.\\[x", "www\\.\\[x", id="www-without-a-domain"),
+            pytest.param(
+                "\\[www.e.com\\]", "\\[www.e.com\\]", id="www-after-a-bracket"
+            ),
+            pytest.param("awww.e.com\\[", "awww.e.com\\[", id="www-in-a-word"),
+            pytest.param(
+                "xhttps://e.com\\[", "xhttps://e.com\\[", id="scheme-in-a-word"
+            ),
+            pytest.param("https://a_b.c_d\\[", "https://a_b.c_d\\[", id="no-host"),
+            pytest.param("https://.e.com\\[", "https://.e.com\\[", id="no-host-start"),
+            pytest.param(
+                "https://e.com/a_b. x", "https://e.com/a_b. x", id="no-escape"
+            ),
+            pytest.param(
+                "[see https://e.com\\*](https://x)",
+                "[see https://e.com\\*](https://x)",
+                id="in-link-text",
+            ),
+            pytest.param(
+                "![https://e.com\\*](https://x)",
+                "![https://e.com\\*](https://x)",
+                id="in-image-text",
+            ),
+            pytest.param(
+                "[a](https://x/(b)) https://e.com\\*",
+                "[a](https://x/(b)) <https://e.com>\\*",
+                id="after-a-link",
+            ),
+            pytest.param(
+                "`https://e.com\\[` x", "`https://e.com\\[` x", id="in-a-code-span"
+            ),
+            pytest.param(
+                "``a`https://e.com\\[``",
+                "``a`https://e.com\\[``",
+                id="in-a-longer-code-span",
+            ),
+            pytest.param(
+                "<https://e.com/a>\\[", "<https://e.com/a>\\[", id="in-an-autolink"
+            ),
+            pytest.param(
+                '<a href="https://e.com\\[">',
+                '<a href="https://e.com\\[">',
+                id="in-a-tag",
+            ),
+        ],
+    )
+    def test_wraps_a_url_that_would_take_an_escape(
+        self, line: str, expected: str
+    ) -> None:
+        """Write a bare URL that GFM would link with an escape as an autolink."""
+        assert guard_bare_urls(line) == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("> https://e.com\\[", "> <https://e.com>\\[", id="quote"),
+            pytest.param("- https://e.com\\[", "- <https://e.com>\\[", id="list-item"),
+            pytest.param(
+                "```\nhttps://e.com\\[\n```",
+                "```\nhttps://e.com\\[\n```",
+                id="fence",
+            ),
+            pytest.param(
+                "<td>https://e.com&amp;</td>",
+                "<td>https://e.com&amp;</td>",
+                id="html-block",
+            ),
+        ],
+    )
+    def test_guards_every_line_outside_code(self, text: str, expected: str) -> None:
+        """Guard the lines of quotes and lists, and leave code and HTML blocks alone."""
+        assert normalize_block_spacing(text, autolinks=True) == expected
+
+    def test_needs_autolinks(self) -> None:
+        """Leave bare URLs alone on a flavor that doesn't link them."""
+        line = "https://e.com\\["
+        assert normalize_block_spacing(line) == line
+
+    @pytest.mark.parametrize(
+        "unit",
+        [
+            "https://e.com\\[",
+            "https://e.com>\\[",
+            "www.e.com/\\_ ",
+            "\\[https://e.com",
+            "a.b/https://\\[",
+            "[https://e.com\\*",
+            "`https://e.com\\[",
+            "https://a_b.c_d/",
+            "https://e.com/x",
+        ],
+    )
+    def test_time_is_linear(self, unit: str) -> None:
+        """Guard a line of many URLs in time that grows linearly with its length."""
+        assert_scales_linearly(
+            lambda n: unit * n + "\\[", guard_bare_urls, small=2_000, large=16_000
         )

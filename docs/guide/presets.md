@@ -226,6 +226,7 @@ A role definition uses the template fields of a [tag definition](profiles.md#tag
 
 | Extension | What it escapes | Built-in presets |
 |---|---|---|
+| `autolinks` | Nothing: it writes a bare URL as `<…>` when GFM would take an escape, an entity or `>` into its link | `gfm`, `github` |
 | `strikethrough` | `~`, unless spaces surround it | `gfm`, `github`, `reddit`, `obsidian` |
 | `tables` | Each pipe in a line shaped like a table's delimiter row | `gfm`, `github`, `reddit`, `obsidian` |
 | `math` | `$` | `github`, `obsidian` |
@@ -264,6 +265,18 @@ print(BBCode(escape=False).convert("1. *step* [b]x[/b]"))
 ```
 
 Some flavor syntax can't be escaped. GitHub turns `@name` into a mention and `#123` into a reference whatever comes before them. On GFM flavors, a URL that starts with `www.`, `http://` or `https://` still becomes a link, and so does an email address. Its scheme is one of those, so it can't run code.
+
+GFM links such a URL as the Markdown writes it, up to the next space or `<`, so a backslash that escapes the text after it would become part of the link. With `autolinks`, once the Markdown is written, a bare URL whose run up to the next space holds a backslash, an entity such as `&amp;` or a `>` is written as an autolink, `<https://…>`, which holds no escapes. A `www.` URL becomes a link to `http://` and the URL, as GFM would make it. In the URL, an escaped character that URLs hold, such as `\~`, loses its backslash. The URL ends before a bracket, a backtick, `|`, `<`, `>` or another backslash, which a URL never holds as written, and before an entity, which renderers read differently in an autolink. Its trailing punctuation is left out, as GFM leaves it out. A URL in code, in a link's text or in HTML stays as it is, since GFM links none there:
+
+```python
+from bbcodex import BBCode
+
+print(BBCode(preset="gfm").convert("see https://example.com[/url] and www.example.com/a_"))
+```
+
+```text
+see <https://example.com>\[/url\] and [www.example.com/a](http://www.example.com/a)\_
+```
 
 ## Presets and profiles
 

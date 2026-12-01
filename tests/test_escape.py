@@ -524,21 +524,18 @@ _PARSED_SYNTAX = {
     "tables": ("| a | b |\n| --- | --- |", "table_open"),
     "strikethrough": ("~~a~~", "s_open"),
     "math": ("$a$", "math_inline"),
+    "autolinks": ("see www.example.com", "link_open"),
 }
 """Each flavor extension that the readers parse, with a source and its token."""
 _READER_FEATURES: dict[str, tuple[str, Callable[[Token], bool]]] = {
     "task lists": ("- [ ] task", lambda t: t.attrs.get("class") == "task-list-item"),
     "alerts": ("> [!NOTE]\n> text", lambda t: t.type == "alert_open"),
     "footnotes": ("a[^1]\n\n[^1]: note", lambda t: t.type == "footnote_ref"),
-    "autolinks": (
-        "see www.example.com",
-        lambda t: t.type == "link_open" and t.markup == "autolink",
-    ),
 }
 """Flavor features that no ``syntax`` name covers, each with a source and its token."""
 _PRESET_FEATURES = {
-    "gfm": ("task lists", "alerts", "footnotes", "autolinks"),
-    "github": ("task lists", "alerts", "footnotes", "autolinks"),
+    "gfm": ("task lists", "alerts", "footnotes"),
+    "github": ("task lists", "alerts", "footnotes"),
     "obsidian": ("task lists", "footnotes"),
 }
 """The features of ``_READER_FEATURES`` that each preset's reader parses."""
@@ -690,6 +687,154 @@ def _unescaped_starts(markdown: str, pattern: re.Pattern[str]) -> list[int]:
         if (len(before) - len(before.rstrip("\\"))) % 2 == 0:
             starts.append(index)
     return starts
+
+
+_LINKED_SOURCES = {
+    "see https://e.com[x] now": ["https://e.com"],
+    "see https://e.com/~user/ now": ["https://e.com/~user/"],
+    "see https://e.com/_a and https://e.com/a_": [
+        "https://e.com/_a",
+        "https://e.com/a",
+    ],
+    "see https://e.com*": ["https://e.com"],
+    "see https://e.com\\": ["https://e.com"],
+    "see www.e.com[/url]": ["http://www.e.com"],
+    "see <https://e.com>": ["https://e.com"],
+    "https://e.com[https://f.com]": ["https://e.com", "https://f.com"],
+    "(https://e.com/a_(b))*": ["https://e.com/a_(b)"],
+    "see https://e.com/a_b. done": ["https://e.com/a_b"],
+    "see https://e.com/?a&amp;b done": ["https://e.com/?a"],
+    "see www.e.com(_x": ["http://www.e.com(_x"],
+}
+"""Text with bare URLs, and the links that GFM should make of them."""
+_URL_ATOMS = (
+    "https://e.com",
+    "www.x.org",
+    "/p",
+    "_",
+    "*",
+    "~",
+    "[",
+    "]",
+    "\\",
+    "`",
+    "(",
+    ")",
+    "<",
+    ">",
+    "&amp;",
+    " ",
+    ".",
+    ",",
+    "|",
+    "x",
+    "[b]",
+    "[/b]",
+    "[url]",
+    "[/url]",
+    "[plain]",
+    "[/plain]",
+)
+"""Pieces of BBCode around bare URLs, for random sources."""
+
+
+def _url_sources() -> list[str]:
+    """Build a fixed corpus of BBCode with bare URLs from a hash, the same every run."""
+    sources: list[str] = []
+    for index in range(_CASES * 3):
+        digest = hashlib.sha256(f"{_SEED}:url:{index}".encode()).digest()
+        length = 2 + digest[0] % 10
+        sources.append(
+            "".join(_URL_ATOMS[b % len(_URL_ATOMS)] for b in digest[1 : 1 + length])
+        )
+    return sources
+
+
+def _broken_links(bb: BBCode, preset: str) -> dict[str, list[str]]:
+    """Map each random source to the links whose target took an escape.
+
+    Such a link shows a backslash that the Markdown writes as it is, and
+    its target holds the backslash percent-encoded. A ``[url]`` whose URL
+    holds a backslash writes it percent-encoded, and is the author's own.
+    """
+    broken: dict[str, list[str]] = {}
+    for source in _url_sources():
+        markdown = bb.convert(source)
+        tokens = _reader(preset).parse(markdown)
+        bad: list[str] = []
+        href: str | None = None
+        for child in (child for t in tokens for child in t.children or ()):
+            if child.type == "link_open":
+                href = str(child.attrs["href"])
+            elif child.type == "link_close":
+                href = None
+            elif (
+                href is not None
+                and "%5C" in href.upper()
+                and "\\" in child.content
+                and child.content in markdown
+            ):
+                bad.append(href)
+        if bad:
+            broken[source] = bad
+    return broken
+
+
+class TestBareUrls:
+    """Keep escapes out of the bare URLs that GFM links where the source writes them."""
+
+    @pytest.mark.parametrize("preset", ["gfm", "github"])
+    def test_links_read_back(self, preset: str) -> None:
+        """Link each URL as written, and show the text of the source."""
+        bb = BBCode(preset=preset)
+        read: dict[str, tuple[bool, list[str]]] = {}
+        for source in _LINKED_SOURCES:
+            markdown = bb.convert(source)
+            tokens = _reader(preset).parse(markdown)
+            children = [child for t in tokens for child in t.children or ()]
+            hrefs = [str(t.attrs["href"]) for t in children if t.type == "link_open"]
+            shown = _shows(
+                _read_back(markdown, preset),
+                _TEXT_TOKENS | {"link_open", "link_close"},
+                source,
+            )
+            read[source] = (shown, [unquote(href) for href in hrefs])
+        assert read == {
+            source: (True, urls) for source, urls in _LINKED_SOURCES.items()
+        }
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "https://example.[color=red]com/path*[/color]",
+                "<https://example.com/path>\\*",
+                id="url-across-a-tag",
+            ),
+            pytest.param(
+                "a\\[color=red][/color]https://e.com[",
+                "a\\\\<https://e.com>\\[",
+                id="backslash-before-a-tag",
+            ),
+            pytest.param(
+                "[url]x https://e.com*",
+                "x <https://e.com>\\*",
+                id="text-of-an-unclosed-link",
+            ),
+        ],
+    )
+    def test_reads_the_whole_line(self, source: str, expected: str) -> None:
+        """Read a URL across tags and text that reaches the line by any path."""
+        assert BBCode("gazelle").convert(source) == expected
+
+    @pytest.mark.parametrize("preset", ["gfm", "github"])
+    def test_no_link_takes_an_escape(self, preset: str) -> None:
+        """Link no random source to a target that holds a backslash it did not write."""
+        assert _broken_links(BBCode("gazelle", preset=preset), "gfm") == {}
+
+    def test_check_finds_links_that_take_an_escape(self) -> None:
+        """Find such links in Markdown with no guard, so the check is not vacuous."""
+        assert _broken_links(BBCode("gazelle", preset="commonmark"), "gfm") != {}
 
 
 class TestTextRoundTrip:

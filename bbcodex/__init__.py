@@ -410,6 +410,7 @@ class BBCode:
             result,
             trailing_newline=had_trailing_newline,
             tables="tables" in self._config.syntax,
+            autolinks=escape and "autolinks" in self._config.syntax,
         )
         if len(markdown) > limit:
             raise OutputTooLargeError(limit)

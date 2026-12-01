@@ -1239,8 +1239,8 @@ class TestPresetSyntax:
         ("preset", "expected"),
         [
             ("commonmark", set()),
-            ("gfm", {"strikethrough", "tables"}),
-            ("github", {"strikethrough", "tables", "math"}),
+            ("gfm", {"autolinks", "strikethrough", "tables"}),
+            ("github", {"autolinks", "strikethrough", "tables", "math"}),
         ],
     )
     def test_syntax_is_unioned_through_layers(

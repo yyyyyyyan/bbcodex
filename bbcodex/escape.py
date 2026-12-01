@@ -17,6 +17,7 @@ GROUP_FILTERS = frozenset({"url"})
 URL_FILTERS = frozenset({"url", "image"})
 
 Syntax = Literal[
+    "autolinks",
     "strikethrough",
     "tables",
     "math",
