@@ -53,7 +53,7 @@ sized
 
 colored
 
-plain text
+\[b\]not bold\[/b\]
 
 not \[b\]parsed\[/b\]
 

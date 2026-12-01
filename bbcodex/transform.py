@@ -122,6 +122,8 @@ _AUTOLINK_RE = re.compile(
     r"(?:\.[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?)*"
 )
 """What CommonMark reads as an autolink in ``<…>``: a URL with a scheme, or an email."""
+_WRAPPED_URL_RE = re.compile(r"<([^\s<>]+)>")
+"""A URL that is already written as an autolink, which a link must not wrap again."""
 TAB_WIDTH = 4
 """Columns from one tab stop to the next, as CommonMark counts them."""
 MIN_FENCE_LENGTH = 3
@@ -2991,12 +2993,18 @@ class _PlaceholderValues:
 
         A URL value is trimmed, and a ``www.`` host that opens a link
         destination, as in ``](www.example.com)`` or ``<www.example.com>``,
-        gets ``https://`` so that it is no relative link.
+        gets ``https://`` so that it is no relative link. A value that is
+        already an autolink, ``<https://example.com>``, is the URL inside
+        its brackets, so a link around an autolink writes one autolink, not
+        an escaped or a nested one.
         """
         value = self.of(m)
         if m.group(3) not in URL_FILTERS:
             return value
         url = value.strip()
+        wrapped = _WRAPPED_URL_RE.fullmatch(url)
+        if wrapped is not None:
+            url = str(wrapped.group(1))
         opens = m.start() == 0 or line[m.start() - 1] in _DESTINATION_OPENERS
         if opens and url[: len(_WWW_PREFIX)].lower() == _WWW_PREFIX:
             return f"{_URL_SCHEME}{url}"

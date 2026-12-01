@@ -768,11 +768,37 @@ class TestGazelleHeadings:
                 "### Adding Release to Collage",
                 id="red-h3",
             ),
+            pytest.param("ops", "=====Details=====", "##### Details", id="h5"),
+            pytest.param(
+                "ops",
+                "before\n=====Details=====\nafter",
+                "before\n\n##### Details\n\nafter",
+                id="h5-between-lines",
+            ),
+            pytest.param(
+                "ops", "======Details======", "======Details======", id="six"
+            ),
         ],
     )
     def test_heading(self, profile: str, source: str, expected: str) -> None:
         """Render each run of ``=`` as the heading of its level, no ``=`` left."""
         assert BBCode(profile=profile).convert(source) == expected
+
+
+class TestGazelleNoTrigger:
+    """Test that ``[n]`` is empty, as in Gazelle, where it only breaks up BBCode."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[[n]b]x[[n]/b]", r"\[b\]x\[/b\]", id="breaks-up-a-tag"),
+            pytest.param("a [n]b", "a b", id="writes-nothing"),
+            pytest.param("[n][b]x[/b]", "**x**", id="does-not-hold-the-text-after"),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Write nothing for ``[n]``, and parse the text around it as usual."""
+        assert BBCode(profile="gazelle").convert(source) == expected
 
 
 class TestGazelleQuoteAuthor:
@@ -2000,3 +2026,30 @@ class TestPipeTables:
             "[table]\n[tr][td]a\nb[/td][td]c[/td][/tr]\n[tr][td]d[/td][/tr]\n[/table]"
         )
         assert BBCode(preset="reddit").convert(source) == "a\n\nb c\n\nd"
+
+
+class TestLinkAroundAnAutolink:
+    """Test that a link whose URL is already an autolink writes one autolink."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[url]<https://example.com>[/url]", "<https://example.com>", id="text"
+            ),
+            pytest.param(
+                "[url=<https://example.com>]x[/url]",
+                "[x](https://example.com)",
+                id="attribute",
+            ),
+            pytest.param(
+                "[url]<javascript:alert(1)>[/url]",
+                "&lt;javascript:alert(1)>",
+                id="unsafe-stays-text",
+            ),
+            pytest.param("[url]<a b>[/url]", "&lt;a b>", id="not-a-url"),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Take the URL inside the brackets, and check it as any other URL."""
+        assert BBCode().convert(source) == expected

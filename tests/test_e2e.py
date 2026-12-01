@@ -96,7 +96,7 @@ class TestGgnSelfClosingEmbeds:
         [
             pytest.param(
                 "[youtube=dQw4w9WgXcQ&t=30]\nNext [b]bold[/b]",
-                "https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30\n\nNext **bold**",
+                "<https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30>\n\nNext **bold**",
                 id="youtube-timestamp",
             ),
             pytest.param(
@@ -116,7 +116,7 @@ class TestGgnSelfClosingEmbeds:
             ),
             pytest.param(
                 "[youtube=x\n# INJECT]\nNext",
-                "https://www.youtube.com/watch?v=x%0A#%20INJECT\n\nNext",
+                "<https://www.youtube.com/watch?v=x%0A#%20INJECT>\n\nNext",
                 id="line-break-in-the-id",
             ),
             pytest.param(

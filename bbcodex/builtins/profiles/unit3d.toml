@@ -1,10 +1,8 @@
 # UNIT3D engine — base profile for UNIT3D-powered trackers (e.g. Blutopia).
-# Layers on common for core tags (b, i, u, s, url, img, quote, code, color, hr).
 
 description = "UNIT3D-based torrent trackers"
 layers = ["common"]
 
-# Headings (h1–h6)
 [tags.h1]
 template = "# {content}"
 
@@ -26,13 +24,11 @@ template = "###### {content}"
 [tags.small]
 template = "{content}"
 
-# YouTube / Video (render as YouTube link)
 [tags.youtube]
-template = "https://www.youtube.com/watch?v={text|url}"
+template = "<https://www.youtube.com/watch?v={text|url}>"
 
 [tags.video]
-template = "https://www.youtube.com/watch?v={text|url}"
+template = "<https://www.youtube.com/watch?v={text|url}>"
 
-# Comparison (strip to content)
 [tags.comparison]
 template = "{content}"

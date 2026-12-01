@@ -156,7 +156,7 @@ bbcodex convert --profile myforum --profile-dir profiles --preset commonmark pos
 
 ### Tag definition fields
 
-A tag definition uses exactly one of three modes: role, template or regex. A tag may instead set only `self_closing = true`, as `[#]` does in `common`. Such a tag parses without a closing tag, but it has no rendering of its own, so bbcodex handles it like an [unknown tag](#unknown-tag-handling).
+A tag definition uses exactly one of three modes: role, template or regex. A tag may instead set only `self_closing = true`. Such a tag parses without a closing tag, but it has no rendering of its own, so bbcodex handles it like an [unknown tag](#unknown-tag-handling).
 
 #### Role mode
 

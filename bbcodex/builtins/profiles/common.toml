@@ -1,6 +1,5 @@
-description = "Universal BBCode tags shared by all platforms"
+description = "The BBCode tags that most platforms share"
 
-# Rendered by the active preset.
 [tags.b]
 role = "bold"
 
@@ -105,6 +104,3 @@ role = "list"
 [tags."*"]
 role = "list_item"
 item_of = "list"
-
-[tags."#"]
-self_closing = true

@@ -41,7 +41,6 @@ template = "`{content}`"
 template_block = "```php\n{content}\n```"
 raw = true
 
-# Steps (ordered list)
 [tags.steps]
 template = "{content}"
 
@@ -51,6 +50,5 @@ template = "1. {content}\n"
 [tags.typeblock]
 template = "```\n{content}\n```"
 
-# Internal manual links (render as plain text)
 [tags.hop]
 template = "{content}"

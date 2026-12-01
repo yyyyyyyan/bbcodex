@@ -726,7 +726,7 @@ class TestProfilesShow:
                 "common",
                 [
                     "common",
-                    "Universal BBCode tags shared by all platforms",
+                    "The BBCode tags that most platforms share",
                     "Unknown tags: passthrough",
                     "Role mappings rendered with preset: gfm",
                 ],

@@ -29,26 +29,21 @@ replace = "<https://twitter.com/i/status/{1}>"
 template_with_attr = "Media ({attr}): {content}"
 template_no_attr = "{content}"
 
-# Attachments (render as placeholder)
 [tags.attach]
 template = "[Attachment: {content}]"
 
-# Gallery
 [tags.gallery]
 template = "{content}"
 
-# Inline code (XenForo-specific)
 [tags.icode]
 role = "inline_code"
 
-# Inline spoiler
 [tags.ispoiler]
 role = "spoiler"
 
 [tags.indent]
 template = "  {content}"
 
-# Headings
 [tags.heading_1]
 pattern = '\[heading=1\]((?:(?!\[heading=1\]).)*?)\[/heading\]'
 replace = '# {1}'
@@ -61,7 +56,6 @@ replace = '## {1}'
 pattern = '\[heading=3\]((?:(?!\[heading=3\]).)*?)\[/heading\]'
 replace = '### {1}'
 
-# Plain (disable BBCode parsing — render as-is)
 [tags.plain]
 template = "{content}"
 raw = true

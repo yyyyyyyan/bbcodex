@@ -42,7 +42,7 @@ centered
 inline_code
 ```
 
-[YouTube](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ>
 
 | Header |
 | --- |

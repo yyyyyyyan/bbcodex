@@ -13,6 +13,5 @@ role = "list_ordered"
 role = "list_item"
 item_of = ["ul", "ol"]
 
-# YouTube (embed as link)
 [tags.youtube]
-template = "[YouTube](https://www.youtube.com/watch?v={text|url})"
+template = "<https://www.youtube.com/watch?v={text|url}>"

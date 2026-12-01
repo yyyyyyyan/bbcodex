@@ -1,8 +1,8 @@
 description = "Gazelle-based music trackers"
 layers = ["common"]
 
-# Heading syntax: ==text== (2-4 = signs) — regex pre-processing
-# Consume optional trailing newline; always emit \n to prevent merging
+# A heading takes its trailing line break and writes its own, so the next
+# line can't join it.
 [tags.heading_2]
 pattern = '==(?<!===)([^=\n]+)={2}(?!=)\n?'
 replace = "## {1}\n"
@@ -15,7 +15,6 @@ replace = "### {1}\n"
 pattern = '====(?<!=====)([^=\n]+)={4}(?!=)\n?'
 replace = "#### {1}\n"
 
-# Also [headline=N] tags
 [tags.headline_1]
 pattern = '\[headline=1\]((?:(?!\[headline=1\]).)*?)\[/headline\]\n?'
 replace = "# {1}\n"
@@ -38,7 +37,6 @@ replace = "#### {1}\n"
 role = "quote"
 attr_pattern = '''["']?([^"|]++)'''
 
-# Hide / spoiler
 [tags.hide]
 role = "spoiler"
 
@@ -46,9 +44,11 @@ role = "spoiler"
 template = "{content}"
 raw = true
 
-# No-trigger (same as plain)
+# Gazelle reads [n] as an empty tag that only breaks up BBCode, as in
+# [[n]b], which shows [b].
 [tags.n]
-template = "{content}"
+template = ""
+self_closing = true
 
 [tags.colour]
 template = "{content}"
@@ -73,7 +73,6 @@ item_of = "list"
 line_item = true
 own_template = true
 
-# Entity links (render as plain text or markdown links)
 [tags.artist]
 template = "{content}"
 
@@ -86,12 +85,10 @@ template = "{content}"
 [tags.rule]
 template = "{content}"
 
-# Wiki links
 [tags.wiki_link]
 pattern = '\[\[((?:(?!\[\[)[^\]])+)\]\]'
 replace = '{1}'
 
-# Audio (render as Markdown links)
 [tags.aud]
 template = "[Audio]({text|url})"
 
@@ -101,7 +98,6 @@ template = "[Audio]({text|url})"
 [tags.mp3]
 template = "[Audio]({text|url})"
 
-# LaTeX (dollar-sign math syntax — supported in GFM, Obsidian, etc.)
 [tags.tex]
 template = "$${content}$$"
 raw = true
