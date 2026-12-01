@@ -17,6 +17,8 @@ A profile describes one platform: which BBCode tags it recognizes, how each tag 
 | `red` | Gazelle | `gazelle` |
 | `unit3d` | UNIT3D | `common` |
 
+The `phpbb` profile reads the BBCode that phpBB's edit box shows. phpBB 3.0 stores a post with a `bbcode_uid` on every tag and HTML entities, and phpBB 3.2 and later store it as XML. Neither is BBCode as the editor shows it, so convert the text of the edit box, not the stored column. [What bbcodex reads](../getting-started.md#what-bbcodex-reads) covers HTML entities.
+
 Name a profile when you create the converter:
 
 ```python

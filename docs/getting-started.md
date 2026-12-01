@@ -36,6 +36,26 @@ It took me ten minutes.
 
 `BBCode()` reads the tags of the `common` profile and writes the Markdown of the `gfm` preset, GitHub Flavored Markdown. GFM has no syntax for a spoiler, so the `gfm` preset writes an HTML `<details>` element.
 
+## What bbcodex reads
+
+bbcodex reads BBCode as an editor shows it. Many forum databases store a post with its HTML entities encoded, and bbcodex writes them out as text, so `[b]Tom &amp; Jerry[/b]` converts to `**Tom &amp;amp; Jerry**`. If your storage encodes the post, pass it through `html.unescape` before you convert it:
+
+```python
+from html import unescape
+
+from bbcodex import BBCode
+
+stored = "[b]Tom &amp; Jerry[/b]"
+
+print(BBCode().convert(unescape(stored)))
+```
+
+```text
+**Tom & Jerry**
+```
+
+Don't unescape text that was never encoded, because that also decodes an entity that its author typed on purpose. A post that phpBB stores with a suffix on each tag, or as XML, needs more: see [the `phpbb` profile](guide/profiles.md#built-in-profiles).
+
 ## Choose the platform and the flavor
 
 A profile lists the tags of one platform, and a preset sets the Markdown flavor that bbcodex writes. Convert the same post from a phpBB forum for Reddit:
