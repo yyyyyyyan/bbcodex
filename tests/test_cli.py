@@ -86,8 +86,8 @@ class TestVersion:
 
     @pytest.mark.parametrize(
         "args",
-        [["--version"], ["--version", "convert"]],
-        ids=["alone", "before-a-command"],
+        [["--version"], ["-V"], ["--version", "convert"]],
+        ids=["alone", "short", "before-a-command"],
     )
     def test_prints_installed_version(self, args: list[str]) -> None:
         """Print ``bbcodex`` and the installed version, and run no subcommand."""
@@ -652,8 +652,144 @@ class TestEncoding:
         assert dst.read_text(encoding="utf-8") == "kept"
 
 
+class TestStdinDash:
+    """Test ``-`` as the input file."""
+
+    @pytest.mark.parametrize(
+        ("command", "text", "expected"),
+        [
+            pytest.param("convert", "[b]x[/b]", (0, "**x**"), id="convert"),
+            pytest.param(
+                "validate",
+                "[b]x",
+                (1, "\u2717 <stdin>:1  Unclosed tag [b]\n\n1 issue found\n"),
+                id="validate",
+            ),
+            pytest.param(
+                "fix", "[b]x", (0, "\u2713 Fixed 1 issue\n[b]x[/b]"), id="fix"
+            ),
+        ],
+    )
+    def test_reads_stdin_as_without_a_file(
+        self, command: str, text: str, expected: tuple[int, str]
+    ) -> None:
+        """Read stdin for ``-``, with the output that no file gives."""
+        without = runner.invoke(app, [command], input=text)
+        dash = runner.invoke(app, [command, "-"], input=text)
+        assert (dash.exit_code, dash.output) == expected
+        assert (without.exit_code, without.output) == expected
+
+    def test_inplace_needs_a_file(self) -> None:
+        """Exit 1 when ``--inplace`` is used with ``-``, which is no file."""
+        result = runner.invoke(app, ["fix", "-", "--inplace"], input="[b]x")
+        assert (result.exit_code, result.output) == (
+            1,
+            "\u2717 Error: --inplace requires a FILE argument\n",
+        )
+
+    @pytest.mark.parametrize(
+        "spelling", ["./-", "full"], ids=["dot-slash", "full-path"]
+    )
+    def test_reads_a_file_named_dash(
+        self, spelling: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Read a file named ``-``, written ``./-`` or as a full path."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / "-").write_text("[b]file[/b]", encoding="utf-8")
+        name = str(tmp_path / "-") if spelling == "full" else spelling
+        result = runner.invoke(app, ["convert", name], input="[b]stdin[/b]")
+        assert (result.exit_code, result.output) == (0, "**file**")
+
+
+class TestHelp:
+    """Test the ``help`` command."""
+
+    @pytest.mark.parametrize(
+        "names",
+        [[], ["convert"], ["validate"], ["fix"], ["profiles"], ["profiles", "show"]],
+        ids=["bbcodex", "convert", "validate", "fix", "profiles", "profiles-show"],
+    )
+    def test_prints_what_help_flag_prints(self, names: list[str]) -> None:
+        """Print the help that ``--help`` prints for the same command."""
+        shown = runner.invoke(app, ["help", *names])
+        flagged = runner.invoke(app, [*names, "--help"])
+        assert (shown.exit_code, shown.output) == (0, flagged.output)
+        assert flagged.exit_code == 0
+        assert "Usage: bbcodex" in _plain(shown.output)
+
+    @pytest.mark.parametrize("names", [["convert"], ["profiles", "show"]])
+    def test_keeps_the_name_the_command_was_run_as(self, names: list[str]) -> None:
+        """Show the name the command was run as, as ``--help`` does."""
+        shown = runner.invoke(app, ["help", *names], prog_name="python -m bbcodex")
+        flagged = runner.invoke(app, [*names, "--help"], prog_name="python -m bbcodex")
+        assert (shown.exit_code, shown.output) == (0, flagged.output)
+        assert "Usage: python -m bbcodex" in _plain(shown.output)
+
+    def test_error_names_the_command_it_was_run_as(self) -> None:
+        """Quote the name the command was run as, in the no-subcommands error."""
+        result = runner.invoke(
+            app, ["help", "convert", "x"], prog_name="python -m bbcodex"
+        )
+        text = _one_line(
+            re.sub("[\u2502\u256d\u256e\u2570\u256f\u2500]", " ", _plain(result.output))
+        )
+        assert result.exit_code == 2
+        assert "'python -m bbcodex convert' has no subcommands" in text
+
+    def test_lists_itself_among_the_commands(self) -> None:
+        """Show ``help`` in the list of commands."""
+        result = runner.invoke(app, ["--help"])
+        assert re.search(r"\bhelp\s+Show the help", _plain(result.output))
+
+    @pytest.mark.parametrize(
+        ("names", "message"),
+        [
+            pytest.param(
+                ["nope"],
+                "No command named 'nope' "
+                "(expected one of 'convert', 'fix', 'help', 'profiles', 'validate')",
+                id="command",
+            ),
+            pytest.param(
+                ["profiles", "nope"],
+                "No command named 'nope' (expected one of 'list', 'show')",
+                id="subcommand",
+            ),
+            pytest.param(
+                ["convert", "x"],
+                "'bbcodex convert' has no subcommands, so there is no help for 'x'",
+                id="no-subcommands",
+            ),
+        ],
+    )
+    def test_unknown_name_is_a_usage_error(
+        self, names: list[str], message: str
+    ) -> None:
+        """Exit 2 and list the names that exist."""
+        result = runner.invoke(app, ["help", *names])
+        text = _one_line(
+            re.sub("[\u2502\u256d\u256e\u2570\u256f\u2500]", " ", _plain(result.output))
+        )
+        assert result.exit_code == 2
+        assert message in text
+
+
 class TestProfilesList:
     """Test the ``profiles list`` command."""
+
+    def test_no_subcommand_lists(self) -> None:
+        """Run ``profiles list`` when ``profiles`` has no subcommand."""
+        bare = runner.invoke(app, ["profiles"])
+        listed = runner.invoke(app, ["profiles", "list"])
+        assert (bare.exit_code, bare.output) == (0, listed.output)
+        assert "PROFILES" in bare.output
+
+    def test_help_flag_still_shows_help(self) -> None:
+        """Show the help, not the list, for ``profiles --help``."""
+        result = runner.invoke(app, ["profiles", "--help"])
+        assert result.exit_code == 0
+        assert "PROFILES" not in result.output
+        assert "Usage: bbcodex profiles" in _plain(result.output)
 
     def test_lists_builtin_profiles_and_presets(self) -> None:
         """List every built-in profile and preset under its section header."""

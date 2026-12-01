@@ -6,7 +6,11 @@ The `bbcodex` command needs the `cli` extra:
 pip install "bbcodex[cli]"
 ```
 
-Every command takes `-h` or `--help`, and `bbcodex --version` prints the installed version. `python -m bbcodex` runs the same command. The examples on this page use this file:
+Every command takes `-h` or `--help`, and `bbcodex --version` or `bbcodex -V` prints the installed version. [`bbcodex help`](#bbcodex-help) shows the same help. `python -m bbcodex` runs the same command.
+
+`convert`, `validate` and `fix` read stdin when you leave out `FILE`, and when you give `-` as the file. To read a file named `-`, write it `./-`.
+
+The examples on this page use this file:
 
 ```bash
 printf '[b]Hello[/b] [s]old[/s] *not bold*\n' > post.bbcode
@@ -22,7 +26,7 @@ bbcodex convert [FILE] [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file. Without one, `convert` reads stdin |
+| `FILE` | Input file. Without one, or with `-`, `convert` reads stdin |
 | `-o`, `--output FILE` | Output file. Without one, `convert` writes stdout |
 | `--profile NAME` | BBCode profile name |
 | `--preset NAME` | Markdown preset name |
@@ -51,6 +55,16 @@ Convert from stdin:
 
 ```bash
 echo "[b]Hello[/b]" | bbcodex convert
+```
+
+```text
+**Hello**
+```
+
+Name stdin as the file with `-`:
+
+```bash
+echo "[b]Hello[/b]" | bbcodex convert - --profile phpbb
 ```
 
 ```text
@@ -89,7 +103,7 @@ bbcodex validate [FILE] [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file. Without one, `validate` reads stdin |
+| `FILE` | Input file. Without one, or with `-`, `validate` reads stdin |
 | `--profile NAME` | BBCode profile name |
 | `--unknown-tags VALUE` | `error` reports unknown tags as issues. `passthrough` and `strip` ignore them |
 | `--profile-dir DIR` | Extra directory to search for profiles |
@@ -126,7 +140,7 @@ bbcodex fix [FILE] [OPTIONS]
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file. Without one, `fix` reads stdin |
+| `FILE` | Input file. Without one, or with `-`, `fix` reads stdin |
 | `-o`, `--output FILE` | Output file. Without one, `fix` writes stdout |
 | `-i`, `--inplace` | Fix the file in place |
 | `--profile NAME` | BBCode profile name |
@@ -157,9 +171,51 @@ bbcodex fix broken.bbcode -o fixed.bbcode
 bbcodex fix broken.bbcode --inplace
 ```
 
+## `bbcodex help`
+
+Show the help of bbcodex, or of one command.
+
+```bash
+bbcodex help [COMMAND [SUBCOMMAND]]
+```
+
+`bbcodex help` prints what `bbcodex --help` prints, and `bbcodex help COMMAND` prints what `bbcodex COMMAND --help` prints. A name that is not a command is a usage error, which lists the names that exist and exits with code 2.
+
+### Examples
+
+```bash
+bbcodex help profiles
+```
+
+```text
+ Usage: bbcodex profiles [OPTIONS] COMMAND [ARGS]...
+
+ List and show the BBCode profiles and the Markdown presets.
+
+╭─ Options ────────────────────────────────────────────────────────────────────╮
+│ --help  -h      <bool>  Show this message and exit.                          │
+╰──────────────────────────────────────────────────────────────────────────────╯
+╭─ Commands ───────────────────────────────────────────────────────────────────╮
+│ list  List available profiles and presets.                                   │
+│ show  Show details of a profile or preset.                                   │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
+```bash
+bbcodex help profiles nope
+```
+
+```text
+Usage: bbcodex help [OPTIONS] [COMMAND]...
+Try 'bbcodex help -h' for help.
+╭─ Error ──────────────────────────────────────────────────────────────────────╮
+│ No command named 'nope' (expected one of 'list', 'show')                     │
+╰──────────────────────────────────────────────────────────────────────────────╯
+```
+
 ## `bbcodex profiles list`
 
-List the available profiles and presets, and show which are the defaults.
+List the available profiles and presets, and show which are the defaults. `bbcodex profiles` with no subcommand runs `profiles list`.
 
 ```bash
 bbcodex profiles list [OPTIONS]

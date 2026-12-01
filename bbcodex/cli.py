@@ -46,7 +46,6 @@ app = typer.Typer(
 profiles_app = typer.Typer(
     name="profiles",
     help="List and show the BBCode profiles and the Markdown presets.",
-    no_args_is_help=True,
     context_settings={"help_option_names": ["-h", "--help"]},
 )
 app.add_typer(profiles_app, name="profiles")
@@ -75,6 +74,7 @@ _DEFAULT_PROFILE = "common"
 _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
 _DEFAULT_ENCODING = "utf-8"
+_STDIN_NAME = "-"
 _PIPE_TABLE_LABELS = {
     "table": "pipe table",
     "row": "pipe table row",
@@ -103,6 +103,7 @@ def main(
         bool,
         typer.Option(
             "--version",
+            "-V",
             callback=_print_version,
             is_eager=True,
             help="Show the version and exit.",
@@ -208,10 +209,20 @@ def _build_profile_dirs(extra_dir: Path | None) -> list[Path]:
     return dirs
 
 
-def _read_input(file: Path | None, encoding: str) -> tuple[str, str]:
-    """Read the file, or stdin when there is none, and return the text and its name.
+def _parse_input(value: str) -> Path | None:
+    """Turn the input argument into a path, or into ``None`` for stdin.
 
-    The encoding is checked first, so that an unknown name fails for stdin too.
+    The check is on the argument as typed, because ``Path("./-")`` equals
+    ``Path("-")``, and ``./-`` has to name a file called ``-``.
+    """
+    return None if value == _STDIN_NAME else Path(value)
+
+
+def _read_input(file: Path | None, encoding: str) -> tuple[str, str]:
+    """Read the file, or stdin, and return the text and its name.
+
+    Stdin is read when there is no file, and when the file is ``-``. The
+    encoding is checked first, so that an unknown name fails for stdin too.
     """
     try:
         codecs.lookup(encoding)
@@ -365,7 +376,11 @@ def _offset_to_source_line(text: str, offset: int) -> str:
 
 
 _FileArgument = Annotated[
-    Path | None, typer.Argument(help="Input file (reads stdin if omitted).")
+    Path | None,
+    typer.Argument(
+        parser=_parse_input,
+        help="Input file (reads stdin if omitted or -).",
+    ),
 ]
 _OutputOption = Annotated[
     Path | None,
@@ -544,6 +559,38 @@ def fix(
             raise SystemExit(1)
 
 
+@app.command("help")
+def help_command(
+    ctx: typer.Context,
+    names: Annotated[
+        list[str] | None,
+        typer.Argument(
+            metavar="COMMAND",
+            help="A command, then its subcommand if it has one. Without one, "
+            "show the help of bbcodex.",
+        ),
+    ] = None,
+) -> None:
+    """Show the help of bbcodex or of one command."""
+    root_ctx = ctx.find_root()
+    root = root_ctx.command
+    command = root
+    path: list[str] = []
+    for name in names or []:
+        subcommands = getattr(command, "commands", None)
+        if subcommands is None:
+            usage = " ".join([root_ctx.command_path, *path])
+            ctx.fail(f"'{usage}' has no subcommands, so there is no help for {name!r}")
+        if name not in subcommands:
+            ctx.fail(
+                f"No command named {name!r} "
+                f"(expected one of {quoted_names(sorted(subcommands))})"
+            )
+        command = subcommands[name]
+        path.append(name)
+    root.main(args=[*path, "--help"], prog_name=root_ctx.command_path)
+
+
 def _listing_label(name: str, default: str) -> str:
     """Return the name, followed by the default marker when it is the default."""
     return f"{name}{_DEFAULT_MARK}" if name == default else name
@@ -607,6 +654,16 @@ def _read_descriptions(files: dict[str, Path]) -> dict[str, str]:
         except ValueError as exc:
             err_console.print(Text.assemble(("! ", "yellow"), (f"Skipped {exc}", "")))
     return descriptions
+
+
+@profiles_app.callback(invoke_without_command=True)
+def profiles_main(ctx: typer.Context) -> None:
+    """List and show the BBCode profiles and the Markdown presets.
+
+    Without a subcommand, run ``profiles list``.
+    """
+    if ctx.invoked_subcommand is None:
+        profiles_list()
 
 
 @profiles_app.command("list")
