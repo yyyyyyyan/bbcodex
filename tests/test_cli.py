@@ -37,7 +37,7 @@ def _layer_error(key: str) -> str:
     """Return the error for a layer that sets the profile-only ``key``."""
     return (
         f"\u2717 Error: Layer 'bad_layer' contains unsupported top-level keys: "
-        f"['{key}']. Layers only support ['description', 'layers', 'tags']."
+        f"'{key}'. Layers only support 'description', 'layers', 'tags'."
     )
 
 
@@ -59,6 +59,14 @@ def _write_config(
     config.write_text(content, encoding="utf-8")
     monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
     return config
+
+
+_ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
+def _plain(output: str) -> str:
+    """Drop the colour codes that Typer's Rich output has when CI forces a terminal."""
+    return _ANSI_RE.sub("", output)
 
 
 def _one_line(output: str) -> str:
@@ -216,15 +224,32 @@ class TestCommandErrors:
 
     @pytest.mark.parametrize("value", ["bogus", ""])
     @pytest.mark.parametrize("command", ["convert", "validate"])
-    def test_invalid_unknown_tags_exits_1(self, command: str, value: str) -> None:
-        """Exit 1 and quote an ``--unknown-tags`` value that is not a strategy."""
+    def test_invalid_unknown_tags_is_a_usage_error(
+        self, command: str, value: str
+    ) -> None:
+        """Exit 2, name the flag and list the values, whatever else Typer words."""
         result = runner.invoke(
             app, [command, "--unknown-tags", value], input="[zzz]q[/zzz]"
         )
-        assert (result.exit_code, _one_line(result.output)) == (
-            1,
-            f"\u2717 Error: Invalid --unknown-tags value: '{value}' "
-            "(expected one of ['error', 'passthrough', 'strip'])",
+        message = _one_line(
+            re.sub("[\u2502\u256d\u256e\u2570\u256f\u2500]", " ", _plain(result.output))
+        )
+        assert (
+            result.exit_code,
+            "Invalid value for '--unknown-tags'" in message,
+            f"'{value}' is not one of 'passthrough', 'strip', 'error'" in message,
+        ) == (2, True, True)
+
+    @pytest.mark.parametrize("command", ["convert", "validate"])
+    def test_help_lists_the_unknown_tags_values(self, command: str) -> None:
+        """Show the values of ``--unknown-tags`` in the help, not a type name."""
+        result = runner.invoke(app, [command, "--help"], env={"COLUMNS": "200"})
+        assert (
+            result.exit_code,
+            "passthrough|strip|error" in _plain(result.output),
+        ) == (
+            0,
+            True,
         )
 
     @pytest.mark.parametrize("command", ["convert", "validate", "fix"])
@@ -744,6 +769,48 @@ class TestProfilesShow:
         result = runner.invoke(app, ["profiles", "show", name])
         assert (result.exit_code, _row(result.output, tag)) == (0, row)
 
+    @pytest.mark.parametrize(
+        ("name", "tag", "row"),
+        [
+            pytest.param(
+                "xenforo",
+                "table",
+                ["table", "role", "table", "pipe", "table,", "else"],
+                id="table",
+            ),
+            pytest.param(
+                "xenforo",
+                "tr",
+                ["tr", "role", "table_row", "pipe", "table", "row,", "else"],
+                id="row",
+            ),
+            pytest.param(
+                "xenforo",
+                "td",
+                ["td", "role", "table_cell", "pipe", "table", "cell,", "else"],
+                id="cell",
+            ),
+            pytest.param(
+                "gfm",
+                "table_row",
+                ["table_row", "template", "pipe", "table", "row,", "else"],
+                id="preset",
+            ),
+            pytest.param(
+                "commonmark",
+                "table_row",
+                ["table_row", "template", "<tr>"],
+                id="preset-without-pipe-tables",
+            ),
+        ],
+    )
+    def test_marks_a_role_written_as_a_pipe_table(
+        self, name: str, tag: str, row: list[str]
+    ) -> None:
+        """Say that a table role is a pipe table before its HTML fallback."""
+        result = runner.invoke(app, ["profiles", "show", name])
+        assert (result.exit_code, _row(result.output, tag)) == (0, row)
+
     def test_shows_regex_pass(self, tmp_path: Path) -> None:
         """Show a profile's regex pass as a row with its pattern and replacement."""
         (tmp_path / "mine.toml").write_text(
@@ -1031,7 +1098,7 @@ class TestConfig:
         assert (result.exit_code, _one_line(result.output)) == (
             1,
             "\u2717 Error: Invalid unknown_tags value: 'bogus' "
-            "(expected one of ['error', 'passthrough', 'strip'])",
+            "(expected one of 'error', 'passthrough', 'strip')",
         )
 
     @pytest.mark.parametrize("profile", ["broken", "child"])

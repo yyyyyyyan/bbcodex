@@ -19,6 +19,7 @@ from bbcodex.exceptions import (
     ProfileNotFoundError,
 )
 from bbcodex.transform import (
+    quoted_names,
     REGEX_FIELDS,
     ROLE_COMPATIBLE_FIELDS,
     TagDef,
@@ -140,8 +141,8 @@ def _syntax_of(name: str, data: dict[str, Any]) -> set[str]:
     unknown = sorted(syntax - SYNTAX_EXTENSIONS)
     if unknown:
         msg = (
-            f"Preset '{name}' names unknown syntax {unknown}; "
-            f"valid values are {sorted(SYNTAX_EXTENSIONS)}"
+            f"Preset '{name}' names unknown syntax {quoted_names(unknown)}; "
+            f"valid values are {quoted_names(sorted(SYNTAX_EXTENSIONS))}"
         )
         raise ValueError(msg)
     return syntax
@@ -348,7 +349,8 @@ def _validate_layer_keys(
         kind = "Preset" if section == _ROLES_SECTION else "Layer"
         msg = (
             f"{kind} '{layer_name}' contains unsupported top-level keys: "
-            f"{sorted(unsupported)}. {kind}s only support {sorted(allowed)}."
+            f"{quoted_names(sorted(unsupported))}. "
+            f"{kind}s only support {quoted_names(sorted(allowed))}."
         )
         raise ValueError(msg)
 
@@ -391,8 +393,8 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
             else _TAG_DEF_FIELDS
         )
         msg = (
-            f"{label} '{name}' has unknown keys {unknown}; "
-            f"valid keys are {sorted(valid)}"
+            f"{label} '{name}' has unknown keys {quoted_names(unknown)}; "
+            f"valid keys are {quoted_names(sorted(valid))}"
         )
         raise ValueError(msg)
 
@@ -449,8 +451,9 @@ def _parse_variant(name: str, value: str, config: dict[str, Any], label: str) ->
     extra = sorted(config.keys() - VARIANT_FIELDS)
     if extra:
         msg = (
-            f"{label} '{name}': variant {value!r} sets {extra}; a variant sets "
-            f"only how the tag renders: {sorted(VARIANT_FIELDS)}"
+            f"{label} '{name}': variant {value!r} sets {quoted_names(extra)}; "
+            f"a variant sets only how the tag renders: "
+            f"{quoted_names(sorted(VARIANT_FIELDS))}"
         )
         raise ValueError(msg)
     if not config.keys() & TEMPLATE_FIELDS:
@@ -500,7 +503,7 @@ def _validate_unknown_tags(value: object) -> UnknownTagStrategy:
         msg = f"'unknown_tags' must be a string, got {type(value).__name__}: {value!r}"
         raise TypeError(msg)
     if value not in _VALID_UNKNOWN_TAGS:
-        valid = sorted(_VALID_UNKNOWN_TAGS)
+        valid = quoted_names(sorted(_VALID_UNKNOWN_TAGS))
         msg = f"Invalid unknown_tags value: {value!r} (expected one of {valid})"
         raise ValueError(msg)
     return cast("UnknownTagStrategy", value)

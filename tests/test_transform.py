@@ -2331,7 +2331,7 @@ class TestTagDefPipeTable:
         """Reject a part that is not a table, a row or a cell, and name the three."""
         with pytest.raises(
             ValueError,
-            match=r"pipe_table 'column' is not one of \['cell', 'row', 'table'\]",
+            match=r"pipe_table 'column' is not one of 'cell', 'row', 'table'",
         ):
             TagDef(template="{content}", pipe_table=cast("Any", "column"))
 
@@ -2969,8 +2969,8 @@ class TestPlaceholderFilters:
         [
             pytest.param(
                 lambda: TagDef(template="[{content}]({attr|link})"),
-                r"unknown filter 'link'; valid filters are \['html', 'image', "
-                r"'raw', 'url'\]",
+                r"unknown filter 'link'; valid filters are 'html', 'image', "
+                r"'raw', 'url'",
                 id="unknown-filter",
             ),
             pytest.param(
@@ -2980,7 +2980,7 @@ class TestPlaceholderFilters:
             ),
             pytest.param(
                 lambda: TagDef(pattern="(a)", replace="{1|html}"),
-                r"unknown filter 'html'; valid filters are \['url'\]",
+                r"unknown filter 'html'; valid filters are 'url'",
                 id="group-filter",
             ),
             pytest.param(
@@ -3988,14 +3988,14 @@ class TestItemDefinitionFields:
             ),
             pytest.param(
                 lambda: TagDef(template="x", variants={"a": TagDef(role="bold")}),
-                r"variant 'a' sets \['role'\]",
+                r"variant 'a' sets 'role'",
                 id="variant-with-role",
             ),
             pytest.param(
                 lambda: TagDef(
                     template="x", variants={"a": TagDef(template="y", raw=True)}
                 ),
-                r"variant 'a' sets \['raw'\]",
+                r"variant 'a' sets 'raw'",
                 id="variant-with-parse-field",
             ),
             pytest.param(

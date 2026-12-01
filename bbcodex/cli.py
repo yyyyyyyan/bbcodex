@@ -35,7 +35,7 @@ from bbcodex.profiles import (
     load_profile,
     read_toml,
 )
-from bbcodex.transform import UnknownTagStrategy
+from bbcodex.transform import quoted_names, UnknownTagStrategy
 
 app = typer.Typer(
     name="bbcodex",
@@ -75,6 +75,11 @@ _DEFAULT_PROFILE = "common"
 _DEFAULT_PRESET = "gfm"
 _DEFAULT_UNKNOWN_TAGS = "passthrough"
 _DEFAULT_ENCODING = "utf-8"
+_PIPE_TABLE_LABELS = {
+    "table": "pipe table",
+    "row": "pipe table row",
+    "cell": "pipe table cell",
+}
 _DEFAULT_MARK = " (default)"
 
 _SETUP_ERRORS = (BBCodexError, ValueError, TypeError, OSError)
@@ -249,7 +254,7 @@ def _write_output(
 
 def _resolve_settings(
     profile: str | None,
-    unknown_tags: str | None,
+    unknown_tags: UnknownTagStrategy | None,
     profile_dir: Path | None,
     config: dict[str, str],
 ) -> tuple[str, UnknownTagStrategy | None, list[Path]]:
@@ -269,28 +274,25 @@ def _resolve_settings(
     dirs = _build_profile_dirs(profile_dir)
 
     config_unknown = config.get(_KEY_UNKNOWN_TAGS, _DEFAULT_UNKNOWN_TAGS)
-    valid = sorted(get_args(UnknownTagStrategy))
-    if unknown_tags is not None and unknown_tags not in valid:
-        _fail(
-            f"Invalid --unknown-tags value: {unknown_tags!r} (expected one of {valid})"
-        )
+    valid = get_args(UnknownTagStrategy)
     if config_unknown not in valid:
         _fail(
-            f"Invalid unknown_tags value: {config_unknown!r} (expected one of {valid})"
+            f"Invalid unknown_tags value: {config_unknown!r} "
+            f"(expected one of {quoted_names(sorted(valid))})"
         )
 
     if unknown_tags is None:
         if _KEY_UNKNOWN_TAGS in read_toml(find_profile_file(effective_profile, dirs)):
             return effective_profile, None, dirs
-        unknown_tags = config_unknown
+        unknown_tags = cast("UnknownTagStrategy", config_unknown)
 
-    return effective_profile, cast("UnknownTagStrategy", unknown_tags), dirs
+    return effective_profile, unknown_tags, dirs
 
 
 def _build_converter(
     profile: str | None,
     preset: str | None,
-    unknown_tags: str | None,
+    unknown_tags: UnknownTagStrategy | None,
     profile_dir: Path | None,
     *,
     escape: bool | None = None,
@@ -402,10 +404,10 @@ def convert(
         ),
     ] = None,
     unknown_tags: Annotated[
-        str | None,
+        UnknownTagStrategy | None,
         typer.Option(
             "--unknown-tags",
-            help="Unknown tag handling: passthrough, strip, error.",
+            help="How to treat a tag that the profile does not define.",
         ),
     ] = None,
     profile_dir: _ProfileDirOption = None,
@@ -439,12 +441,12 @@ def validate(
     file: _FileArgument = None,
     profile: _ProfileOption = None,
     unknown_tags: Annotated[
-        str | None,
+        UnknownTagStrategy | None,
         typer.Option(
             "--unknown-tags",
             help=(
-                "Unknown tag handling: error reports them as issues; "
-                "passthrough and strip ignore them."
+                "How to treat a tag that the profile does not define: "
+                "error reports it as an issue; passthrough and strip ignore it."
             ),
         ),
     ] = None,
@@ -749,6 +751,8 @@ def profiles_show(
         else:
             tag_type = "role" if tag_name in roles else "template"
             preview = tag_def.template or tag_def.template_with_attr or ""
+            if tag_def.pipe_table is not None:
+                preview = f"{_PIPE_TABLE_LABELS[tag_def.pipe_table]}, else\n{preview}"
         cells = [tag_name, tag_type, preview]
         if roles:
             cells.insert(2, roles.get(tag_name, ""))

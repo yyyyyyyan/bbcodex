@@ -308,7 +308,7 @@ class TestInvalidProfile:
                     "top": 'layers = ["base"]\n',
                 },
                 ValueError,
-                r"Layer 'base'.*\['roles'\]",
+                r"Layer 'base'.*'roles'",
                 id="roles-in-layer",
             ),
         ],
@@ -614,22 +614,22 @@ class TestParseTagDef:
             (
                 _parse_tag_def,
                 "Tag",
-                "['attr_pattern', 'content_prefix', 'distribute', 'item_of', "
+                "'attr_pattern', 'content_prefix', 'distribute', 'item_of', "
                 "'line_item', 'own_template', 'pattern', 'pipe_table', 'raw', "
                 "'reopen', 'replace', 'role', 'self_closing', 'single_line', "
                 "'skip_blank', "
                 "'sub_pattern', 'sub_replace', 'template', 'template_block', "
                 "'template_inline', 'template_item', 'template_no_attr', "
-                "'template_with_attr', 'variants']",
+                "'template_with_attr', 'variants'",
             ),
             (
                 _parse_role_def,
                 "Role",
-                "['content_prefix', 'distribute', 'own_template', 'pipe_table', "
+                "'content_prefix', 'distribute', 'own_template', 'pipe_table', "
                 "'self_closing', "
                 "'single_line', 'skip_blank', 'template', 'template_block', "
                 "'template_inline', 'template_item', 'template_no_attr', "
-                "'template_with_attr', 'variants']",
+                "'template_with_attr', 'variants'",
             ),
         ],
         ids=["tag", "role"],
@@ -642,7 +642,7 @@ class TestParseTagDef:
     ) -> None:
         """List only the keys the definition accepts, so not ``raw`` for a role."""
         message = (
-            f"{label} 'b' has unknown keys ['skipblank']; valid keys are {valid_keys}"
+            f"{label} 'b' has unknown keys 'skipblank'; valid keys are {valid_keys}"
         )
         with pytest.raises(ValueError, match=f"^{re.escape(message)}$"):
             parse("b", {"template": "**{content}**", "skipblank": True})
@@ -653,9 +653,7 @@ class TestParseTagDef:
             tmp_path / "typo.toml",
             '[tags.b]\ntemplate = "**{content}**"\nskipblank = true\n',
         )
-        with pytest.raises(
-            ValueError, match=r"Tag 'b' has unknown keys \['skipblank'\]"
-        ):
+        with pytest.raises(ValueError, match=r"Tag 'b' has unknown keys 'skipblank'"):
             load_profile("typo", [tmp_path])
 
     def test_repeated_content_error_names_the_role(self) -> None:
@@ -695,7 +693,7 @@ class TestParseTagDef:
             pytest.param(
                 {"a": {"raw": True, "template": "x"}},
                 ValueError,
-                r"Role 'list': variant 'a' sets \['raw'\]; a variant sets only how",
+                r"Role 'list': variant 'a' sets 'raw'; a variant sets only how",
                 id="parse-field",
             ),
             pytest.param(
@@ -715,7 +713,7 @@ class TestParseTagDef:
 
     def test_variant_error_on_a_profile_tag_names_the_tag(self) -> None:
         """Call a profile's tag a tag, not a preset role, in a variant's error."""
-        with pytest.raises(ValueError, match=r"^Tag 'ul': variant 'a' sets \['raw'\]"):
+        with pytest.raises(ValueError, match=r"^Tag 'ul': variant 'a' sets 'raw'"):
             _parse_tag_def(
                 "ul",
                 {"template": "{content}", "variants": {"a": {"raw": True}}},
@@ -1009,7 +1007,7 @@ class TestPresetRoles:
                     "base": '[tags.b]\ntemplate = "x"\n',
                     "top": 'layers = ["base"]\n',
                 },
-                r"Preset 'base'.*\['tags'\]",
+                r"Preset 'base'.*'tags'",
                 id="tags-table-in-layer",
             ),
             *[
@@ -1165,7 +1163,7 @@ class TestPresetSyntax:
             'syntax = ["emoji"]\n\n[roles.bold]\ntemplate = "**{content}**"\n',
         )
         monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
-        with pytest.raises(ValueError, match=r"unknown syntax \['emoji'\]"):
+        with pytest.raises(ValueError, match=r"unknown syntax 'emoji'"):
             resolve_preset("odd")
 
     def test_layer_cycle_raises(

@@ -49,7 +49,7 @@ from bbcodex.exceptions import BBCodexError, OutputTooLargeError, UnknownTagErro
 from bbcodex.parser import ItemRule, raw_content_spans
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
 
 UnknownTagStrategy = Literal["passthrough", "strip", "error"]
@@ -383,7 +383,7 @@ class TagDef:
         if self.pipe_table is not None and self.pipe_table not in PIPE_TABLE_PARTS:
             msg = (
                 f"TagDef pipe_table {self.pipe_table!r} is not one of "
-                f"{sorted(PIPE_TABLE_PARTS)}"
+                f"{quoted_names(sorted(PIPE_TABLE_PARTS))}"
             )
             raise ValueError(msg)
         if self.content_prefix is not None and "\n" in self.content_prefix:
@@ -393,6 +393,15 @@ class TagDef:
             )
             raise ValueError(msg)
         _check_attr_pattern(self, regex)
+
+
+def quoted_names(names: Iterable[str]) -> str:
+    """Join names with commas, each in quotes, for an error message.
+
+    :param names: The names, in the order to show them.
+    :returns: ``"'a', 'b'"`` for ``["a", "b"]``.
+    """
+    return ", ".join(repr(name) for name in names)
 
 
 @functools.cache
@@ -536,7 +545,7 @@ def _check_filters(field: str, template: str) -> None:
         if how not in valid:
             msg = (
                 f"TagDef {field} {template!r} uses unknown filter {how!r}; "
-                f"valid filters are {sorted(valid)}"
+                f"valid filters are {quoted_names(sorted(valid))}"
             )
             raise ValueError(msg)
 
@@ -588,8 +597,8 @@ def _check_variants(variants: Mapping[str, TagDef]) -> None:
         )
         if extra:
             msg = (
-                f"TagDef variant {value!r} sets {extra}; a variant sets only "
-                f"how the tag renders: {sorted(VARIANT_FIELDS)}"
+                f"TagDef variant {value!r} sets {quoted_names(extra)}; a variant "
+                f"sets only how the tag renders: {quoted_names(sorted(VARIANT_FIELDS))}"
             )
             raise ValueError(msg)
         if all(getattr(variant, name) is None for name in TEMPLATE_FIELDS):
@@ -675,7 +684,7 @@ def _check_item(tag_def: TagDef) -> None:
     ):
         msg = (
             "TagDef sets template_item without a template for the tag "
-            f"itself; set one of {list(_CONTAINER_FIELDS)}, such as "
+            f"itself; set one of {quoted_names(_CONTAINER_FIELDS)}, such as "
             f"template = {CONTENT_PLACEHOLDER!r}"
         )
         raise ValueError(msg)
