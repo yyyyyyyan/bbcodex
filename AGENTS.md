@@ -42,7 +42,7 @@ Text goes through one module per stage: `bbcodex/parser.py` builds the tree, `bb
 | Module | What it owns |
 |---|---|
 | `bbcodex/__init__.py` | `BBCode`, the public entry point. It merges the profile's tags with `extra_tags` and binds each role to the preset. |
-| `bbcodex/parser.py` | Tokenizing and the stack-based parser, with recovery from unclosed and misnested tags |
+| `bbcodex/parser.py` | Tokenizing and the stack-based parser, with recovery from unclosed and misnested tags. Also `AttrReader`, which splits an attribute into tokens for the tokenizer and `parse_attrs` |
 | `bbcodex/ast.py` | `TextNode`, `TagNode` and the `Node` union. Frozen data with no behavior. |
 | `bbcodex/transform.py` | `TagDef`, `UnknownTagStrategy`, attribute parsing (`parse_attrs`), the regex pre-pass (`apply_regex_tags`) and `transform` |
 | `bbcodex/postprocess.py` | `normalize_block_spacing`, the Markdown blank-line cleanup |

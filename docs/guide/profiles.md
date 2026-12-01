@@ -208,6 +208,8 @@ A template-mode tag renders as its template says, under every preset. Use it for
 | `{attr.0}` | The first value of the attribute: the part that is not a `key=value` pair. In `[url=https://a.com title=t]`, it is `https://a.com` |
 | `{attr.KEY}` | A named attribute |
 
+A tag's attribute follows `=`, as in `[url=https://...]`, or a space, as in `[img alt=Cover]`. After a space it must hold at least one `key=value` pair outside quotes, so a bracketed label such as `[MP3 / 320]` or `[MP3 "V0 y=z"]` stays text.
+
 A template may use `{content}` only once. A template that repeats it would double the output at every level of nesting, so bbcodex raises `ValueError` for it. Use `{text}` for the other places, and wherever Markdown can't go, such as a link target:
 
 ```python

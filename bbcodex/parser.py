@@ -53,6 +53,16 @@ _TRAILING_WHITESPACE = " \t\r\n"
 _CLOSING_TAG_OVERHEAD = len("[/]")
 
 _NAME_PATTERN = r"[a-zA-Z0-9*#]+"
+ATTR_NAME_PATTERN = r"[a-zA-Z_][a-zA-Z0-9_]*"
+"""The name of a named pair in an attribute, as in ``[img alt=x]``."""
+QUOTES = frozenset("\"'")
+"""The characters that quote a value in an attribute."""
+_NAMED_PAIR_START_RE = re.compile(rf"{ATTR_NAME_PATTERN}=")
+_QUOTED_PAIR_START_RE = re.compile(rf"({ATTR_NAME_PATTERN})=[\"']")
+_SINGLE_QUOTED_KEY_RE = re.compile(rf"(?<!\S){ATTR_NAME_PATTERN}='")
+_VALUE_CLOSER_RE = re.compile(r"'(?!\S)")
+_SPACE_RE = re.compile(r"\s")
+_NON_SPACE_RE = re.compile(r"\S")
 
 _TAG_HEAD_RE = re.compile(
     rf"\[(?P<close>/)?(?P<name>{_NAME_PATTERN})(?:(?P<separator>[= ])|\])"
@@ -225,6 +235,75 @@ class _ItemScopes:
         return scope[-1]
 
 
+class AttrReader:
+    """Split the attributes of one text into tokens, as ``parse_attrs`` reads them.
+
+    Tokens are split on unquoted whitespace. A double quote closes at the
+    next double quote, or at the end of the attribute. A single quote closes
+    only at a single quote that ends a token, and never past the ``key='``
+    of a later named pair; a single quote that nothing closes is plain text.
+    A quoted value is one token, quotes stripped, and so is ``key="value"``.
+
+    The single quotes that can close a value and that open a key's value are
+    found once for the whole text, so reading the attribute between any two
+    positions costs a bisection per quote, not a scan of the rest of the text.
+    """
+
+    __slots__ = ("_closers", "_openers", "_text")
+
+    def __init__(self, text: str) -> None:
+        self._text = text
+        self._closers = [m.start() for m in _VALUE_CLOSER_RE.finditer(text)]
+        self._openers = [m.end() - 1 for m in _SINGLE_QUOTED_KEY_RE.finditer(text)]
+
+    def tokens(self, start: int, end: int) -> Iterator[tuple[int, int, str]]:
+        """Yield ``(start, end, token)`` for each token of the attribute."""
+        pos = self.skip_space(start, end)
+        while pos < end:
+            token_end, token = self.token(pos, end)
+            yield pos, token_end, token
+            pos = self.skip_space(token_end, end)
+
+    def skip_space(self, pos: int, end: int) -> int:
+        """Return the first position from ``pos`` that is not whitespace, or ``end``."""
+        found = _NON_SPACE_RE.search(self._text, pos, end)
+        return end if found is None else found.start()
+
+    def token(self, pos: int, end: int) -> tuple[int, str]:
+        """Read the token at ``pos``; return where it ends and its text, unquoted."""
+        text = self._text
+        if text[pos] in QUOTES and (quoted := self.quoted(pos, end)) is not None:
+            return quoted[1], quoted[0]
+        key = _QUOTED_PAIR_START_RE.match(text, pos, end)
+        if key is not None and (quoted := self.quoted(key.end() - 1, end)) is not None:
+            return quoted[1], f"{key.group(1)}={quoted[0]}"
+        space = _SPACE_RE.search(text, pos, end)
+        token_end = end if space is None else space.start()
+        return token_end, text[pos:token_end]
+
+    def quoted(self, start: int, end: int) -> tuple[str, int] | None:
+        """Read the value quoted at ``start``; return it and where it ends.
+
+        Return ``None`` for a single quote that nothing closes before ``end``.
+        """
+        text = self._text
+        if text[start] == '"':
+            close = text.find('"', start + 1, end)
+            if close == -1:
+                return text[start + 1 : end], end
+            return text[start + 1 : close], close + 1
+        index = bisect_right(self._closers, start)
+        close = self._closers[index] if index < len(self._closers) else end
+        if close >= end:
+            if end - 1 <= start or text[end - 1] != "'":
+                return None
+            close = end - 1
+        index = bisect_right(self._openers, start)
+        if index < len(self._openers) and self._openers[index] < close:
+            return None
+        return text[start + 1 : close], close + 1
+
+
 class _TagScanner:
     """Find the tags of one text, scanning each stretch of it a bounded number of times.
 
@@ -234,12 +313,14 @@ class _TagScanner:
     attribute ends, so the work stays linear however many tags are left open.
     """
 
-    __slots__ = ("_closers", "_dead", "_text")
+    __slots__ = ("_attrs", "_closers", "_dead", "_pairless", "_text")
 
     def __init__(self, text: str) -> None:
         self._text = text
         self._closers = [m.start() for m in _CLOSER_RE.finditer(text)]
         self._dead: set[int] = set()
+        self._attrs: AttrReader | None = None
+        self._pairless: dict[int, int] = {}
 
     def search(self, pos: int) -> _TagMatch | None:
         """Find the first tag that starts at or after ``pos``, or return ``None``."""
@@ -250,18 +331,53 @@ class _TagScanner:
         return None
 
     def match(self, pos: int) -> _TagMatch | None:
-        """Match the tag that starts at ``pos``, or return ``None``."""
+        """Match the tag that starts at ``pos``, or return ``None``.
+
+        An attribute after a space must hold a named pair that
+        ``parse_attrs`` reads, as in ``[img alt=x]``. Without one, as in
+        ``[MP3 / 320]`` or ``[MP3 "x y=z"]``, the brackets are text, as
+        Gazelle and most forums read them.
+        """
         head = _TAG_HEAD_RE.match(self._text, pos)
         if head is None:
             return None
         closing = head.group("close") is not None
         name = head.group("name")
-        if head.group("separator") is None:
+        separator = head.group("separator")
+        if separator is None:
             return _TagMatch(pos, head.end(), closing, name, None)
         end = self._attr_end(head.end())
         if end is None:
             return None
+        if separator == " " and not self._holds_named_pair(head.end(), end):
+            return None
         return _TagMatch(pos, end + 1, closing, name, self._text[head.end() : end])
+
+    def _holds_named_pair(self, start: int, end: int) -> bool:
+        """Say whether the attribute from ``start`` to ``end`` holds a named pair.
+
+        Each token that starts a pairless stretch is remembered with the end
+        of its attribute. A later attribute that reaches the same token and
+        ends no later stops there: its tokens from that one on are the same,
+        but for a single quote that the earlier end left open or closed, so
+        the answer never accepts a pair that ``parse_attrs`` would not read.
+        The attributes that reach a token end no later than the earlier
+        ones, as each starts inside them, so every token is read once, and
+        ``[a "[b x" "[b x" ...]`` costs no more than its length.
+        """
+        if self._attrs is None:
+            self._attrs = AttrReader(self._text)
+        attrs = self._attrs
+        read: list[int] = []
+        pos = attrs.skip_space(start, end)
+        while pos < end and self._pairless.get(pos, -1) < end:
+            token_end, token = attrs.token(pos, end)
+            if _NAMED_PAIR_START_RE.match(token):
+                return True
+            read.append(pos)
+            pos = attrs.skip_space(token_end, end)
+        self._pairless.update(dict.fromkeys(read, end))
+        return False
 
     def _attr_end(self, pos: int) -> int | None:
         """Return the position of the ``]`` that ends the attribute from ``pos``.

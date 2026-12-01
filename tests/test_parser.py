@@ -92,8 +92,57 @@ class TestTokenizer:
             ),
             pytest.param(
                 "[/tag extra]",
-                [Token(TokenKind.LITERAL, "[/tag extra]", None, 0)],
+                [Token(TokenKind.TEXT, "[/tag extra]", None, 0)],
                 id="close-with-space-attribute-is-text",
+            ),
+            pytest.param(
+                "[/tag a=b]",
+                [Token(TokenKind.LITERAL, "[/tag a=b]", None, 0)],
+                id="close-with-named-pair-is-text",
+            ),
+            pytest.param(
+                "[MP3 / 320]",
+                [Token(TokenKind.TEXT, "[MP3 / 320]", None, 0)],
+                id="space-without-named-pair-is-text",
+            ),
+            pytest.param(
+                "[FLAC / Lossless / Log (100%)] x",
+                [Token(TokenKind.TEXT, "[FLAC / Lossless / Log (100%)] x", None, 0)],
+                id="release-label-is-text",
+            ),
+            pytest.param(
+                "[url https://e.com/?a=b]",
+                [Token(TokenKind.TEXT, "[url https://e.com/?a=b]", None, 0)],
+                id="equals-not-after-a-space-is-not-a-pair",
+            ),
+            pytest.param(
+                "[img x alt=y]",
+                [Token(TokenKind.OPEN, "img", "x alt=y", 0)],
+                id="positional-value-with-a-named-pair",
+            ),
+            pytest.param(
+                '[MP3 "x y=z"] after',
+                [Token(TokenKind.TEXT, '[MP3 "x y=z"] after', None, 0)],
+                id="pair-inside-double-quotes-is-not-a-pair",
+            ),
+            pytest.param(
+                "[MP3 'x y=z'] after",
+                [Token(TokenKind.TEXT, "[MP3 'x y=z'] after", None, 0)],
+                id="pair-inside-single-quotes-is-not-a-pair",
+            ),
+            pytest.param(
+                '[img "a b" alt=y]',
+                [Token(TokenKind.OPEN, "img", '"a b" alt=y', 0)],
+                id="quoted-positional-value-with-a-named-pair",
+            ),
+            pytest.param(
+                '[x "a [b c=d] e"]',
+                [
+                    Token(TokenKind.TEXT, '[x "a ', None, 0),
+                    Token(TokenKind.OPEN, "b", "c=d", 6),
+                    Token(TokenKind.TEXT, ' e"]', None, 13),
+                ],
+                id="tag-inside-a-rejected-quoted-value",
             ),
             pytest.param(
                 "hello [b]world[/b]!",
@@ -210,6 +259,36 @@ def _unclosed_openers_with_pairs(n: int) -> str:
     return "[b=[]" * n
 
 
+def _nested_space_heads(n: int) -> str:
+    """Build ``n`` pairs of nested tags after a space, all closed at the end."""
+    return "[a [b " * n + "]" * n
+
+
+def _space_heads_then_bracket(n: int) -> str:
+    """Build ``n`` tags after a space with a value, and one ``]`` at the end."""
+    return "[a x " * n + "]"
+
+
+def _space_heads_with_values(n: int) -> str:
+    """Build ``n`` quote tags after a space with three values, and one ``]``."""
+    return "[quote x y z " * n + "]"
+
+
+def _quoted_space_heads(n: int) -> str:
+    """Build ``n`` tags after a space inside quoted values, all closed at the end."""
+    return "[a " + '"[h x" ' * n + "]" * (n + 1)
+
+
+def _space_heads_in_quotes(n: int) -> str:
+    """Build ``n`` tags after a space, each opening a quote, all closed at the end."""
+    return '[a "x ' * n + "]" * n
+
+
+def _release_labels(n: int) -> str:
+    """Build ``n`` bracketed labels such as ``[MP3 / 320]``."""
+    return "[MP3 / 320] " * n
+
+
 def _unclosed_openers_then_long_text(n: int) -> str:
     """Build ``n`` opening tags that never close, then ``100 * n`` characters."""
     return "[b=[" * n + "a" * (100 * n)
@@ -241,6 +320,18 @@ class TestTokenizerStaysLinear:
                 8_000,
                 id="openers-and-long-text",
             ),
+            pytest.param(_nested_space_heads, 4_000, 32_000, id="nested-space-heads"),
+            pytest.param(
+                _space_heads_then_bracket, 4_000, 32_000, id="space-heads-one-bracket"
+            ),
+            pytest.param(
+                _space_heads_with_values, 4_000, 32_000, id="space-heads-with-values"
+            ),
+            pytest.param(_quoted_space_heads, 4_000, 32_000, id="quoted-space-heads"),
+            pytest.param(
+                _space_heads_in_quotes, 4_000, 32_000, id="space-heads-in-quotes"
+            ),
+            pytest.param(_release_labels, 4_000, 32_000, id="release-labels"),
         ],
     )
     def test_time_grows_linearly(

@@ -159,6 +159,12 @@ class TestValidate:
         """Treat a profile's ``[*]`` items as self-closing when validating."""
         assert BBCode(profile=profile).validate(text) == []
 
+    @pytest.mark.parametrize("profile", ["gazelle", "common"])
+    def test_bracketed_label_is_not_an_unclosed_tag(self, profile: str) -> None:
+        """Report nothing for a label such as ``[MP3 / 320]``, which is text."""
+        text = "Album [MP3 / 320] done\nnext [b]line[/b]"
+        assert BBCode(profile=profile).validate(text) == []
+
 
 class TestFix:
     """Fix unclosed tags and keep everything else as written."""
