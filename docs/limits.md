@@ -4,7 +4,7 @@
 
 ## Nesting depth
 
-bbcodex parses tags nested up to 100 levels deep, `MAX_NESTING_DEPTH` in `bbcodex.parser`. The cap bounds the work and the output that deep nesting can cause.
+bbcodex parses tags nested up to 100 levels deep. The cap bounds the work and the output that deep nesting can cause.
 
 - `convert` writes an opening tag nested deeper, and the closing tag that matches it, as text. `unknown_tags` does not apply to them.
 - `validate` reports the first tag past the cap, and again only after the nesting has dropped below it.
@@ -12,7 +12,7 @@ bbcodex parses tags nested up to 100 levels deep, `MAX_NESTING_DEPTH` in `bbcode
 
 ## Output size
 
-The limit on the output of `convert` is the larger of two numbers: `max_output_ratio` times the input's length, and `MIN_OUTPUT_LIMIT`, 1,000,000 characters. With the default ratio of 250, a 10,000-character input may give up to 2,500,000 characters. A 100-character input may give up to 1,000,000. It checks the limit while the tags render, before each tag builds its output, so input that would pass the limit fails early with `OutputTooLargeError`. [`SECURITY.md`](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says what the limit does and doesn't bound.
+The limit on the output of `convert` is the larger of two numbers: `max_output_ratio` times the input's length, and 1,000,000 characters. With the default ratio of 250, a 10,000-character input may give up to 2,500,000 characters. A 100-character input may give up to 1,000,000. It checks the limit while the tags render, before each tag builds its output, so input that would pass the limit fails early with `OutputTooLargeError`. [`SECURITY.md`](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says what the limit does and doesn't bound.
 
 ## Regex tags in `validate` and `fix`
 

@@ -538,6 +538,8 @@ def fix(
             )
         else:
             _succeed("No issues found")
+        if remaining_count > 0:
+            raise SystemExit(1)
 
 
 def _listing_label(name: str, default: str) -> str:

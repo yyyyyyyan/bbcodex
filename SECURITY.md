@@ -86,7 +86,7 @@ Treat profile files as trusted configuration, as you would treat code. Treat the
 
 Report a vulnerability privately with the "Report a vulnerability" button on the [Security tab](https://github.com/yyyyyyyan/bbcodex/security/advisories/new) of the repository. Don't open a public issue for it. Send these details:
 
-- The bbcodex version, from `bbcodex --version`.
+- The bbcodex version, from `bbcodex --version`, or from `python -c "import bbcodex; print(bbcodex.__version__)"` when only the library is installed.
 - The profile and the preset.
 - The input that shows the problem, and the output or the failure that it causes.
 

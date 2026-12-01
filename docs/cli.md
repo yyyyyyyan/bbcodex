@@ -135,6 +135,8 @@ bbcodex fix [FILE] [OPTIONS]
 
 `--inplace` and `--output` can't be used together, and `--inplace` needs a `FILE` argument.
 
+`fix` writes the fixed text and prints a summary. It exits with code 1 when issues remain that it can't fix, and with code 0 when none do.
+
 ### Examples
 
 Fix a file and write the result to stdout:

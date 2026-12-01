@@ -490,34 +490,46 @@ class TestFix:
         assert dst.read_text(encoding="utf-8") == "[b]unclosed[/b]"
 
     @pytest.mark.parametrize(
-        ("text", "status", "fixed"),
+        ("text", "exit_code", "status", "fixed"),
         [
             pytest.param(
                 "[b]unclosed",
+                0,
                 "\u2713 Fixed 1 issue\n",
                 "[b]unclosed[/b]",
                 id="unclosed",
             ),
             pytest.param(
                 "[list]\n[*]a\n[/list]\n[b]x",
+                0,
                 "\u2713 Fixed 1 issue\n",
                 "[list]\n[*]a\n[/list]\n[b]x[/b]",
                 id="list-kept",
             ),
             pytest.param(
                 "a[/b]",
+                1,
                 "1 issue found (not auto-fixable)\n",
                 "a[/b]",
                 id="only-an-orphan",
             ),
+            pytest.param(
+                "[b]a[/i]",
+                1,
+                "Fixed 1 issue (1 issue remaining)\n",
+                "[b]a[/i][/b]",
+                id="partly-fixed",
+            ),
         ],
     )
-    def test_inplace(self, tmp_path: Path, text: str, status: str, fixed: str) -> None:
-        """Fix a file in place with ``--inplace``, keeping what needs no fix."""
+    def test_inplace(
+        self, tmp_path: Path, text: str, exit_code: int, status: str, fixed: str
+    ) -> None:
+        """Fix a file in place, and exit 1 when an issue is left unfixed."""
         src = tmp_path / "input.txt"
         src.write_text(text, encoding="utf-8")
         result = runner.invoke(app, ["fix", str(src), "--inplace"])
-        assert (result.exit_code, result.output) == (0, status)
+        assert (result.exit_code, result.output) == (exit_code, status)
         assert src.read_text(encoding="utf-8") == fixed
 
     def test_inplace_without_file_errors(self) -> None:
@@ -980,7 +992,7 @@ class TestConfig:
             pytest.param(
                 "fix",
                 "strict",
-                (0, "1 issue found (not auto-fixable)\n[zzz]q[/zzz]"),
+                (1, "1 issue found (not auto-fixable)\n[zzz]q[/zzz]"),
                 id="fix",
             ),
             pytest.param(

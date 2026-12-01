@@ -285,21 +285,38 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | Field | Type | Description |
 |-------|------|-------------|
 | `self_closing` | bool | The tag has no closing tag, as `[hr]` has none |
-| `raw` | bool | The content is not parsed as BBCode, and regex tags leave it as written, as for `[code]`. A fence puts `{content}` on its own lines. When a template does that, the line break after the opening tag is dropped, and so is the one before the closing tag. A raw tag that is never closed holds the text up to the closing tag of a tag around it, or else to the end. An unclosed Markdown code fence does the same inside a block quote. So `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. A raw tag with a closing tag anywhere later is closed by it, even past the closing tag of the tag around it |
+| `raw` | bool | The content is not parsed as BBCode, as for `[code]`. [Raw tags](#raw-tags) says how an unclosed one ends |
 | `content_prefix` | string | A prefix for each line of the content, such as `"> "` for a block quote |
-| `distribute` | bool | Apply the template to each line of the content separately, since every line becomes its own paragraph in the output. Whitespace at the start or end of the content, or of a line, moves outside the template as one space. `**` does not open or close next to whitespace. This holds for every `distribute` template, with or without delimiters, and not for a `raw` tag or one with `content_prefix`. A code fence and what it holds, a callout title, a block HTML tag and a rule are left as they are. A quote or list marker stays at the start of its line, so `[b]` around a quote or a code block marks up only the text |
+| `distribute` | bool | Apply the template to each line of the content separately, since every line becomes its own paragraph in the output. [Distributed tags](#distributed-tags) says what happens to whitespace |
 | `skip_blank` | bool | Render the content alone, without the template, when it is empty or only whitespace. Bold, italic, underline, strikethrough, subscript, superscript and highlight set it in every built-in preset, so `[b][/b]` renders nothing, not `****`, which is a thematic break |
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
 | `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
-| `item_of` | string | The tag that holds this one as an item, as `list` holds `*`. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. |
-| An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |  |  |
+| `item_of` | string | The tag that holds this one as an item, as `list` holds `*`. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
 | `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
-| `template_item` | string | The template of each item directly inside this tag, as `"- {content}"` renders the `[*]` items of a list. `{n}` is the item's number among them, from 1. The lines of an item after its first are indented to the column where `{content}` starts, so a nested list or a code block stays in the item. The tag starts on a line of its own, the whitespace between its items is dropped, and each item starts a line. An item elsewhere uses its own template, indented the same way. The item's template takes every placeholder, and `{attr}` and `{text}` there are the item's own. An item with no content renders nothing |
+| `template_item` | string | The template of each item directly inside this tag, as `"- {content}"` renders the `[*]` items of a list. [Item templates](#item-templates) says how items are numbered and indented |
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The value is matched as written, without its edge whitespace, so `a` and `A` are two variants. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
 In role mode, only `self_closing`, `raw`, `item_of`, `line_item` and `attr_pattern` apply. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern`.
+
+#### Raw tags
+
+Regex tags leave the content of a `raw` tag as written. A fence puts `{content}` on its own lines. When a template does that, the line break after the opening tag is dropped, and so is the one before the closing tag.
+
+A `raw` tag that is never closed holds the text up to the closing tag of a tag around it, or else to the end. An unclosed Markdown code fence does the same inside a block quote. So `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. A raw tag with a closing tag anywhere later is closed by it, even past the closing tag of the tag around it.
+
+#### Distributed tags
+
+Whitespace at the start or end of the content, or of a line, moves outside the template as one space. `**` does not open or close next to whitespace. This holds for every `distribute` template, with or without delimiters, and not for a `raw` tag or one with `content_prefix`.
+
+A code fence and what it holds, a callout title, a block HTML tag and a rule are left as they are. A quote or list marker stays at the start of its line, so `[b]` around a quote or a code block marks up only the text.
+
+#### Item templates
+
+`{n}` is the item's number among the items directly inside the tag, from 1. The lines of an item after its first are indented to the column where `{content}` starts, so a nested list or a code block stays in the item. The tag starts on a line of its own, the whitespace between its items is dropped, and each item starts a line.
+
+An item elsewhere uses its own template, indented the same way. The item's template takes every placeholder, and `{attr}` and `{text}` there are the item's own. An item with no content renders nothing.
 
 #### Pick a part of the attribute
 
@@ -397,7 +414,7 @@ A regex tag runs on the whole input with Python's `re` module, before parsing, a
 
 A body that runs lazily to a closing tag, as in `\[title\]\s*([\s\S]*?)\[/title\]`, is quadratic when the closing tag is missing. From every opening tag, `re` scans to the end of the text before it gives up, so doubling the input quadruples the time. Two changes make such a pattern linear:
 
-1. Stop the body at the next opening tag of the same pattern: `((?:(?!\[title\]).)*?)`. A tag of the same name inside it is then left as text, which the old pattern did not convert either: it ended the outer tag at the inner closing tag.
+1. Stop the body at the next opening tag of the same pattern: `((?:(?!\[title\]).)*?)`. A tag of the same name inside it is then left as text.
 2. Make each whitespace run possessive, with `\s*+` or `\s++`. A possessive run gives back no characters, so `re` doesn't scan again after each one. For the same reason, a pattern that checks `\s*$` at every position consumes each run with `\s++` instead.
 
 A quadratic `[title]` tag definition, and the one above, which has both changes:

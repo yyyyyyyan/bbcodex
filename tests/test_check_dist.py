@@ -30,6 +30,7 @@ TRACKED = {
     "CONTRIBUTING.md",
     "Makefile",
     "README.md",
+    "SECURITY.md",
     "bbcodex/__init__.py",
     "docs/index.md",
     "mkdocs.yml",
@@ -134,10 +135,11 @@ class TestCheckSdist:
         assert len(errors) == 1
         assert "root directory" in errors[0]
 
-    def test_reports_missing_tracked_file(self) -> None:
+    @pytest.mark.parametrize("missing", [TOML, "SECURITY.md"])
+    def test_reports_missing_tracked_file(self, missing: str) -> None:
         """Report a tracked, shipped file that the sdist lacks."""
-        members = [name for name in SDIST_MEMBERS if name != TOML]
-        assert check_sdist(_sdist(members), TRACKED) == [f"sdist: missing {TOML}"]
+        members = [name for name in SDIST_MEMBERS if name != missing]
+        assert check_sdist(_sdist(members), TRACKED) == [f"sdist: missing {missing}"]
 
     def test_reports_missing_pkg_info(self) -> None:
         """Report the generated ``PKG-INFO`` when it is absent."""

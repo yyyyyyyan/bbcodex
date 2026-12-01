@@ -30,6 +30,7 @@ SDIST_TOP_LEVEL = frozenset(
         "CONTRIBUTING.md",
         "PKG-INFO",
         "README.md",
+        "SECURITY.md",
         "bbcodex",
         "docs",
         "mkdocs.yml",
