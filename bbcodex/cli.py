@@ -307,11 +307,13 @@ def _build_converter(
     profile_dir: Path | None,
     *,
     escape: bool | None = None,
+    html_entities: bool | None = None,
 ) -> BBCode:
     """Build the converter from flags, config file and defaults, or fail with one line.
 
     ``escape`` is the flag's value; ``None`` takes the configuration file's
-    ``escape``, else ``True``.
+    ``escape``, else ``True``. ``html_entities`` is the flag's value;
+    ``None`` takes the profile's ``html_entities``.
     """
     try:
         config = _load_user_config()
@@ -324,6 +326,7 @@ def _build_converter(
             profile_dirs=dirs,
             unknown_tags=effective_unknown,
             escape=escape if escape is not None else config.escape is not False,
+            html_entities=html_entities,
         )
     except _SETUP_ERRORS as exc:
         _fail(str(exc))
@@ -434,11 +437,24 @@ def convert(
             "(default: config.toml's escape, else on).",
         ),
     ] = None,
+    html_entities: Annotated[
+        bool | None,
+        typer.Option(
+            "--html-entities/--no-html-entities",
+            help="Decode HTML entities such as &quot;, for text stored "
+            "HTML-escaped (default: the profile's html_entities).",
+        ),
+    ] = None,
     encoding: _EncodingOption = _DEFAULT_ENCODING,
 ) -> None:
     """Convert BBCode to Markdown."""
     converter = _build_converter(
-        profile, preset, unknown_tags, profile_dir, escape=escape
+        profile,
+        preset,
+        unknown_tags,
+        profile_dir,
+        escape=escape,
+        html_entities=html_entities,
     )
     text, _ = _read_input(file, encoding)
     try:

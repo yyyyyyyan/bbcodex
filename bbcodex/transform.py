@@ -14,11 +14,14 @@ from typing import cast, get_args, Literal, TYPE_CHECKING
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.emit import close_tag, open_tag
 from bbcodex.escape import (
+    decode_html_entities,
+    decode_url_entities,
     EDGE_WHITESPACE,
     encode,
     encode_regex_url,
     encode_url,
     encoded_length,
+    escape_entity_ampersands,
     escape_markdown,
     escape_marked_html,
     escape_marked_line,
@@ -773,17 +776,27 @@ def _unquote_attr(value: str) -> str:
     return value
 
 
+_UrlPlace = Literal["destination", "autolink", "text"]
+
+
+def _encode_group_url(run: str, place: _UrlPlace) -> str:
+    """Encode a regex tag's URL for its place, as ``_fill_groups`` does by default."""
+    encoded = encode_regex_url(run)
+    return escape_entity_ampersands(encoded) if place == "destination" else encoded
+
+
 def _fill_groups(
     tmpl: str,
     texts: Sequence[str],
     wrap: Callable[[str], str] = str,
-    encode_url: Callable[[str], str] = encode_regex_url,
+    encode_url: Callable[[str, _UrlPlace], str] = _encode_group_url,
 ) -> str:
     """Fill numbered placeholders in one pass, so group text stays as captured.
 
     Adjacent ``{N|url}`` placeholders make one URL, so their groups are
     encoded together, by ``encode_url``, and a scheme split across them is
-    still found.
+    still found. ``encode_url`` is told where the URL lands: in a link
+    destination or an HTML attribute, in an autolink, or in text.
     ``wrap`` is applied to what the template writes: its literal text and
     the encoded URLs in a link target, but not a plain group. An encoded
     URL elsewhere is text, which Markdown reads, so it is not wrapped.
@@ -800,35 +813,38 @@ def _fill_groups(
         if m.group(1) is not None:
             out.append(group(m))
         else:
-            run = _GROUP_PLACEHOLDER_RE.finditer(m.group())
-            url = encode_url("".join(group(p) for p in run))
-            out.append(wrap(url) if _in_link_target(tmpl[: m.start()]) else url)
+            run = "".join(map(group, _GROUP_PLACEHOLDER_RE.finditer(m.group())))
+            place = _url_place(tmpl[: m.start()])
+            encoded = encode_url(run, place)
+            out.append(encoded if place == "text" else wrap(encoded))
         pos = m.end()
     out.append(wrap(tmpl[pos:]))
     return "".join(out)
 
 
-def _in_link_target(before: str) -> bool:
-    """Tell whether a URL that follows ``before`` is a link target, not text.
+def _url_place(before: str) -> _UrlPlace:
+    """Tell where a URL that follows ``before`` lands.
 
-    It is one in a Markdown link's destination, in an autolink, and in the
-    value of an HTML attribute.
+    It is a link target in a Markdown link's destination, in an autolink,
+    and in the value of an HTML attribute. Anywhere else it is text.
     """
     start = len(before)
     while start and before[start - 1] not in _URL_STOPS:
         start -= 1
     opener = before[:start]
-    if opener.endswith(("](", "<")):
-        return True
+    if opener.endswith("<"):
+        return "autolink"
+    if opener.endswith("]("):
+        return "destination"
     quoted = opener.endswith(('"', "'")) and opener[:-1].rstrip(" \t").endswith("=")
     in_tag = opener.rfind("<") > opener.rfind(">")
-    return in_tag and (quoted or "=" in before[start:])
+    return "destination" if in_tag and (quoted or "=" in before[start:]) else "text"
 
 
 def _build_replacer(
     tmpl: str,
     wrap: Callable[[str], str],
-    encode_url: Callable[[str], str],
+    encode_url: Callable[[str, _UrlPlace], str],
     rewrite: Callable[[str], str] = str,
 ) -> Callable[[re.Match[str]], str]:
     """Build a replacement function for regex substitution.
@@ -836,7 +852,8 @@ def _build_replacer(
     :param tmpl: Template string with ``{1}``, ``{2}``, etc. placeholders.
     :param wrap: Applied to the text the template writes, as in
         ``_fill_groups``.
-    :param encode_url: Encodes the text of each ``{N|url}`` run.
+    :param encode_url: Encodes the text of each ``{N|url}`` run for its
+        place, as in ``_fill_groups``.
     :param rewrite: Applied to each captured group that took part in the
         match, before it fills the template.
     :returns: A function suitable for ``re.sub``.
@@ -865,6 +882,7 @@ def apply_regex_tags(
     *,
     protect_output: bool = False,
     written: list[tuple[int, int]] | None = None,
+    html_entities: bool = False,
 ) -> str:
     """Apply all regex-mode tag substitutions to raw text.
 
@@ -875,7 +893,9 @@ def apply_regex_tags(
     The content of raw tags (``raw = true``) is hidden from the passes:
     it is swapped for placeholders first and restored afterwards, so it
     reaches the output as written. A ``{N|url}`` group that holds raw
-    content is encoded with that content in place.
+    content is encoded with that content in place. An ``&`` that starts an
+    entity in a URL that lands in a link destination is written as ``&amp;``,
+    so that Markdown links to the URL as written.
 
     :param text: The raw BBCode source text.
     :param tags: Tag definitions (only regex-mode tags are applied).
@@ -885,6 +905,14 @@ def apply_regex_tags(
     :param written: When given, it is filled in place with the start and
         end of each stretch of the result that a replacement wrote, in
         order, so that the parser can tell that text from the post's own.
+    :param html_entities: Whether the text holds HTML entities, which
+        ``transform`` decodes in text and attribute values. The groups of a
+        ``{N|url}`` run are decoded here instead, with
+        ``bbcodex.escape.decode_url_entities``, before the URL is checked and
+        encoded. A run in a link target is protected, so it is not decoded
+        again. In text, each ``&`` of the URL is written as ``&amp;``, so the
+        later decoding gives it back. Other groups stay as written, so an
+        entity is never syntax here. Use it with ``protect_output``.
     :returns: The text after all regex substitutions.
     """
     regex_defs = _regex_defs(tags)
@@ -904,16 +932,7 @@ def apply_regex_tags(
         )
 
     unmask = partial(_saved_content, saved)
-
-    def restore(masked: str) -> str:
-        return _SLOT_RE.sub(unmask, masked)
-
-    def encode_url(run: str) -> str:
-        if not saved or _SLOT not in run:
-            return encode_regex_url(run)
-        saved.append(encode_regex_url(restore(run)))
-        return f"{_SLOT}{len(saved) - 1}{_SLOT}"
-
+    encode_url = _group_url_encoder(saved, html_entities=html_entities)
     wrap = protect if protect_output else str
     substitute = _substituter(written)
     present: dict[str, bool] = {}
@@ -938,6 +957,33 @@ def apply_regex_tags(
             present.clear()
 
     return substitute(_SLOT_RE, unmask, text)[0] if saved else text
+
+
+def _group_url_encoder(
+    saved: list[str], *, html_entities: bool
+) -> Callable[[str, _UrlPlace], str]:
+    """Return the encoder of ``apply_regex_tags`` for a ``{N|url}`` run.
+
+    A run that holds raw content is encoded with the content in place, and
+    saved as raw content too, so that no later pass reads it. With
+    ``html_entities``, the URL is decoded after the content is put back, so
+    an entity can't make a placeholder, and before it is checked.
+    """
+
+    def encode_url(run: str, place: _UrlPlace) -> str:
+        holds_slot = bool(saved) and _SLOT in run
+        url = _SLOT_RE.sub(partial(_saved_content, saved), run) if holds_slot else run
+        if html_entities:
+            url = decode_url_entities(url)
+        encoded = _encode_group_url(url, place)
+        if html_entities and place == "text":
+            encoded = encoded.replace("&", "&amp;")
+        if not holds_slot:
+            return encoded
+        saved.append(encoded)
+        return f"{_SLOT}{len(saved) - 1}{_SLOT}"
+
+    return encode_url
 
 
 def _saved_content(saved: list[str], slot: re.Match[str]) -> str:
@@ -1262,6 +1308,7 @@ def transform(
     max_output: int | None = None,
     syntax: frozenset[str] = frozenset(),
     escape: bool = False,
+    html_entities: bool = False,
 ) -> str:
     """Transform an AST into Markdown text.
 
@@ -1283,9 +1330,20 @@ def transform(
         attribute values must not form.
     :param escape: Escape plain text so that Markdown shows it as written.
         Text that ``apply_regex_tags`` protected is left as it is.
+    :param html_entities: Decode the HTML entities of plain text, raw
+        content included, and of each attribute value once it is read from
+        the attribute, with ``bbcodex.escape.decode_html_entities``. A
+        decoded character is text: it never opens a tag or ends a value.
+        Text that ``apply_regex_tags`` protected is not decoded.
     :returns: The rendered Markdown text.
     """
-    walk = _Walk(tags, _OutputBudget(max_output), syntax, escape=escape)
+    walk = _Walk(
+        tags,
+        _OutputBudget(max_output),
+        syntax,
+        escape=escape,
+        decode=html_entities,
+    )
     budget = walk.budget
     stack = [_Frame(_Children(tuple(nodes)), [], [], None)]
     while True:
@@ -1337,6 +1395,8 @@ class _Walk:
     :param syntax: The flavor extensions that text and attribute values
         must not form.
     :param escape: Whether plain text is marked, then escaped where it lands.
+    :param decode: Whether the HTML entities of plain text and attribute
+        values are decoded.
     :param protected: Whether the walk is inside Markdown that a regex tag
         wrote. A BBCode tag in that Markdown splits it across text nodes,
         which the walk reads in order.
@@ -1346,30 +1406,53 @@ class _Walk:
     budget: _OutputBudget
     syntax: frozenset[str]
     escape: bool
+    decode: bool = False
     protected: bool = False
 
     def enter(self, node: TagNode) -> TagNode:
         """Drop the markers that a regex tag left in a tag's attribute."""
-        if not self.escape or node.attr is None:
+        if not (self.escape or self.decode) or node.attr is None:
             return node
         return replace(node, attr=strip_markers(node.attr))
 
     def mark(self, text: str) -> str:
         """Mark text that the input wrote, so that it is escaped, when escaping.
 
-        Text is marked in the order of the input, so that a protected span
-        goes on into the text after a BBCode tag that splits it.
+        Text is marked, and decoded, in the order of the input, so that a
+        protected span goes on into the text after a BBCode tag that splits
+        it, and stays as the regex tag wrote it.
         """
-        if not self.escape:
+        if not (self.escape or self.decode):
             return text
-        marked = mark_text(text, protected=self.protected)
-        self.protected = protected_after(text, protected=self.protected)
-        self.budget.allow(len(marked) - len(strip_markers(text)))
+        shown = self._decoded(text)
+        protected, self.protected = (
+            self.protected,
+            protected_after(text, protected=self.protected),
+        )
+        if not self.escape:
+            return strip_markers(shown)
+        marked = mark_text(shown, protected=protected)
+        self.budget.allow(len(marked) - len(strip_markers(shown)))
         return marked
 
     def plain(self, text: str) -> str:
-        """Return a text node's text without the marks that a regex tag left."""
-        return strip_markers(text) if self.escape else text
+        """Return a text node's text without the marks that a regex tag left.
+
+        Call it before ``mark`` for the same text, which moves past it.
+        """
+        if not (self.escape or self.decode):
+            return text
+        return strip_markers(self._decoded(text))
+
+    def value(self, value: str) -> str:
+        """Decode an attribute value, read from its attribute, when decoding."""
+        return decode_html_entities(value) if self.decode else value
+
+    def _decoded(self, text: str) -> str:
+        """Decode the text outside protected spans, from where the walk stands."""
+        if not self.decode:
+            return text
+        return decode_html_entities(text, protected=self.protected)
 
     def resolve(self, template: str, content: str, *, is_inline: bool) -> str:
         """Escape content now if it lands in code, math or HTML, where Markdown isn't.
@@ -1710,9 +1793,10 @@ def _add_text(frame: _Frame, text: str, walk: _Walk) -> None:
         walk.budget.used -= 1
     frame.trailing_space.clear()
     rest, lead = frame.break_before(text)
+    plain = walk.plain(text)
     shown = lead + walk.mark(_trim_after_break(frame.parts, rest, walk.budget))
     walk.budget.add(len(shown))
-    frame.add(shown, walk.plain(text))
+    frame.add(shown, plain)
 
 
 def _trim_after_break(parts: list[str], text: str, budget: _OutputBudget) -> str:
@@ -2072,15 +2156,19 @@ def _render_template(
     attr = _pick_attr(attr, tag_def)
     budget, syntax = walk.budget, walk.syntax
     content = walk.resolve(template, content, is_inline=is_inline)
-    if _drops_link(template, text, attr):
+    if _drops_link(template, text, attr, walk.value):
         return _without_link(template, content, text, walk, is_inline=is_inline)
     if mode == "distribute":
         return _render_distributed(template, content, text, attr, walk)
     if mode == "inline":
         lengthened = _lengthen_delimiters(template, content, attr, text)
-        budget.check(_size_bound(lengthened, len(content), text, attr))
+        budget.check(
+            _size_bound(lengthened, len(content), text, attr, decode=walk.value)
+        )
         return _with_text(
-            template, _substitute(lengthened, content, text, attr, syntax), text
+            template,
+            _substitute(lengthened, content, text, attr, syntax, decode=walk.value),
+            text,
         )
 
     if tag_def.raw and "\n{content}\n" in template:
@@ -2097,9 +2185,15 @@ def _render_template(
         separator = ""
         parent.after_block[:] = [_BLOCK_NEXT]
     budget.check(
-        _size_bound(lengthened, len(content), text, attr) + len(lead) + len(separator)
+        _size_bound(lengthened, len(content), text, attr, decode=walk.value)
+        + len(lead)
+        + len(separator)
     )
-    rendered = lead + _substitute(lengthened, content, text, attr, syntax) + separator
+    rendered = (
+        lead
+        + _substitute(lengthened, content, text, attr, syntax, decode=walk.value)
+        + separator
+    )
     return _with_text(template, rendered, text)
 
 
@@ -2135,15 +2229,17 @@ def _render_item(
     content = walk.resolve(template, lead + body + trail, is_inline=False)
     lengthened = _lengthen_delimiters(template, content, attr, text)
     newline = "" if _last_char(parent.parts) in ("", "\n") else "\n"
-    affixes = _item_affixes(lengthened, text, attr, walk.syntax)
+    affixes = _item_affixes(lengthened, text, attr, walk.syntax, decode=walk.value)
     indent = " " * (len(affixes[0]) - affixes[0].rfind("\n") - 1) if affixes else ""
     walk.budget.check(
-        _size_bound(lengthened, len(content), text, attr)
+        _size_bound(lengthened, len(content), text, attr, decode=walk.value)
         + len(newline)
         + content.count("\n") * len(indent)
     )
     if affixes is None:
-        rendered = _substitute(lengthened, content, text, attr, walk.syntax)
+        rendered = _substitute(
+            lengthened, content, text, attr, walk.syntax, decode=walk.value
+        )
         return _with_text(template, newline + rendered, text)
     if indent:
         content = _LINE_START_RE.sub("\n" + indent, content)
@@ -2151,7 +2247,12 @@ def _render_item(
 
 
 def _item_affixes(
-    template: _Template, text: str, attr: str | None, syntax: frozenset[str]
+    template: _Template,
+    text: str,
+    attr: str | None,
+    syntax: frozenset[str],
+    *,
+    decode: Callable[[str], str] = str,
 ) -> tuple[str, str] | None:
     """Fill an item's template on either side of its content, or return ``None``.
 
@@ -2160,7 +2261,7 @@ def _item_affixes(
     """
     if _CONTENT_MARK in text or _CONTENT_MARK in (attr or ""):
         return None
-    filled = _substitute(template, _CONTENT_MARK, text, attr, syntax)
+    filled = _substitute(template, _CONTENT_MARK, text, attr, syntax, decode=decode)
     before, found, after = filled.partition(_CONTENT_MARK)
     return (before, after) if found and _CONTENT_MARK not in after else None
 
@@ -2199,8 +2300,13 @@ def _render_container(
     newline = "\n" if _last_char(parent.parts) not in ("", "\n") else ""
     parent.after_block[:] = [_BLOCK_NEXT]
     lengthened = _lengthen_delimiters(template, content, attr, text)
-    walk.budget.check(_size_bound(lengthened, len(content), text, attr) + len(newline))
-    rendered = _substitute(lengthened, content, text, attr, walk.syntax)
+    walk.budget.check(
+        _size_bound(lengthened, len(content), text, attr, decode=walk.value)
+        + len(newline)
+    )
+    rendered = _substitute(
+        lengthened, content, text, attr, walk.syntax, decode=walk.value
+    )
     return _with_text(template, newline + rendered, text)
 
 
@@ -2309,7 +2415,9 @@ def _ends_line(parent: _Frame) -> bool:
     return True
 
 
-def _distributed_size_bound(base: str, content: str, attr: str | None) -> int:
+def _distributed_size_bound(
+    base: str, content: str, attr: str | None, *, decode: Callable[[str], str] = str
+) -> int:
     """Bound ``_render_distributed``'s result, before it is built.
 
     Each line gets the template once. A fence or a code span in the template
@@ -2318,7 +2426,7 @@ def _distributed_size_bound(base: str, content: str, attr: str | None) -> int:
     """
     lines = content.count("\n") + 1
     parsed = _parse_template(base)
-    bound = len(content) + lines * _size_bound(parsed, 0, "", attr)
+    bound = len(content) + lines * _size_bound(parsed, 0, "", attr, decode=decode)
     if parsed.lengthens:
         bound += (base.count("`") + base.count("~")) * (len(content) + lines)
     return bound
@@ -2328,11 +2436,15 @@ def _render_distributed(
     base: str, content: str, text: str, attr: str | None, walk: _Walk
 ) -> tuple[str, str]:
     """Apply a ``distribute`` template to each line, after checking the bound."""
-    walk.budget.check(_distributed_size_bound(base, content, attr))
+    walk.budget.check(_distributed_size_bound(base, content, attr, decode=walk.value))
     if ("- " in content or ". " in content) and _LIST_ITEM_RE.search(content):
-        rendered = _distribute_across_lines(base, content, attr, walk.syntax)
+        rendered = _distribute_across_lines(
+            base, content, attr, walk.syntax, decode=walk.value
+        )
     else:
-        rendered = _distribute_across_paragraphs(base, content, attr, walk.syntax)
+        rendered = _distribute_across_paragraphs(
+            base, content, attr, walk.syntax, decode=walk.value
+        )
     return _with_text(base, rendered, text)
 
 
@@ -2386,10 +2498,15 @@ def _lengthen_code_spans(template: str, plain: str) -> str:
 
 
 def _size_bound(
-    template: _Template, content_size: int, text: str, attr: str | None
+    template: _Template,
+    content_size: int,
+    text: str,
+    attr: str | None,
+    *,
+    decode: Callable[[str], str] = str,
 ) -> int:
     """Bound a substitution's length, so the limit is checked before it is built."""
-    values = _PlaceholderValues.read(template, text, attr)
+    values = _PlaceholderValues.read(template, text, attr, decode)
 
     def size(m: re.Match[str], line: _TemplateLine) -> int:
         if m.group(1) == "content":
@@ -2462,7 +2579,12 @@ def _marks_of(text: str) -> str:
 
 
 def _hug_line(
-    template: str, line: str, attr: str | None, syntax: frozenset[str]
+    template: str,
+    line: str,
+    attr: str | None,
+    syntax: frozenset[str],
+    *,
+    decode: Callable[[str], str] = str,
 ) -> str:
     """Apply a template to one line without the line's edge spaces.
 
@@ -2471,7 +2593,7 @@ def _hug_line(
     """
     text = _line_text(line)
     lengthened = _lengthen_delimiters(template, text, attr)
-    return _substitute(lengthened, text, "", attr, syntax)
+    return _substitute(lengthened, text, "", attr, syntax, decode=decode)
 
 
 def _line_text(line: str) -> str:
@@ -2482,7 +2604,11 @@ def _line_text(line: str) -> str:
 
 
 def _line_hugger(
-    template: str, attr: str | None, syntax: frozenset[str]
+    template: str,
+    attr: str | None,
+    syntax: frozenset[str],
+    *,
+    decode: Callable[[str], str] = str,
 ) -> tuple[Callable[[str], str], bool]:
     """Return a function that applies a template to one line, and whether it shows it.
 
@@ -2492,15 +2618,21 @@ def _line_hugger(
     not a rule unless the line is one. Any other template keeps the old
     path for each line.
     """
-    affixes = _line_affixes(template, attr, syntax)
+    affixes = _line_affixes(template, attr, syntax, decode=decode)
     if affixes is None:
-        return (lambda line: _hug_line(template, line, attr, syntax)), False
+        return (
+            lambda line: _hug_line(template, line, attr, syntax, decode=decode)
+        ), False
     before, after = affixes
     return (lambda line: before + _line_text(line) + after), True
 
 
 def _line_affixes(
-    template: str, attr: str | None, syntax: frozenset[str]
+    template: str,
+    attr: str | None,
+    syntax: frozenset[str],
+    *,
+    decode: Callable[[str], str] = str,
 ) -> tuple[str, str] | None:
     """Return the text a template puts before and after a line, or ``None``.
 
@@ -2512,7 +2644,7 @@ def _line_affixes(
         return None
     if _CONTENT_MARK in template or _CONTENT_MARK in (attr or ""):
         return None
-    filled = _substitute(parsed, _CONTENT_MARK, "", attr, syntax)
+    filled = _substitute(parsed, _CONTENT_MARK, "", attr, syntax, decode=decode)
     before, _, after = filled.partition(_CONTENT_MARK)
     return None if _CONTENT_MARK in after else (before, after)
 
@@ -2550,6 +2682,8 @@ def _distribute_across_lines(
     content: str,
     attr: str | None,
     syntax: frozenset[str],
+    *,
+    decode: Callable[[str], str] = str,
 ) -> str:
     """Distribute a template across individual lines, respecting list markers.
 
@@ -2562,9 +2696,10 @@ def _distribute_across_lines(
     :param content: The raw content potentially containing list items.
     :param attr: The tag attribute value (may be ``None``).
     :param syntax: The flavor extensions that the attribute must not form.
+    :param decode: Applied to each attribute value once it is read.
     :returns: Content with the template distributed across each line.
     """
-    hug, shows_line = _line_hugger(template, attr, syntax)
+    hug, shows_line = _line_hugger(template, attr, syntax, decode=decode)
     result: list[str] = []
     for is_code, run in _split_code(content):
         if is_code:
@@ -2580,6 +2715,8 @@ def _distribute_across_paragraphs(
     content: str,
     attr: str | None,
     syntax: frozenset[str],
+    *,
+    decode: Callable[[str], str] = str,
 ) -> str:
     """Apply a template to every line of content, keeping block boundaries.
 
@@ -2594,9 +2731,10 @@ def _distribute_across_paragraphs(
     :param content: The rendered content of the tag.
     :param attr: The tag attribute value (may be ``None``).
     :param syntax: The flavor extensions that the attribute must not form.
+    :param decode: Applied to each attribute value once it is read.
     :returns: Content with the template applied to each line.
     """
-    hug, shows_line = _line_hugger(template, attr, syntax)
+    hug, shows_line = _line_hugger(template, attr, syntax, decode=decode)
     blocks: list[tuple[bool, str]] = []
     for is_code, run in _split_code(content):
         if is_code:
@@ -2672,6 +2810,8 @@ def _substitute(
     text: str,
     attr: str | None,
     syntax: frozenset[str],
+    *,
+    decode: Callable[[str], str] = str,
 ) -> str:
     """Substitute placeholders in a template string in one pass.
 
@@ -2686,23 +2826,48 @@ def _substitute(
     :param attr: The raw attribute string (or ``None``).
     :param syntax: The flavor extensions that unfiltered values must not
         form.
+    :param decode: Applied to each attribute value once it is read.
     :returns: The template with placeholders replaced.
     """
-    values = _PlaceholderValues.read(template, text, attr)
+    values = _PlaceholderValues.read(template, text, attr, decode)
 
-    def fill(m: re.Match[str], line: _TemplateLine) -> str:
+    def fill(m: re.Match[str], line: _TemplateLine, offset: int) -> str:
         if m.group(1) == "content":
             return content
         if line.fence is not None:
             return _info_string(values.of(m), line.fence)
         value = values.placed(m, line.text)
         line_start = _starts_line(line.text, m.start())
-        return encode(value, line.filter_of(m), line_start=line_start, syntax=syntax)
+        how = line.filter_of(m)
+        encoded = encode(value, how, line_start=line_start, syntax=syntax)
+        if how in URL_FILTERS and _reads_entities(template, line, m, offset):
+            return escape_entity_ampersands(encoded)
+        return encoded
 
-    return "\n".join(
-        _TEMPLATE_PLACEHOLDER_RE.sub(lambda m, line=line: fill(m, line), line.text)
-        for line in template.lines
-    )
+    filled: list[str] = []
+    offset = 0
+    for line in template.lines:
+        filled.append(
+            _TEMPLATE_PLACEHOLDER_RE.sub(
+                lambda m, line=line, offset=offset: fill(m, line, offset), line.text
+            )
+        )
+        offset += len(line.text) + 1
+    return "\n".join(filled)
+
+
+def _reads_entities(
+    template: _Template, line: _TemplateLine, m: re.Match[str], offset: int
+) -> bool:
+    """Tell whether Markdown decodes entity references where a placeholder lands.
+
+    It does in text, in a link destination and in an HTML attribute, but
+    not in an autolink, a code span or a code block. ``offset`` is where
+    the placeholder's line starts in the template.
+    """
+    if line.in_code or offset + m.start() in template.autolinked:
+        return False
+    return not _in_code_span(line.text, m.start())
 
 
 @dataclass(frozen=True, slots=True)
@@ -2787,6 +2952,8 @@ class _Template:
     :param attr_keys: The keys that its ``{attr…}`` placeholders read; ``None``
         stands for the whole attribute, as in ``{attr}``.
     :param url_runs: The runs of URL-filtered placeholders that start a URL.
+    :param autolinked: Where each placeholder of a run that fills an autolink
+        starts in the template.
     :param content_in_code: Whether ``{content}`` lands in code.
     :param math_block: Whether it holds a ``$$`` block around ``{content}``.
     :param content_in_html: Whether ``{content}`` follows an HTML block tag.
@@ -2801,6 +2968,7 @@ class _Template:
     attr_outside_fences: bool
     attr_keys: frozenset[str | None]
     url_runs: tuple[_UrlRun, ...]
+    autolinked: frozenset[int]
     content_in_code: bool
     math_block: bool
     content_in_html: bool
@@ -2831,6 +2999,14 @@ def _build_template(template: str) -> _Template:
             runs.append([m])
     before = template.split(CONTENT_PLACEHOLDER, 1)[0]
     code_span = bool(_CODE_SPAN_RE.search(template))
+    url_runs = tuple(
+        _UrlRun(
+            tuple(run),
+            image=all(m.group(3) == "image" for m in run),
+            autolink=_forms_autolink(template, lines, run[0].start(), run[-1].end()),
+        )
+        for run in runs
+    )
     return _Template(
         text=template,
         lines=lines,
@@ -2845,15 +3021,9 @@ def _build_template(template: str) -> _Template:
         attr_keys=frozenset(
             m.group(2) for m in placeholders if m.group(1).startswith("attr")
         ),
-        url_runs=tuple(
-            _UrlRun(
-                tuple(run),
-                image=all(m.group(3) == "image" for m in run),
-                autolink=_forms_autolink(
-                    template, lines, run[0].start(), run[-1].end()
-                ),
-            )
-            for run in runs
+        url_runs=url_runs,
+        autolinked=frozenset(
+            m.start() for run in url_runs if run.autolink for m in run.placeholders
         ),
         content_in_code=code_span
         or any(line.in_code and CONTENT_PLACEHOLDER in line.text for line in lines),
@@ -2870,27 +3040,35 @@ class _PlaceholderValues:
     :param attr: The attribute, without the quotes that wrap it whole, or
         ``""`` when there is none.
     :param parsed: The attribute's key-value pairs.
+    :param decode: Applied to each attribute value once it is read, so that
+        a decoded quote or ``|`` is part of the value, not its end.
     """
 
     text: str
     attr: str
     parsed: dict[str, str]
+    decode: Callable[[str], str] = str
 
     @classmethod
     def read(
-        cls, template: _Template, text: str, attr: str | None
+        cls,
+        template: _Template,
+        text: str,
+        attr: str | None,
+        decode: Callable[[str], str] = str,
     ) -> _PlaceholderValues:
         """Read the values, parsing the attribute only if the template has keys."""
         parsed = parse_attrs(attr) if template.keyed and attr is not None else {}
-        return cls(text, _unquote_attr(attr) if attr is not None else "", parsed)
+        unquoted = _unquote_attr(attr) if attr is not None else ""
+        return cls(text, unquoted, parsed, decode)
 
     def of(self, m: re.Match[str]) -> str:
         """Return the one-line value of a ``{text}`` or ``{attr…}`` placeholder."""
         if m.group(1) == "text":
             return _single_line(self.text)
         if m.group(2) is None:
-            return _single_line(self.attr)
-        return _single_line(self.parsed.get(m.group(2), ""))
+            return _single_line(self.decode(self.attr))
+        return _single_line(self.decode(self.parsed.get(m.group(2), "")))
 
     def placed(self, m: re.Match[str], line: str) -> str:
         """Return ``of(m)`` as the placeholder at ``m`` in ``line`` will use it.
@@ -2943,7 +3121,9 @@ def _starts_line(line: str, position: int) -> bool:
     return is_line_start(_TEMPLATE_PLACEHOLDER_RE.sub("", line[:position]))
 
 
-def _drops_link(template: str, text: str, attr: str | None) -> bool:
+def _drops_link(
+    template: str, text: str, attr: str | None, decode: Callable[[str], str] = str
+) -> bool:
     """Tell whether a tag must render without its link.
 
     That is when a URL that starts with ``url`` or ``image`` values is
@@ -2957,7 +3137,7 @@ def _drops_link(template: str, text: str, attr: str | None) -> bool:
     parsed = _parse_template(template)
     if not parsed.url_runs:
         return False
-    values = _PlaceholderValues.read(parsed, text, attr)
+    values = _PlaceholderValues.read(parsed, text, attr, decode)
     for run in parsed.url_runs:
         url = "".join(values.placed(m, parsed.text) for m in run.placeholders)
         if is_unsafe_url(url, image=run.image):

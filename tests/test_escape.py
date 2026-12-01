@@ -17,10 +17,13 @@ from mdit_py_plugins.gfm import gfm_plugin
 
 from bbcodex import BBCode
 from bbcodex.escape import (
+    decode_html_entities,
+    decode_url_entities,
     encode,
     encode_regex_url,
     encode_url,
     encoded_length,
+    escape_entity_ampersands,
     escape_markdown,
     escape_marked_html,
     escape_marked_line,
@@ -31,6 +34,7 @@ from bbcodex.escape import (
     math_length_bound,
     needs_escape,
     PLACEHOLDER_FILTERS,
+    protect,
     PROTECT_CLOSE,
     PROTECT_OPEN,
     protected_after,
@@ -63,6 +67,72 @@ def _corpus(alphabet: str, seed: int) -> list[str]:
             "".join(alphabet[b % len(alphabet)] for b in digest[1 : 1 + length])
         )
     return corpus
+
+
+class TestDecodeHtmlEntities:
+    """Decode the HTML entities that a Gazelle site shows as characters."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("It&#39;s &quot;q&quot;", 'It\'s "q"', id="named-and-decimal"),
+            pytest.param("&amp; &lt;x&gt;", "& <x>", id="markup-characters"),
+            pytest.param("&hellip; &eacute;", "\u2026 \u00e9", id="longer-names"),
+            pytest.param("&#91;b&#93;", "[b]", id="brackets"),
+            pytest.param("&#x41;", "&#x41;", id="hex-kept"),
+            pytest.param("&copy2024", "&copy2024", id="no-semicolon-kept"),
+            pytest.param("a & b", "a & b", id="bare-ampersand-kept"),
+            pytest.param(
+                "&#9; &#123456;", "&#9; &#123456;", id="decimal-out-of-range-kept"
+            ),
+            pytest.param("&notanentity;", "&notanentity;", id="long-name-kept"),
+            pytest.param("&zzzz;", "&zzzz;", id="unknown-name-kept"),
+            pytest.param("&#64976;x", "x", id="noncharacter-dropped"),
+            pytest.param("plain", "plain", id="no-ampersand"),
+            pytest.param("a&#13;b&#10;c", "a b c", id="line-break-is-a-space"),
+            pytest.param("a&#8232;b", "a b", id="line-separator-is-a-space"),
+            pytest.param(
+                f"{protect('&amp;')}&amp;",
+                f"{protect('&amp;')}&",
+                id="protected-text-kept",
+            ),
+        ],
+    )
+    def test_decodes(self, text: str, expected: str) -> None:
+        """Decode only short named entities and decimal ones, with a semicolon."""
+        assert decode_html_entities(text) == expected
+
+    def test_text_that_starts_protected_is_kept(self) -> None:
+        """Decode only after the protected span that the text starts in ends."""
+        text = f"&lt;a&gt;{PROTECT_CLOSE}&lt;b&gt;"
+        assert decode_html_entities(text, protected=True) == (
+            f"&lt;a&gt;{PROTECT_CLOSE}<b>"
+        )
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("a&#91;b&#93;", "a%5Bb%5D", id="brackets"),
+            pytest.param("&#57344;&#63743;", "%EE%80%80%EF%A3%BF", id="private-use"),
+            pytest.param("[::1]&amp;x", "[::1]&x", id="written-brackets-kept"),
+            pytest.param("plain", "plain", id="no-entity"),
+        ],
+    )
+    def test_decode_url_entities(self, text: str, expected: str) -> None:
+        """Percent-encode a decoded character that bbcodex reads as syntax."""
+        assert decode_url_entities(text) == expected
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            pytest.param("?a=1&amp;b=2", "?a=1&amp;amp;b=2", id="named"),
+            pytest.param("&#38;&#x26;", "&amp;#38;&amp;#x26;", id="numeric"),
+            pytest.param("?a=1&b=2", "?a=1&b=2", id="no-entity"),
+        ],
+    )
+    def test_escape_entity_ampersands(self, value: str, expected: str) -> None:
+        """Escape the ``&`` of each entity reference, and only those."""
+        assert escape_entity_ampersands(value) == expected
 
 
 class TestEncodeUrl:

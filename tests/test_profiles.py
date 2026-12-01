@@ -65,6 +65,73 @@ class TestSingleProfile:
         _write_toml(tmp_path / "top.toml", content)
         assert load_profile("top", [tmp_path]).unknown_tags == expected
 
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param(f"html_entities = true\n\n{_B_TOML}", True, id="on"),
+            pytest.param(_B_TOML, False, id="default"),
+        ],
+    )
+    def test_html_entities(
+        self, tmp_path: Path, content: str, *, expected: bool
+    ) -> None:
+        """Read ``html_entities``, and default it to ``false``."""
+        _write_toml(tmp_path / "top.toml", content)
+        assert load_profile("top", [tmp_path]).html_entities is expected
+
+    @pytest.mark.parametrize(
+        ("files", "expected"),
+        [
+            pytest.param(
+                {"base": "html_entities = true\n", "top": 'layers = ["base"]\n'},
+                True,
+                id="from-a-layer",
+            ),
+            pytest.param(
+                {
+                    "inner": "html_entities = true\n",
+                    "base": 'layers = ["inner"]\n',
+                    "top": 'layers = ["base"]\n',
+                },
+                True,
+                id="from-a-layer-of-a-layer",
+            ),
+            pytest.param(
+                {
+                    "inner": "html_entities = true\n",
+                    "base": 'layers = ["inner"]\nhtml_entities = false\n',
+                    "top": 'layers = ["base"]\n',
+                },
+                False,
+                id="layer-over-its-own-layer",
+            ),
+            pytest.param(
+                {
+                    "base": "html_entities = true\n",
+                    "top": 'layers = ["base"]\nhtml_entities = false\n',
+                },
+                False,
+                id="profile-over-its-layer",
+            ),
+            pytest.param(
+                {
+                    "first": "html_entities = true\n",
+                    "second": "html_entities = false\n",
+                    "top": 'layers = ["first", "second"]\n',
+                },
+                False,
+                id="later-layer-wins",
+            ),
+        ],
+    )
+    def test_html_entities_through_layers(
+        self, tmp_path: Path, files: dict[str, str], *, expected: bool
+    ) -> None:
+        """Take ``html_entities`` from the profile, else from its layers."""
+        for name, content in files.items():
+            _write_toml(tmp_path / f"{name}.toml", content)
+        assert load_profile("top", [tmp_path]).html_entities is expected
+
     def test_markdown_preset_only(self, tmp_path: Path) -> None:
         """Record ``markdown_preset`` as the default preset, adding no tags."""
         _write_toml(
@@ -349,6 +416,21 @@ class TestInvalidProfile:
                 TypeError,
                 "'markdown_preset' must be a string",
                 id="markdown-preset-int",
+            ),
+            pytest.param(
+                {"top": 'html_entities = "yes"\n'},
+                TypeError,
+                "'html_entities' must be a boolean, got str: 'yes'",
+                id="html-entities-string",
+            ),
+            pytest.param(
+                {
+                    "base": 'html_entities = "yes"\n',
+                    "top": 'layers = ["base"]\nhtml_entities = false\n',
+                },
+                TypeError,
+                "'html_entities' must be a boolean, got str: 'yes'",
+                id="html-entities-string-in-a-replaced-layer",
             ),
             pytest.param(
                 {
@@ -1086,6 +1168,20 @@ class TestBuiltinProfilesAndPresets:
         """Mark ``[hr]`` self-closing and the code tags raw."""
         tag_def = load_profile(name, []).tags[tag]
         assert (tag_def.self_closing, tag_def.raw) == (self_closing, raw)
+
+    @pytest.mark.parametrize(
+        ("name", "expected"),
+        [
+            ("gazelle", True),
+            ("red", True),
+            ("ops", False),
+            ("ggn", True),
+            ("common", False),
+        ],
+    )
+    def test_html_entities(self, name: str, *, expected: bool) -> None:
+        """Decode entities in ``gazelle``, ``red`` and ``ggn``, not in OPS."""
+        assert load_profile(name, []).html_entities is expected
 
     @pytest.mark.parametrize(
         ("preset", "role", "template", "content_prefix"),

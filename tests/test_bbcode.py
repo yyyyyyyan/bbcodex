@@ -9,9 +9,10 @@ import re
 import sys
 from pathlib import Path
 from types import MappingProxyType
-from typing import Literal, TYPE_CHECKING
+from typing import Any, Literal, TYPE_CHECKING
 
 import pytest
+from markdown_it import MarkdownIt
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -296,7 +297,161 @@ class TestConstructor:
             "extra_tags": inspect.Parameter.KEYWORD_ONLY,
             "max_output_ratio": inspect.Parameter.KEYWORD_ONLY,
             "escape": inspect.Parameter.KEYWORD_ONLY,
+            "html_entities": inspect.Parameter.KEYWORD_ONLY,
         }
+
+
+class TestHtmlEntities:
+    """Decode HTML entities when the profile or the caller says the text holds them."""
+
+    @pytest.mark.parametrize(
+        ("kwargs", "expected"),
+        [
+            pytest.param({}, "It&amp;#39;s", id="common-keeps-them"),
+            pytest.param({"html_entities": True}, "It's", id="common-told-to-decode"),
+            pytest.param({"profile": "red"}, "It's", id="red-decodes"),
+            pytest.param(
+                {"profile": "red", "html_entities": False},
+                "It&amp;#39;s",
+                id="red-told-not-to",
+            ),
+        ],
+    )
+    def test_override(self, kwargs: dict[str, Any], expected: str) -> None:
+        """Take ``html_entities`` from the caller, else from the profile."""
+        assert BBCode(**kwargs).convert("It&#39;s") == expected
+
+    def test_decoded_bracket_never_opens_a_tag(self) -> None:
+        """Decode after parsing, so ``&#91;b&#93;`` is the text ``[b]``."""
+        bb = BBCode(html_entities=True)
+        assert bb.convert("&#91;b&#93;x&#91;/b&#93;") == "\\[b\\]x\\[/b\\]"
+
+    @pytest.mark.parametrize("escape", [True, False], ids=["escape", "no-escape"])
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "[go]javascript&#58;alert(1)[/go]",
+                "[link](javascript%3Aalert%281%29)",
+                id="decoded-scheme-is-checked",
+            ),
+            pytest.param(
+                "[go]https://e.com/a&#41;b[/go]",
+                "[link](https://e.com/a%29b)",
+                id="decoded-parenthesis-is-encoded",
+            ),
+            pytest.param(
+                "[go]https://e.com/?a=1&amp;amp;b=2[/go]",
+                "[link](https://e.com/?a=1&amp;amp;b=2)",
+                id="decoded-once",
+            ),
+        ],
+    )
+    def test_regex_link_target_is_decoded_before_it_is_checked(
+        self, text: str, expected: str, *, escape: bool
+    ) -> None:
+        """Decode a regex tag's link target once, before the unsafe-URL check."""
+        go = TagDef(pattern=r"\[go\](.*?)\[/go\]", replace="[link]({1|url})")
+        bb = BBCode(html_entities=True, escape=escape, extra_tags={"go": go})
+        assert bb.convert(text) == expected
+
+    @pytest.mark.parametrize(
+        ("bb", "text", "url"),
+        [
+            pytest.param(
+                BBCode(
+                    html_entities=True,
+                    extra_tags={
+                        "go": TagDef(
+                            pattern=r"\[go\](.*?)\[/go\]", replace="[link]({1|url})"
+                        )
+                    },
+                ),
+                "[go]https://e.com/?a=1&amp;amp;b=2[/go]",
+                "https://e.com/?a=1&amp;b=2",
+                id="regex-tag",
+            ),
+            pytest.param(
+                BBCode(profile="gazelle"),
+                "[url=https://e.com/?a=1&amp;amp;b=2]x[/url]",
+                "https://e.com/?a=1&amp;b=2",
+                id="url-tag-decoded",
+            ),
+            pytest.param(
+                BBCode(),
+                "[url=https://e.com/?a=1&amp;b=2]x[/url]",
+                "https://e.com/?a=1&amp;b=2",
+                id="url-tag-as-written",
+            ),
+            pytest.param(
+                BBCode(preset="commonmark"),
+                "[url]https://e.com/?a=1&amp;b=2[/url]",
+                "https://e.com/?a=1&amp;b=2",
+                id="autolink-as-written",
+            ),
+        ],
+    )
+    def test_link_destination_keeps_its_ampersands(
+        self, bb: BBCode, text: str, url: str
+    ) -> None:
+        """Link to the URL as written, which Markdown would otherwise decode again."""
+        tokens = MarkdownIt("commonmark").parseInline(bb.convert(text))[0].children
+        assert tokens is not None
+        hrefs = [t.attrGet("href") for t in tokens if t.type == "link_open"]
+        assert hrefs == [url]
+
+    def test_entity_in_a_regex_template_stays_one(self) -> None:
+        """Leave an entity that a regex tag's template writes, as Markdown it is."""
+        lit = TagDef(pattern=r"\[lit\](.*?)\[/lit\]", replace="[b]&lt;x&gt;[/b]{1}")
+        bb = BBCode(html_entities=True, extra_tags={"lit": lit})
+        assert bb.convert("[lit]&lt;y&gt;[/lit]") == "**&lt;x&gt;**&lt;y>"
+
+    def test_decoded_quote_is_part_of_an_attribute_value(self) -> None:
+        """Decode a value after the attribute is split, so a decoded quote is text."""
+        bb = BBCode(profile="red")
+        text = "[quote=Alice&quot;Ace&quot;|123]x[/quote]"
+        assert bb.convert(text) == '**Alice"Ace":**\n\n> x'
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "[[&#91;b&#93;page]] tail",
+                "[\\[b\\]page](https://example.org/wiki.php?action=article"
+                "&name=%5Bb%5Dpage) tail",
+                id="decoded-brackets-open-no-tag",
+            ),
+            pytest.param(
+                "[[&#57344;999&#57344;]] [code]x[/code]",
+                "[\ue000999\ue000](https://example.org/wiki.php?action=article"
+                "&name=%EE%80%80999%EE%80%80) `x`",
+                id="decoded-private-use-is-no-placeholder",
+            ),
+        ],
+    )
+    def test_decoded_wiki_link_target_is_text(self, text: str, expected: str) -> None:
+        """Percent-encode a decoded character that bbcodex reads as syntax."""
+        assert BBCode(profile="red").convert(text) == expected
+
+    def test_bare_regex_url_is_decoded_before_it_is_encoded(self) -> None:
+        """Encode a URL that a regex tag writes as text after decoding it, once."""
+        assert BBCode(profile="ggn").convert("[vimeo=1&#32;2]") == (
+            "https://vimeo.com/1%202"
+        )
+
+    def test_line_break_entity_adds_no_line(self) -> None:
+        """Show an entity for a line break as a space, as a browser does."""
+        bb = BBCode(html_entities=True)
+        assert bb.convert("a&#13;# not a heading") == "a # not a heading"
+
+    def test_validate_and_fix_keep_the_entities(self) -> None:
+        """Work on the BBCode as written, so ``fix`` returns the entities."""
+        bb = BBCode(profile="red")
+        text = "&#91;b&#93; It&#39;s [b]x"
+        assert (bb.validate(text), bb.fix(text)) == (
+            [ValidationIssue("b", "Unclosed tag", 21)],
+            "&#91;b&#93; It&#39;s [b]x[/b]",
+        )
 
 
 class TestSubclass:

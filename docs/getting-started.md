@@ -54,6 +54,8 @@ print(BBCode().convert(unescape(stored)))
 **Tom & Jerry**
 ```
 
+A Gazelle site such as RED stores its posts HTML-escaped once and shows each entity as its character. Don't unescape those posts yourself: the `gazelle` profile, and `red` and `ggn`, which build on it, decode their entities as text, never as BBCode, so `&#91;b&#93;` stays the text `[b]`, as the site shows it. For a profile that leaves it off, pass `html_entities=True` to `BBCode`, or `--html-entities` to the CLI. [ADR 0014](adr/0014-a-profile-can-say-its-text-holds-html-entities.md) gives the rule.
+
 Don't unescape text that was never encoded, because that also decodes an entity that its author typed on purpose. A post that phpBB stores with a suffix on each tag, or as XML, needs more: see [the `phpbb` profile](guide/profiles.md#built-in-profiles).
 
 ## Choose the platform and the flavor

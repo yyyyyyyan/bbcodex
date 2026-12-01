@@ -33,6 +33,7 @@ bbcodex convert [FILE] [OPTIONS]
 | `--unknown-tags VALUE` | Unknown tag handling: `passthrough`, `strip` or `error` |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `--escape`, `--no-escape` | Escape plain text that Markdown would read as syntax. The default is the configuration file's `escape`, else on |
+| `--html-entities`, `--no-html-entities` | Decode HTML entities such as `&quot;`, for text that its platform stores HTML-escaped once. The default is the profile's `html_entities`, which is on in `gazelle` and `red` |
 | `--encoding NAME` | Encoding of the input file. The default is `utf-8`. The output is always UTF-8 |
 
 When `--preset` or `--unknown-tags` is omitted, the profile's own setting applies, then the configuration file, then the built-in default. See [Configuration](guide/configuration.md#which-setting-applies).

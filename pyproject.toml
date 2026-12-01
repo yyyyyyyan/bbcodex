@@ -124,8 +124,8 @@ ignore = [
 
 [tool.ruff.lint.pylint]
 # Typer commands take one parameter per option, and BBCode takes its options as keywords.
-max-args = 8
-max-positional-args = 8
+max-args = 9
+max-positional-args = 9
 
 [tool.ruff.lint.per-file-ignores]
 "bbcodex/cli.py" = [

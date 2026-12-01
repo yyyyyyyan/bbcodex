@@ -110,6 +110,8 @@ class _ResolvedConfig:
     :param max_output_ratio: Output characters allowed per input character.
     :param syntax: The flavor extensions of the active preset.
     :param escape: Whether ``convert`` escapes plain text.
+    :param html_entities: Whether ``convert`` decodes the HTML entities of
+        the text, after it is parsed.
     :param tags: Tag definitions, with every role bound.
     :param self_closing_tags: Names of the self-closing tags.
     :param raw_tags: Names of the tags whose content is not parsed as BBCode.
@@ -130,6 +132,7 @@ class _ResolvedConfig:
     max_output_ratio: float
     syntax: frozenset[str]
     escape: bool
+    html_entities: bool = False
     tags: dict[str, TagDef] = dataclasses.field(default_factory=dict)
     self_closing_tags: set[str] = dataclasses.field(default_factory=set)
     raw_tags: set[str] = dataclasses.field(default_factory=set)
@@ -270,6 +273,14 @@ class BBCode:
         a backslash, or an entity, only where the preset's Markdown would
         read it as syntax. Pass ``False`` when the text is Markdown already.
         Attribute values and URLs are encoded either way.
+    :param html_entities: Decode the HTML entities of the text, for a
+        platform that stores it HTML-escaped once, as RED does
+        (default: the profile's ``html_entities``, used only when this is
+        ``None``). ``convert`` decodes after parsing, so ``&#91;b&#93;`` is
+        the text ``[b]``. It decodes a named entity of 2 to 7 characters and
+        a decimal one of 2 to 5 digits, each with its semicolon, as Gazelle
+        does, and leaves any other ``&`` as written. ``validate`` and
+        ``fix`` keep the entities.
     """
 
     _config: _ResolvedConfig
@@ -284,6 +295,7 @@ class BBCode:
         extra_tags: dict[str, TagDef] | None = None,
         max_output_ratio: float = DEFAULT_MAX_OUTPUT_RATIO,
         escape: bool = True,
+        html_entities: bool | None = None,
     ) -> None:
         _check_output_ratio(max_output_ratio)
         resolved_dirs = (
@@ -308,6 +320,11 @@ class BBCode:
             max_output_ratio=max_output_ratio,
             syntax=flavor.syntax,
             escape=escape,
+            html_entities=(
+                resolved_profile.html_entities
+                if html_entities is None
+                else html_entities
+            ),
         )
         self._config = config.with_tags(
             _bind_roles(
@@ -376,14 +393,20 @@ class BBCode:
             ``MIN_OUTPUT_LIMIT`` characters when that is more.
         """
         escape = self._config.escape
+        html_entities = self._config.html_entities
+        protect_output = escape or html_entities
         text = _LINE_ENDING_RE.sub("\n", text)
-        if escape:
+        if protect_output:
             text = strip_markers(text)
         limit = _output_limit(self._config.max_output_ratio, len(text))
         had_trailing_newline = text.endswith("\n")
         written: list[tuple[int, int]] = []
         text = apply_regex_tags(
-            text, self._config.tags, protect_output=escape, written=written
+            text,
+            self._config.tags,
+            protect_output=protect_output,
+            written=written,
+            html_entities=html_entities,
         )
         if len(text) > limit:
             raise OutputTooLargeError(limit)
@@ -405,6 +428,7 @@ class BBCode:
             max_output=limit,
             syntax=self._config.syntax,
             escape=escape,
+            html_entities=html_entities,
         )
         markdown = normalize_block_spacing(
             result,

@@ -1,5 +1,8 @@
 description = "Gazelle-based music trackers"
 layers = ["common"]
+# WhatCD's Gazelle keeps the entities it stores and shows each as its
+# character (display_str in classes/util.php). See ADR 0014.
+html_entities = true
 
 # Gazelle parses the content of a tag on its own, so a closing tag ends the
 # tags opened inside it for good.

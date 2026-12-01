@@ -41,7 +41,7 @@ _TAGS_SECTION = "tags"
 _ROLES_SECTION = "roles"
 _SYNTAX_KEY = "syntax"
 _EXCLUDE_KEY = "exclude_tags"
-_PROFILE_FLAGS = {"reopen": True}
+_PROFILE_FLAGS = {"reopen": True, "html_entities": False}
 """The flags that a profile or a layer may set, with their defaults."""
 _TAG_DEF_FIELDS = frozenset(f.name for f in fields(TagDef))
 _REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
@@ -56,11 +56,15 @@ class ResolvedProfile:
         ``strip``, or ``error``.
     :param default_preset: Preset to use when the caller names none
         (the profile's ``markdown_preset``), or ``None``.
+    :param html_entities: Whether the profile's text is HTML-escaped once,
+        so that ``convert`` decodes its entities (the ``html_entities``
+        key).
     """
 
     tags: MappingProxyType[str, TagDef]
     unknown_tags: UnknownTagStrategy
     default_preset: str | None = None
+    html_entities: bool = False
 
 
 @dataclass(slots=True)
@@ -234,6 +238,7 @@ def resolve_profile(
         raise TypeError(msg)
 
     flags = _Flags()
+
     tags = _resolve_layers(
         profile_data,
         profile_dirs,
@@ -253,11 +258,11 @@ def resolve_profile(
     unknown_tags = _validate_unknown_tags(
         profile_data.get("unknown_tags", "passthrough")
     )
-
     return ResolvedProfile(
         tags=MappingProxyType(tags),
         unknown_tags=unknown_tags,
         default_preset=default_preset,
+        html_entities=flags.get("html_entities"),
     )
 
 

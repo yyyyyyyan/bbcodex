@@ -52,7 +52,7 @@ A layer can have layers of its own, and bbcodex resolves them all. When two laye
 
 The layers of a built-in profile are always built-in profiles, also when your own profile builds on it. A `common.toml` in your profile directory does not change `xenforo`. To change what a built-in profile does, write a profile of your own that layers on it and overrides the tags.
 
-A layer file may contain only `description`, `layers`, `tags`, `exclude_tags` and `reopen`. A profile that doesn't set `reopen` takes it from the last of its layers that does. The profile-level keys `markdown_preset` and `unknown_tags` belong in the profile that uses the layer, and a layer that sets one of them raises `ValueError`.
+A layer file may contain only `description`, `layers`, `tags`, `exclude_tags`, `reopen` and `html_entities`. A profile that doesn't set `reopen` or `html_entities` takes it from the last of its layers that does. The profile-level keys `markdown_preset` and `unknown_tags` belong in the profile that uses the layer, and a layer that sets one of them raises `ValueError`.
 
 ## Excluding tags
 
@@ -140,6 +140,7 @@ template = "{content}"
 | `layers` | Profiles this one builds on. See [Layers](#layers). |
 | `markdown_preset` | Default preset for this profile, used when the caller names none. It adds no tags. See [Which preset applies](presets.md#which-preset-applies). |
 | `unknown_tags` | `passthrough` (default), `strip` or `error`. See [Unknown tag handling](#unknown-tag-handling). |
+| `html_entities` | `true` if the platform stores its text HTML-escaped once and shows each entity as its character, as Gazelle does. `convert` then decodes the entities of text and of attribute values, never as BBCode syntax, by the Gazelle rule: a named entity of 2 to 7 characters and a decimal one of 2 to 5 digits, each with its semicolon. `false` by default. It is on in `gazelle`, so in `red` and `ggn`, which build on it, and off in `ops`. A layer can set it too. `BBCode(html_entities=...)` and `--html-entities` override it. See [ADR 0014](../adr/0014-a-profile-can-say-its-text-holds-html-entities.md). |
 | `exclude_tags` | Tags to remove from the layers and the profile's own definitions. See [Excluding tags](#excluding-tags). |
 | `reopen` | `true` (default) or `false`. With `false`, each tag whose own definition doesn't set `reopen` gets `reopen = false`. Raw tags, self-closing tags, items and containers are never opened again anyway, so the key changes the other tags, such as inline style: in `[b][i]x[/b]y[/i]`, the italic ends at `[/b]`, `y` is plain text, and the late `[/i]` is dropped. A tag whose own definition sets `reopen` keeps its value. `gazelle` sets `reopen = false`, because Gazelle never opens a tag again, and the profiles that build on it inherit it. A layer may set it too. See the `reopen` field in [Tag definition fields](#tag-definition-fields). |
 | `[tags.<name>]` | One tag definition. See [Tag definition fields](#tag-definition-fields). |

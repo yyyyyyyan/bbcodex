@@ -165,6 +165,20 @@ def encode(
     return encode_url(value)
 
 
+def escape_entity_ampersands(value: str) -> str:
+    """Write each ``&`` that starts an entity reference as ``&amp;``.
+
+    A Markdown link destination, like an HTML attribute, decodes entity
+    references, so ``?a=1&amp;b=2`` there links to ``?a=1&b=2``. With the
+    ``&`` written as ``&amp;``, the destination keeps the URL as written.
+    An autolink and code decode none, so a URL there is left as it is.
+
+    :param value: An encoded URL.
+    :returns: The URL with the ``&`` of each entity reference escaped.
+    """
+    return _ENTITY_RE.sub(lambda m: f"&amp;{m.group()[1:]}", value)
+
+
 def encoded_length(value: str, how: str | None) -> int:
     """Bound the length of ``encode(value, how, …)`` without building it.
 
@@ -181,7 +195,8 @@ def encoded_length(value: str, how: str | None) -> int:
     elif how is None:
         grown = dict.fromkeys(_ESCAPABLE, 1) | {"&": 4, "<": 3}
     else:
-        return len(value) + 2 * sum(1 for _ in _URL_UNSAFE_RE.finditer(value))
+        unsafe = sum(1 for _ in _URL_UNSAFE_RE.finditer(value))
+        return len(value) + 2 * unsafe + 4 * value.count("&")
     extra = sum(growth * value.count(char) for char, growth in grown.items())
     return len(value) + extra + (how is None)
 
@@ -277,6 +292,77 @@ def escape_markdown(
 def protect(literal: str) -> str:
     """Mark Markdown that a regex tag wrote, so that it is not escaped."""
     return f"{PROTECT_OPEN}{literal}{PROTECT_CLOSE}" if literal else ""
+
+
+_GAZELLE_ENTITY_RE = re.compile(r"&(?:[A-Za-z]{0,4}\w{2,3}|#[0-9]{2,5});")
+_URL_SYNTAX_RE = re.compile("[\\[\\]\ue000-\uf8ff]")
+_LINE_BREAKS = frozenset("\n\r\v\f\x1c\x1d\x1e\x85\u2028\u2029")
+"""The characters that ``str.splitlines`` ends a line at."""
+
+
+def decode_html_entities(text: str, *, protected: bool = False) -> str:
+    """Decode the HTML entities that a Gazelle site shows as characters.
+
+    Gazelle keeps a named entity of 2 to 7 characters and a decimal one of
+    2 to 5 digits, both with their semicolon, and escapes every other ``&``,
+    so the browser shows only those as characters. A hex entity, an entity
+    without its semicolon and a bare ``&`` stay as written, as the site
+    shows them. Each entity decodes as ``html.unescape`` decodes it, which
+    drops a noncharacter such as U+FDD0, so decoding never makes one of the
+    marks that bbcodex puts in text. An entity for a line break decodes to a
+    space, as a browser shows it, so it never adds a line to the Markdown.
+
+    Text marked with ``protect`` is left as it is: a regex tag wrote it as
+    Markdown, which is not escaped, so an entity there must stay one.
+
+    :param text: Text from a site that stores it HTML-escaped once.
+    :param protected: Whether the text starts inside a protected span, as
+        when a BBCode tag in a regex tag's output split the span.
+    :returns: The text with those entities decoded, marks kept.
+    """
+    if "&" not in text:
+        return text
+    if PROTECT_OPEN not in text and PROTECT_CLOSE not in text:
+        return text if protected else _GAZELLE_ENTITY_RE.sub(_decoded_entity, text)
+    pieces: list[str] = []
+    for piece in map(str, _PROTECT_SPLIT_RE.split(text)):
+        if piece in (PROTECT_OPEN, PROTECT_CLOSE):
+            protected = piece == PROTECT_OPEN
+            pieces.append(piece)
+        elif protected:
+            pieces.append(piece)
+        else:
+            pieces.append(_GAZELLE_ENTITY_RE.sub(_decoded_entity, piece))
+    return "".join(pieces)
+
+
+def _decoded_entity(entity: re.Match[str]) -> str:
+    """Return what an entity shows as, with a line break shown as a space."""
+    decoded = html.unescape(entity.group())
+    return " " if _LINE_BREAKS.intersection(decoded) else decoded
+
+
+def decode_url_entities(text: str) -> str:
+    """Decode the entities of a URL, as ``decode_html_entities`` does, for a URL.
+
+    A decoded character that bbcodex could read as its own syntax, a
+    square bracket or a private-use character such as U+E000, is
+    percent-encoded, as a browser sends it. So ``&#91;b&#93;`` in a link
+    opens no tag. A bracket written as itself, as in an IPv6 host, stays.
+
+    :param text: A URL from a site that stores it HTML-escaped once.
+    :returns: The URL with its entities decoded.
+    """
+    if "&" not in text:
+        return text
+    return _GAZELLE_ENTITY_RE.sub(
+        lambda m: _URL_SYNTAX_RE.sub(_percent_encoded, _decoded_entity(m)), text
+    )
+
+
+def _percent_encoded(char: re.Match[str]) -> str:
+    """Percent-encode a character as UTF-8."""
+    return "".join(f"%{byte:02X}" for byte in char.group().encode())
 
 
 def strip_markers(text: str) -> str:
