@@ -243,6 +243,7 @@ A `{text}` or `{attr}` value is escaped for Markdown, so `[quote=[x](http://evil
 |---|---|---|
 | `url` | a link target or autolink | Percent-encodes spaces, control characters, `<`, `>`, `(`, `)`, `\`, `"` and `'` |
 | `image` | an image source | The same as `url`, and allows PNG, JPEG, GIF and WebP `data:image/` URLs |
+| `query` | one component of a query string, such as a name to search for | Percent-encodes every character but letters, digits, `-`, `.`, `_` and `~`, as UTF-8, so a `&`, `#` or `+` stays in the value. It is no link target by itself: write the URL's fixed start in the template |
 | `html` | text inside an HTML block, such as `<summary>` | Escapes `&`, `<`, `>`, `"` and `'` |
 | `raw` | a value that must stay as written | Inserts the value unchanged |
 
@@ -290,7 +291,7 @@ print(BBCode(extra_tags={"title": title}).convert("[title] Release [b]notes[/b][
 | `sub_pattern` | Optional. A second regular expression, applied to each group of a match before the group fills `replace`. Set it together with `sub_replace`: a profile that sets only one of the two raises `ValueError` when it loads |
 | `sub_replace` | The text that replaces each match of `sub_pattern`, with its own `{1}`, `{2}` groups. Set it together with `sub_pattern` |
 
-`{1|url}` percent-encodes a group, and adjacent groups, as in `{1|url}{2|url}`, make one URL. Regex output has no tag to drop, so an unsafe URL also gets its `:` and `&` percent-encoded. A browser then reads it as a relative path. The Markdown that a replacement writes, such as `## `, is not escaped. Neither is a `{1|url}` group in a link target: a Markdown link's destination, an autolink or an HTML attribute. The text of a plain `{1}` group is escaped like any other text, and so is a `{1|url}` group anywhere else.
+`{1|url}` percent-encodes a group, and adjacent groups, as in `{1|url}{2|url}`, make one URL. `{1|query}` encodes a group as one component of a query string, as the `query` [filter](#template-mode) does, and each `{N|query}` stands alone. Regex output has no tag to drop, so an unsafe URL also gets its `:` and `&` percent-encoded. A browser then reads it as a relative path. The Markdown that a replacement writes, such as `## `, is not escaped. Neither is a `{1|url}` group in a link target: a Markdown link's destination, an autolink or an HTML attribute. The text of a plain `{1}` group is escaped like any other text, and so is a `{1|url}` group anywhere else.
 
 `validate()` and `fix()` don't check the text that a regex tag matches, because `convert()` rewrites it into Markdown. They hide that text, so a `[b]` that opens in a `[title]` and closes after it is not paired. `fix()` returns the text as written, so `fix("[[Page]]")` is `[[Page]]`. A position in a validation issue is still an offset into the source.
 

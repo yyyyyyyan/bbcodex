@@ -3020,7 +3020,7 @@ class TestPlaceholderFilters:
             pytest.param(
                 lambda: TagDef(template="[{content}]({attr|link})"),
                 r"unknown filter 'link'; valid filters are 'html', 'image', "
-                r"'raw', 'url'",
+                r"'query', 'raw', 'url'",
                 id="unknown-filter",
             ),
             pytest.param(
@@ -3030,7 +3030,7 @@ class TestPlaceholderFilters:
             ),
             pytest.param(
                 lambda: TagDef(pattern="(a)", replace="{1|html}"),
-                r"unknown filter 'html'; valid filters are 'url'",
+                r"unknown filter 'html'; valid filters are 'query', 'url'",
                 id="group-filter",
             ),
             pytest.param(
@@ -3049,6 +3049,25 @@ class TestPlaceholderFilters:
         """Percent-encode a regex group that lands in a link destination."""
         tag = TagDef(pattern=r"\[\[(.+?)\]\]", replace="[{1}](http://w/{1|url})")
         assert apply_regex_tags("[[a b)]]", {"w": tag}) == "[a b)](http://w/a%20b%29)"
+
+    def test_group_query_filter_encodes_one_component(self) -> None:
+        """Percent-encode a regex group so that ``&``, ``#`` and ``+`` stay in it."""
+        tag = TagDef(pattern=r"\[\[(.+?)\]\]", replace="[{1}](http://w/?n={1|query})")
+        assert (
+            apply_regex_tags("[[Tom & Jerry#+]]", {"w": tag})
+            == "[Tom & Jerry#+](http://w/?n=Tom%20%26%20Jerry%23%2B)"
+        )
+
+    def test_group_query_filter_encodes_raw_content_in_the_group(self) -> None:
+        """Encode the text of a raw tag inside the group as written."""
+        tags = {
+            "w": TagDef(pattern=r"\[w=(.+)\]", replace="[x](http://w/?n={1|query})"),
+            "r": TagDef(template="{content}", raw=True),
+        }
+        assert (
+            apply_regex_tags("[w=[r]a&b[/r]]", tags)
+            == "[x](http://w/?n=%5Br%5Da%26b%5B%2Fr%5D)"
+        )
 
     @pytest.mark.parametrize(
         ("text", "expected"),

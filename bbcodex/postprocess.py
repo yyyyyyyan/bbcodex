@@ -22,6 +22,7 @@ _QUOTE_LINE_RE = re.compile(rf"^(?P<lead>(?:(?>{LIST_MARKER_PATTERN}))*+[ ]*+)>(
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
 _CALLOUT_RE = re.compile(r"\[![A-Za-z]+\]")
 """The type that starts a GitHub alert or an Obsidian callout, on its first line."""
+_PAREN_OR_BACKSLASH_RE = re.compile(r"[\\()]")
 _TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 
 # CommonMark allows up to 3 spaces of indentation before a closing fence.
@@ -381,14 +382,15 @@ def _destination_end(line: str, start: int) -> int:
     """
     depth = 0
     index = start
-    while index < len(line):
+    while (found := _PAREN_OR_BACKSLASH_RE.search(line, index)) is not None:
+        index = found.start()
         char = line[index]
         if char == "\\":
             index += 2
             continue
         if char == "(":
             depth += 1
-        elif char == ")":
+        else:
             depth -= 1
             if depth == 0:
                 return index + 1

@@ -18,6 +18,7 @@ from bbcodex.escape import (
     decode_url_entities,
     EDGE_WHITESPACE,
     encode,
+    encode_query,
     encode_regex_url,
     encode_url,
     encoded_length,
@@ -78,7 +79,9 @@ _TEMPLATE_PLACEHOLDER_RE = re.compile(
     r"\{(content|text|attr(?:\.([^}|]+))?)(?:\|([^}]*))?\}"
 )
 _GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)(?:\|([^}]*))?\}")
-_GROUP_FILL_RE = re.compile(r"(?:\{[1-9][0-9]*\|url\})+|\{([1-9][0-9]*)\}")
+_GROUP_FILL_RE = re.compile(
+    r"(?:\{[1-9][0-9]*\|url\})+|\{([1-9][0-9]*)\}|\{([1-9][0-9]*)\|query\}"
+)
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )", re.MULTILINE)
 _LINE_MARKERS_RE = re.compile(r"(?:[ ]*(?:>(?!!)[ ]?|[-+*] |\d+[.)] ))+")
 _RULE_RE = re.compile(r"[-*_]{3,}$")
@@ -135,7 +138,6 @@ TAB_WIDTH = 4
 MIN_FENCE_LENGTH = 3
 """Shortest run of backticks or tildes that makes a Markdown code fence."""
 
-_LINE_BREAKS_RE = re.compile(r"[\r\n]+")
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
 _MATH_BLOCK_RE = re.compile(r"\$\$\n?\{content\}\n?\$\$")
@@ -148,10 +150,16 @@ LIST_MARKER_PATTERN = rf"[ ]*{_LIST_MARKER}"
 
 _LIST_ITEM_START_RE = re.compile(rf"({LIST_MARKER_PATTERN})")
 _FENCE_RUN_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
-_BLOCK_LINE_RE = re.compile(
-    rf"^(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{_FENCE_RUN_RE.pattern}|</?(?:ol|ul|li)\b))",
-    re.MULTILINE,
+_BLOCK_LINE = (
+    rf"(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{_FENCE_RUN_RE.pattern}|</?(?:ol|ul|li)\b))"
 )
+_BLOCK_LINE_START_RE = re.compile(_BLOCK_LINE)
+_BLOCK_LINE_AFTER_BREAK_RE = re.compile(f"\n{_BLOCK_LINE}")
+"""A block line, found at the start of a text and after a ``\\n``.
+
+Two patterns, not one that starts with ``^`` and ``re.MULTILINE``, because
+that one tries every position, where this one finds each line break first.
+"""
 _TEMPLATE_FENCE_RE = re.compile(
     rf"^(?P<indent>(?:(?>[ ]*(?:>[ ]?|{_LIST_MARKER})))*+[ ]*+)"
     rf"(?P<fence>`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})(?P<rest>[^\n]*)$",
@@ -842,20 +850,23 @@ def _fill_groups(
     texts: Sequence[str],
     wrap: Callable[[str], str] = str,
     encode_url: Callable[[str, _UrlPlace], str] = _encode_group_url,
+    encode_query: Callable[[str], str] = encode_query,
 ) -> str:
     """Fill numbered placeholders in one pass, so group text stays as captured.
 
     Adjacent ``{N|url}`` placeholders make one URL, so their groups are
     encoded together, by ``encode_url``, and a scheme split across them is
     still found. ``encode_url`` is told where the URL lands: in a link
-    destination or an HTML attribute, in an autolink, or in text.
+    destination or an HTML attribute, in an autolink, or in text. A
+    ``{N|query}`` placeholder is one component of a query string, encoded by
+    ``encode_query`` on its own.
     ``wrap`` is applied to what the template writes: its literal text and
     the encoded URLs in a link target, but not a plain group. An encoded
     URL elsewhere is text, which Markdown reads, so it is not wrapped.
     """
 
-    def group(m: re.Match[str]) -> str:
-        index = int(m.group(1))
+    def group(m: re.Match[str], number: int = 1) -> str:
+        index = int(m.group(number))
         return texts[index - 1] if 1 <= index <= len(texts) else m.group()
 
     out: list[str] = []
@@ -864,6 +875,10 @@ def _fill_groups(
         out.append(wrap(tmpl[pos : m.start()]))
         if m.group(1) is not None:
             out.append(group(m))
+        elif m.group(2) is not None:
+            query = encode_query(group(m, 2))
+            place = _url_place(tmpl[: m.start()])
+            out.append(query if place == "text" else wrap(query))
         else:
             run = "".join(map(group, _GROUP_PLACEHOLDER_RE.finditer(m.group())))
             place = _url_place(tmpl[: m.start()])
@@ -897,6 +912,7 @@ def _build_replacer(
     tmpl: str,
     wrap: Callable[[str], str],
     encode_url: Callable[[str, _UrlPlace], str],
+    encode_query: Callable[[str], str],
     rewrite: Callable[[str], str] = str,
 ) -> Callable[[re.Match[str]], str]:
     """Build a replacement function for regex substitution.
@@ -906,6 +922,7 @@ def _build_replacer(
         ``_fill_groups``.
     :param encode_url: Encodes the text of each ``{N|url}`` run for its
         place, as in ``_fill_groups``.
+    :param encode_query: Encodes the text of each ``{N|query}`` placeholder.
     :param rewrite: Applied to each captured group that took part in the
         match, before it fills the template.
     :returns: A function suitable for ``re.sub``.
@@ -916,7 +933,7 @@ def _build_replacer(
             "" if m.group(i) is None else rewrite(m.group(i))
             for i in range(1, m.re.groups + 1)
         ]
-        return _fill_groups(tmpl, groups, wrap, encode_url)
+        return _fill_groups(tmpl, groups, wrap, encode_url, encode_query)
 
     return replacer
 
@@ -985,6 +1002,7 @@ def apply_regex_tags(
 
     unmask = partial(_saved_content, saved)
     encode_url = _group_url_encoder(saved, html_entities=html_entities)
+    encode_query_run = _group_query_encoder(saved, html_entities=html_entities)
     wrap = protect if protect_output else str
     substitute = _substituter(written)
     present: dict[str, bool] = {}
@@ -992,15 +1010,18 @@ def apply_regex_tags(
         compiled = re.compile(pattern, _REGEX_FLAGS)
         if tag_def.sub_pattern is not None and tag_def.sub_replace is not None:
             sub_compiled = re.compile(tag_def.sub_pattern, _REGEX_FLAGS)
-            sub_replacer = _build_replacer(tag_def.sub_replace, wrap, encode_url)
+            sub_replacer = _build_replacer(
+                tag_def.sub_replace, wrap, encode_url, encode_query_run
+            )
             replacer = _build_replacer(
                 template,
                 wrap,
                 encode_url,
+                encode_query_run,
                 rewrite=partial(sub_compiled.sub, sub_replacer),
             )
         else:
-            replacer = _build_replacer(template, wrap, encode_url)
+            replacer = _build_replacer(template, wrap, encode_url, encode_query_run)
         head = _literal_head(pattern)
         if head and not _holds(text, head, present):
             continue
@@ -1036,6 +1057,32 @@ def _group_url_encoder(
         return f"{_SLOT}{len(saved) - 1}{_SLOT}"
 
     return encode_url
+
+
+def _group_query_encoder(
+    saved: list[str], *, html_entities: bool
+) -> Callable[[str], str]:
+    """Return the encoder of ``apply_regex_tags`` for a ``{N|query}`` group.
+
+    A group that holds raw content is encoded with the content in place, and
+    saved as raw content too, as for a ``{N|url}`` run. With ``html_entities``
+    the entities are decoded first, so ``&amp;`` in a name is a ``&`` that the
+    query encodes, and a decoded bracket is percent-encoded like any other
+    character.
+    """
+
+    def encode_run(run: str) -> str:
+        holds_slot = bool(saved) and _SLOT in run
+        value = _SLOT_RE.sub(partial(_saved_content, saved), run) if holds_slot else run
+        if html_entities:
+            value = decode_html_entities(value)
+        encoded = encode_query(value)
+        if not holds_slot:
+            return encoded
+        saved.append(encoded)
+        return f"{_SLOT}{len(saved) - 1}{_SLOT}"
+
+    return encode_run
 
 
 def _saved_content(saved: list[str], slot: re.Match[str]) -> str:
@@ -2501,8 +2548,18 @@ def _render_distributed(
 
 
 def _join_lines(tag_def: TagDef, content: str) -> str:
-    """Join the lines of a ``single_line`` tag's content, unless it holds a block."""
-    if not tag_def.single_line or _BLOCK_LINE_RE.search(content):
+    """Join the lines of a ``single_line`` tag's content, unless it holds a block.
+
+    Content with no line break is returned at once, without a search for
+    blocks: the content of a nested tag has been joined already, so each
+    level pays for what it holds, not for what is nested inside it.
+    """
+    if (
+        not tag_def.single_line
+        or ("\n" not in content and "\r" not in content)
+        or _BLOCK_LINE_START_RE.match(content)
+        or _BLOCK_LINE_AFTER_BREAK_RE.search(content)
+    ):
         return content
     return _single_line(content)
 
@@ -3252,8 +3309,8 @@ def _single_line(value: str) -> str:
     """Join the lines of a value with single spaces, in time linear in its length."""
     if "\n" not in value and "\r" not in value:
         return value
-    parts = (part.strip() for part in _LINE_BREAKS_RE.split(value))
-    return " ".join(part for part in parts if part)
+    lines = value.replace("\r", "\n").split("\n")
+    return " ".join(filter(None, map(str.strip, lines)))
 
 
 def _info_string(value: str, fence: str) -> str:

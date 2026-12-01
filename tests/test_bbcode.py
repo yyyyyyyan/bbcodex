@@ -1104,6 +1104,213 @@ class TestGazelleImageWithUrl:
         assert_scales_linearly(build, getattr(bb, operation), small=1_000, large=4_000)
 
 
+class TestRedLinks:
+    """Test that RED's wiki, artist, user and rule tags link to its pages."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[[Tom & Jerry]]",
+                "[Tom & Jerry](https://example.org/wiki.php?action=article"
+                "&name=Tom%20%26%20Jerry)",
+                id="wiki-ampersand",
+            ),
+            pytest.param(
+                "[[a/b+c#d]]",
+                "[a/b+c#d](https://example.org/wiki.php?action=article"
+                "&name=a%2Fb%2Bc%23d)",
+                id="wiki-separators",
+            ),
+            pytest.param(
+                "[artist]A & B[/artist]",
+                "[A & B](https://example.org/artist.php?artistname=A%20%26%20B)",
+                id="artist",
+            ),
+            pytest.param(
+                "[[Tom &amp; Jerry]]",
+                "[Tom & Jerry](https://example.org/wiki.php?action=article"
+                "&name=Tom%20%26%20Jerry)",
+                id="wiki-entity-is-decoded-then-encoded",
+            ),
+            pytest.param(
+                "[[a &#91;b&#93; c]]",
+                r"[a \[b\] c](https://example.org/wiki.php?action=article"
+                "&name=a%20%5Bb%5D%20c)",
+                id="wiki-bracket-entity-is-percent-encoded",
+            ),
+            pytest.param(
+                "[user]a&#39;b[/user]",
+                "[a'b](https://example.org/user.php?action=search&search=a%27b)",
+                id="user-entity-is-decoded-then-encoded",
+            ),
+            pytest.param(
+                "[artist]a\nb[/artist]",
+                "[a b](https://example.org/artist.php?artistname=a%20b)",
+                id="artist-over-two-lines",
+            ),
+            pytest.param(
+                "[user]a\n\nb[/user]",
+                "[a b](https://example.org/user.php?action=search&search=a%20b)",
+                id="user-over-a-blank-line",
+            ),
+            pytest.param(
+                "[artist]a\n[b]x[/b][/artist]",
+                "[a **x**](https://example.org/artist.php?artistname=a%20x)",
+                id="artist-with-a-tag-after-a-line-break",
+            ),
+            pytest.param(
+                "[user]a+b#c[/user]",
+                "[a+b#c](https://example.org/user.php?action=search&search=a%2Bb%23c)",
+                id="user",
+            ),
+            pytest.param(
+                "[rule]2.1.1[/rule]",
+                "[2.1.1](https://example.org/rules.php?p=upload#r2.1.1)",
+                id="rule-number",
+            ),
+            pytest.param(
+                "[rule]r2.1.1[/rule]",
+                "[2.1.1](https://example.org/rules.php?p=upload#r2.1.1)",
+                id="rule-with-r",
+            ),
+            pytest.param(
+                "[rule]h1.1[/rule]",
+                "[1.1](https://example.org/rules.php?p=upload#h1.1)",
+                id="rule-with-h",
+            ),
+            pytest.param(
+                "[rule]a b[/rule]",
+                r"\[rule\]a b\[/rule\]",
+                id="rule-with-a-space-is-text",
+            ),
+            pytest.param(
+                "[rule]x[/rule]", r"\[rule\]x\[/rule\]", id="rule-not-a-number"
+            ),
+            pytest.param(
+                "[rule]R2.1[/rule]",
+                r"\[rule\]R2.1\[/rule\]",
+                id="rule-with-an-uppercase-letter",
+            ),
+            pytest.param("[rule]2.1", r"\[rule\]2.1", id="unclosed-rule"),
+            pytest.param(
+                "[plain][user]bob[/user][/plain]",
+                r"\[user\]bob\[/user\]",
+                id="raw-stays-text",
+            ),
+        ],
+    )
+    def test_converts(self, source: str, expected: str) -> None:
+        """Link the name, encoded so that ``&``, ``#`` and ``+`` stay in it."""
+        assert BBCode(profile="red").convert(source) == expected
+
+    @pytest.mark.parametrize(
+        "source", ["[artist]x[/artist]", "[user]x[/user]", "[rule]1.1[/rule]"]
+    )
+    def test_gazelle_keeps_the_text(self, source: str) -> None:
+        """Leave the tags unlinked in ``gazelle``, which has no site to link to."""
+        assert "](" not in BBCode(profile="gazelle").convert(source)
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "[rule]x",
+            "[rule]2.1",
+            ")][rule](",
+            "[rule]2.1 [b]",
+            "[artist]x",
+            "[user]x",
+            "[artist]a[/user]",
+        ],
+    )
+    @pytest.mark.parametrize("escape", [True, False])
+    def test_fix_does_not_change_the_conversion(
+        self, source: str, *, escape: bool
+    ) -> None:
+        """Convert the fixed text as the text itself, so ``fix`` makes no link."""
+        bb = BBCode(profile="red", escape=escape)
+        assert bb.convert(bb.fix(source)) == bb.convert(source)
+
+    @pytest.mark.parametrize(
+        "opener",
+        [
+            pytest.param("[artist]", id="artist"),
+            pytest.param("[user]", id="user"),
+            pytest.param("[url]", id="url"),
+            pytest.param("[artist]a\n", id="artist-with-a-line-break"),
+            pytest.param("[url=https://e.com]a\n", id="url-with-a-line-break"),
+        ],
+    )
+    def test_unclosed_link_tags_take_linear_time(self, opener: str) -> None:
+        """Take about four times as long on four times the unclosed tags.
+
+        The tags nest to the cap. Each nested link writes the text inside it
+        again, and a single-line label joins its lines, so a pass over all of
+        the nested text at every level would show as a growing cost per tag.
+        """
+        bb = BBCode(profile="red")
+        assert_scales_linearly(
+            lambda n: opener * n, bb.convert, small=2_000, large=8_000
+        )
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[url=https://e.com]a\r\nb[/url]",
+                "[a b](https://e.com)",
+                id="crlf",
+            ),
+            pytest.param(
+                "[url=https://e.com]a\rb[/url]", "[a b](https://e.com)", id="cr"
+            ),
+            pytest.param(
+                "[url=https://e.com]a\n\n  b  \n[/url]",
+                "[a   b  ](https://e.com)",
+                id="blank-line-and-edge-spaces",
+            ),
+            pytest.param(
+                "[url=https://e.com]a [b]x\ny[/b][/url]",
+                "[a **x** **y**](https://e.com)",
+                id="line-break-inside-a-nested-tag",
+            ),
+            pytest.param(
+                "[artist]a\r\n\r\nb[/artist]",
+                "[a b](https://example.org/artist.php?artistname=a%20b)",
+                id="artist-over-crlf-blank-line",
+            ),
+        ],
+    )
+    def test_label_lines_are_joined(self, source: str, expected: str) -> None:
+        """Join the lines of a link label with single spaces, whatever the break."""
+        assert BBCode(profile="red").convert(source) == expected
+
+    def test_validate_reports_nothing(self) -> None:
+        """Report no issue for a link tag, a rule or a wiki link."""
+        source = "[artist]a[/artist] [user]b[/user] [rule]1.1[/rule] [[c]]"
+        assert BBCode(profile="red").validate(source) == []
+
+
+class TestQueryFilter:
+    """Test the ``query`` filter of a template-mode tag."""
+
+    def test_encodes_one_component_of_the_query(self) -> None:
+        """Keep ``&``, ``#`` and ``+`` of the value inside its own parameter."""
+        tag = TagDef(template="[{content}](https://e.com/?q={text|query}&x=1)")
+        bb = BBCode(extra_tags={"find": tag})
+        assert bb.convert("[find]a & b#+[/find]") == (
+            "[a & b#+](https://e.com/?q=a%20%26%20b%23%2B&x=1)"
+        )
+
+    def test_does_not_drop_a_link_that_has_no_scheme_to_check(self) -> None:
+        """Encode ``javascript:`` into a path component, which no browser runs."""
+        tag = TagDef(template="[{content}](https://e.com/?q={text|query})")
+        bb = BBCode(extra_tags={"find": tag})
+        assert bb.convert("[find]javascript:x[/find]") == (
+            "[javascript:x](https://e.com/?q=javascript%3Ax)"
+        )
+
+
 class TestGazelleQuoteAuthor:
     """Test that a Gazelle quote shows its author without the post number."""
 

@@ -7,13 +7,14 @@ import html
 import re
 import unicodedata
 from typing import get_args, Literal, TYPE_CHECKING
+from urllib.parse import quote
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-PlaceholderFilter = Literal["url", "image", "html", "raw"]
+PlaceholderFilter = Literal["url", "image", "query", "html", "raw"]
 PLACEHOLDER_FILTERS = frozenset(get_args(PlaceholderFilter))
-GROUP_FILTERS = frozenset({"url"})
+GROUP_FILTERS = frozenset({"url", "query"})
 URL_FILTERS = frozenset({"url", "image"})
 
 Syntax = Literal[
@@ -116,6 +117,12 @@ _SPAN_SPECIAL_RE = re.compile(
 _URL_CHECK_LENGTH = 32
 """Visible characters that ``is_unsafe_url`` reads, more than its longest prefix."""
 _URL_UNSAFE_RE = re.compile(r"[\x00-\x20\x7f<>()\\\"']")
+_QUERY_ASCII = {
+    chr(code): f"%{code:02X}"
+    for code in range(128)
+    if not (chr(code).isalnum() or chr(code) in "-._~")
+}
+"""Maps each ASCII character that a query component encodes to its escape."""
 _SAFE_IMAGE_DATA_RE = re.compile(rf"data:image/(?:{'|'.join(SAFE_IMAGE_TYPES)})[;,]")
 _INVISIBLE_CATEGORIES = frozenset({"Cc", "Cf", "Zs", "Zl", "Zp"})
 _ENTITY_RE = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0-9]*);")
@@ -162,6 +169,8 @@ def encode(
         return value
     if how == "html":
         return html.escape(value, quote=True)
+    if how == "query":
+        return encode_query(value)
     return encode_url(value)
 
 
@@ -186,10 +195,14 @@ def encoded_length(value: str, how: str | None) -> int:
     :param how: A filter from ``PLACEHOLDER_FILTERS``, or ``None`` for
         Markdown text.
     :returns: At least the length of the encoded value, at either line
-        position.
+        position. A ``query`` value is bounded by its length alone, three
+        times for ASCII text and twelve times otherwise, so that no pass
+        reads the value.
     """
     if how == "raw":
         return len(value)
+    if how == "query":
+        return len(value) * (3 if value.isascii() else 12)
     if how == "html":
         grown = {"&": 4, "<": 3, ">": 3, '"': 5, "'": 5}
     elif how is None:
@@ -209,6 +222,27 @@ def encode_url(value: str) -> str:
         ``(``, ``)``, ``\``, ``"`` and ``'`` percent-encoded.
     """
     return _URL_UNSAFE_RE.sub(lambda m: f"%{ord(m.group()):02X}", value)
+
+
+def encode_query(value: str) -> str:
+    """Percent-encode a value for one component of a URL's query string.
+
+    Every character but a letter, a digit, ``-``, ``.``, ``_`` and ``~`` is
+    encoded, as UTF-8, so a ``&``, ``#``, ``+``, ``=`` or ``/`` in the value
+    can't end the component or start another one.
+
+    :param value: The text of the component, such as a name to search for.
+    :returns: The value, percent-encoded.
+    """
+    if not value.isascii():
+        return quote(value, safe="", errors="replace")
+    present = set(value) & _QUERY_ASCII.keys()
+    if "%" in present:
+        value = value.replace("%", "%25")
+        present.discard("%")
+    for char in present:
+        value = value.replace(char, _QUERY_ASCII[char])
+    return value
 
 
 def is_unsafe_url(value: str, *, image: bool) -> bool:

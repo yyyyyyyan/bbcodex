@@ -20,6 +20,7 @@ from bbcodex.escape import (
     decode_html_entities,
     decode_url_entities,
     encode,
+    encode_query,
     encode_regex_url,
     encode_url,
     encoded_length,
@@ -154,6 +155,37 @@ class TestEncodeUrl:
     ) -> None:
         """Encode spaces, controls, angle brackets, parentheses and backslashes."""
         assert encode_url(value) == expected
+
+
+class TestEncodeQuery:
+    """Test the encoding of one component of a query string."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            pytest.param("Tom & Jerry", "Tom%20%26%20Jerry", id="ampersand"),
+            pytest.param("a+b#c=d/e?f", "a%2Bb%23c%3Dd%2Fe%3Ff", id="separators"),
+            pytest.param("\u00e9 \u00fc", "%C3%A9%20%C3%BC", id="non-ascii"),
+            pytest.param("a-b._c~D9", "a-b._c~D9", id="unreserved"),
+            pytest.param("100%", "100%25", id="percent"),
+            pytest.param("%41 %", "%2541%20%25", id="percent-then-escapes"),
+            pytest.param("[a]\x00\x7f", "%5Ba%5D%00%7F", id="controls"),
+            pytest.param("\ud800", "%3F", id="lone-surrogate"),
+            pytest.param("", "", id="empty"),
+        ],
+    )
+    def test_encodes_all_but_unreserved_characters(
+        self, value: str, expected: str
+    ) -> None:
+        """Encode a character that could end the component or start another."""
+        assert encode_query(value) == expected
+
+    def test_encoded_length_bounds_non_ascii_text(self) -> None:
+        """Bound the length of a value whose characters grow to four bytes."""
+        for value in ("a\u00e9\u20ac\U0001f600", "[[[]]]", "a-b_c"):
+            assert encoded_length(value, "query") >= len(
+                encode(value, "query", line_start=False)
+            )
 
 
 class TestIsUnsafeUrl:
@@ -315,6 +347,7 @@ class TestEncode:
             ("html", "&lt;b&gt; &quot;x&quot; [y]"),
             ("url", "%3Cb%3E%20%22x%22%20[y]"),
             ("image", "%3Cb%3E%20%22x%22%20[y]"),
+            ("query", "%3Cb%3E%20%22x%22%20%5By%5D"),
             (None, '&lt;b> "x" \\[y\\]'),
         ],
     )
