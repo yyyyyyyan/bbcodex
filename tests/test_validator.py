@@ -516,6 +516,27 @@ def _shape(nodes: tuple[Node, ...]) -> list[object]:
     ]
 
 
+class TestFixItemsInSeveralContainers:
+    """Write an item that belongs to several containers as it does one."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("[ol][li]a[li]b", "[ol][li]a[li]b[/ol]", id="unclosed-ol"),
+            pytest.param(
+                "[ul][li]a[ol][li]b[/ol][li]c[/ul]",
+                "[ul][li]a[ol][li]b[/ol][li]c[/ul]",
+                id="nested",
+            ),
+        ],
+    )
+    def test_fixes(self, text: str, expected: str) -> None:
+        """Close the container and keep the items' implicit ends implicit."""
+        items = {"li": ItemRule("ul", also=("ol",))}
+        assert fix(text, items=items) == expected
+        assert validate(expected, tags=_TAGS, items=items) == []
+
+
 class TestFixItems:
     """Write items back with a closing tag only where they need one."""
 

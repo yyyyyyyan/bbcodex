@@ -731,7 +731,7 @@ class TestParseTagDef:
     def test_item_field_of_the_wrong_type_names_the_tag(self) -> None:
         """Name the tag when an item field has the wrong type."""
         with pytest.raises(TypeError, match=r"^Tag 'li': TagDef item_of must be"):
-            _parse_tag_def("li", {"role": "x", "item_of": ["list"]})
+            _parse_tag_def("li", {"role": "x", "item_of": 3})
 
     def test_role_tag_item_contradiction_names_the_tag(self) -> None:
         """Name the tag when its item fields contradict how it parses."""
@@ -1073,6 +1073,7 @@ _ROLE_VOCABULARY = frozenset(
         "table_header",
         "table_cell",
         "list",
+        "list_ordered",
         "list_item",
     }
 )

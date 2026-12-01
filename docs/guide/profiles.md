@@ -381,6 +381,20 @@ print(BBCode(profile="phpbb").convert(source))
 - > A quote
 ```
 
+An item can belong to more than one tag. Give `item_of` a list, and the tags count as one container: an item ends at the next item whichever of them it is in, and a list of the other name nested in an item doesn't end it. The `bbcode_org` profile does this for `[li]`, which is an item of `[ul]`, a bullet list, and of `[ol]`, a numbered one:
+
+```toml
+[tags.ul]
+role = "list"
+
+[tags.ol]
+role = "list_ordered"
+
+[tags.li]
+role = "list_item"
+item_of = ["ul", "ol"]
+```
+
 `validate()` reports the mistakes that change how a list renders:
 
 ```python

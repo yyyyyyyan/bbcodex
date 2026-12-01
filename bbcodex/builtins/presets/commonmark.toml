@@ -146,6 +146,11 @@ template_item = "<li>\n\n{content}\n\n</li>"
 template = "<ol type=\"I\">\n\n{content}\n\n</ol>"
 template_item = "<li>\n\n{content}\n\n</li>"
 
+# A list that is numbered whatever its attribute, as [ol] is.
+[roles.list_ordered]
+template = "{content}"
+template_item = "{n}. {content}"
+
 # An item outside a list renders as a bullet of its own.
 [roles.list_item]
 template = "- {content}"

@@ -21,6 +21,7 @@ from bbcodex.transform import (
     _literal_head,
     _parse_template,
     apply_regex_tags,
+    item_rules,
     mask_regex_tags,
     parse_attrs,
     restore_regex_tags,
@@ -2338,6 +2339,27 @@ class TestTagDefPipeTable:
 class TestTagDefItemFields:
     """Check the fields that make a tag an item."""
 
+    def test_item_of_takes_several_tags(self) -> None:
+        """Keep a list of tags as a tuple, and give the parser one rule for them."""
+        tag_def = TagDef(role="list_item", item_of=cast("Any", ["ul", "OL"]))
+        assert tag_def.item_of == ("ul", "OL")
+        assert item_rules({"li": tag_def}) == {"li": ItemRule("ul", also=("ol",))}
+        assert hash(tag_def) == hash(TagDef(role="list_item", item_of=("ul", "OL")))
+
+    @pytest.mark.parametrize(
+        ("item_of", "error", "match"),
+        [
+            pytest.param((), ValueError, "item_of is empty", id="empty"),
+            pytest.param(("ul", 1), TypeError, "must hold strings", id="not-strings"),
+        ],
+    )
+    def test_item_of_rejects_a_bad_tuple(
+        self, item_of: tuple[object, ...], error: type[Exception], match: str
+    ) -> None:
+        """Reject an empty tuple and one with a value that is not a string."""
+        with pytest.raises(error, match=match):
+            TagDef(template="{content}", item_of=cast("Any", item_of))
+
     def test_item_fields_allowed_with_role(self) -> None:
         """Allow the item fields, which set how a tag parses, on a role."""
         tag_def = TagDef(role="list_item", item_of="list", line_item=True)
@@ -2385,7 +2407,7 @@ class TestTagDefItemFields:
     @pytest.mark.parametrize(
         ("fields", "match"),
         [
-            pytest.param({"item_of": ["list"]}, "item_of must be a string, not list"),
+            pytest.param({"item_of": 3}, "item_of must be a string, not int"),
             pytest.param(
                 {"item_of": "list", "line_item": "no"},
                 "line_item must be a bool, not str",

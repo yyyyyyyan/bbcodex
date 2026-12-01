@@ -94,10 +94,20 @@ class ItemRule:
         Gazelle ``[*]`` line is, so one outside it is not reported. Any item
         outside its container ends at the first line break in its own text,
         so that a stray one doesn't hold the rest of the text.
+    :param also: The other tags that hold the item, as ``ol`` holds ``li``
+        beside ``ul``. They count as one container: an item ends at the
+        next item whichever of them it is in, and a nested one of any of
+        them scopes it.
     """
 
     container: str
     line: bool = False
+    also: tuple[str, ...] = ()
+
+    @property
+    def containers(self) -> tuple[str, ...]:
+        """The names of every tag that holds the item."""
+        return (self.container, *self.also)
 
 
 class _EndedTags:
@@ -173,20 +183,24 @@ class _ItemScopes:
     above it. Only a container of the same kind scopes an item.
     """
 
-    __slots__ = ("_scopes", "containers", "rules")
+    __slots__ = ("_kinds", "_scopes", "containers", "rules")
 
     def __init__(self, rules: Mapping[str, ItemRule]) -> None:
         self.rules = rules
-        self.containers = frozenset(rule.container for rule in rules.values())
-        self._scopes: dict[str, list[int]] = {name: [] for name in self.containers}
+        self._kinds: dict[str, str] = {}
+        for rule in rules.values():
+            for name in rule.containers:
+                self._kinds.setdefault(name, rule.container)
+        self.containers = frozenset(self._kinds)
+        self._scopes: dict[str, list[int]] = {kind: [] for kind in self._kinds.values()}
 
     def _scopes_of(self, name: str) -> Iterator[list[int]]:
         """Yield the stacks that a tag named ``name`` belongs to."""
-        if name in self.containers:
-            yield self._scopes[name]
+        if name in self._kinds:
+            yield self._scopes[self._kinds[name]]
         rule = self.rules.get(name)
-        if rule is not None and rule.container != name:
-            yield self._scopes[rule.container]
+        if rule is not None and name not in rule.containers:
+            yield self._scopes[self._kinds[rule.container]]
 
     def pushed(self, name: str, index: int) -> None:
         """Record a tag pushed at ``index``, if it is an item or a container."""
@@ -204,9 +218,9 @@ class _ItemScopes:
 
         ``names`` gives the name of the tag at a stack index.
         """
-        container = self.rules[name].container
-        scope = self._scopes[container]
-        if not scope or names(scope[-1]) == container:
+        rule = self.rules[name]
+        scope = self._scopes[self._kinds[rule.container]]
+        if not scope or names(scope[-1]) in rule.containers:
             return None
         return scope[-1]
 
@@ -561,6 +575,10 @@ class _OpenTags:
         """Count the open tags with a name."""
         return self._counts[name]
 
+    def inside(self, rule: ItemRule) -> bool:
+        """Tell whether a tag that holds an item of ``rule`` is open."""
+        return any(self._counts[name] for name in rule.containers)
+
 
 @dataclass(frozen=True, slots=True)
 class RecoveryInfo:
@@ -653,7 +671,7 @@ class _NameStack:
         """Pop the innermost tags while each is an item that a line break ends."""
         while self._entries:
             rule = self.scopes.rules.get(self._entries[-1][0])
-            if rule is None or rule.container in self:
+            if rule is None or any(name in self for name in rule.containers):
                 return
             self._pop()
 
@@ -1028,7 +1046,7 @@ def _check_items(
         stray = not _is_blank(child) and not (
             isinstance(child, TagNode)
             and (rule := scopes.rules.get(child.name)) is not None
-            and rule.container == entry.name
+            and entry.name in rule.containers
         )
         if stray and not outside:
             on_recovery(
@@ -1389,7 +1407,7 @@ def _ends_at_line(stack: _OpenTags) -> bool:
     if not stack:
         return False
     rule = stack.item_rule(stack[-1].name)
-    return rule is not None and not stack.count(rule.container)
+    return rule is not None and not stack.inside(rule)
 
 
 def _open_item(
@@ -1416,10 +1434,9 @@ def _open_item(
                 on_recovery(RecoveryInfo(entry.name, "Unclosed tag", entry.position))
             _close_top(stack, root, on_recovery)
         _close_top(stack, root, on_recovery)
-    if on_recovery is not None and not rule.line and not stack.count(rule.container):
-        on_recovery(
-            RecoveryInfo(token.name, f"Item outside [{rule.container}]", token.position)
-        )
+    if on_recovery is not None and not rule.line and not stack.inside(rule):
+        holders = " or ".join(f"[{name}]" for name in rule.containers)
+        on_recovery(RecoveryInfo(token.name, f"Item outside {holders}", token.position))
 
 
 def _open_tag(

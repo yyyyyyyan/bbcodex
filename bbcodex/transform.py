@@ -231,13 +231,15 @@ class TagDef:
     :param role: Semantic construct this tag renders as (e.g.
         ``strikethrough``). The active preset supplies the rendering.
     :param item_of: The tag that holds this one as an item, as ``list``
-        holds ``*``. An item needs no closing tag: it ends where the next
-        item of the same tag opens, unless that one is in a nested
-        ``item_of`` tag, and where a tag around it closes. Items and tags of
-        another ``item_of`` don't keep it open. The value is compared
-        without regard to case, as tag names are. An item outside
-        its ``item_of`` tag is still an item that also ends at a line
-        break, and ``validate`` reports it.
+        holds ``*``, or a tuple of tags when the item belongs to more than
+        one, as ``li`` belongs to ``ul`` and ``ol``. The tags of a tuple
+        count as one container. An item needs no closing tag: it ends
+        where the next item of the same container opens, unless that one is
+        in a nested tag of the container, and where a tag around it closes.
+        Items and tags of another ``item_of`` don't keep it open. The
+        values are compared without regard to case, as tag names are. An
+        item outside its ``item_of`` tags is still an item that also ends
+        at a line break, and ``validate`` reports it.
 
     :param line_item: When ``True``, the item is complete without its
         ``item_of`` tag, as Gazelle's ``[*]`` lines are, so ``validate``
@@ -315,7 +317,7 @@ class TagDef:
     raw: bool = False
     role: str | None = None
     pipe_table: PipeTablePart | None = None
-    item_of: str | None = None
+    item_of: str | tuple[str, ...] | None = None
     line_item: bool = False
     template_item: str | None = None
     variants: Mapping[str, TagDef] | None = field(default=None, hash=False)
@@ -553,11 +555,16 @@ def item_rules(tags: Mapping[str, TagDef]) -> dict[str, ItemRule]:
     :param tags: Tag definitions.
     :returns: An ``ItemRule`` for each tag that sets ``item_of``.
     """
-    return {
-        name: ItemRule(tag_def.item_of.lower(), line=tag_def.line_item)
-        for name, tag_def in tags.items()
-        if tag_def.item_of is not None
-    }
+    rules: dict[str, ItemRule] = {}
+    for name, tag_def in tags.items():
+        if tag_def.item_of is None:
+            continue
+        holders = (
+            (tag_def.item_of,) if isinstance(tag_def.item_of, str) else tag_def.item_of
+        )
+        first, *others = (holder.lower() for holder in holders)
+        rules[name] = ItemRule(first, line=tag_def.line_item, also=tuple(others))
+    return rules
 
 
 VARIANT_FIELDS = frozenset(
@@ -608,19 +615,41 @@ _CONTAINER_FIELDS = ("template", "template_no_attr", "template_with_attr")
 """The fields of which a tag with ``template_item`` needs one, to render itself."""
 
 
+def _check_item_of(tag_def: TagDef) -> None:
+    """Store a list ``item_of`` as a tuple, and reject one of the wrong type.
+
+    :param tag_def: The definition to check.
+    :raises TypeError: If ``item_of`` is not a string or a tuple of strings.
+    :raises ValueError: If ``item_of`` is an empty tuple.
+    """
+    item_of = tag_def.item_of
+    if isinstance(item_of, list):
+        item_of = tuple(item_of)
+        object.__setattr__(tag_def, "item_of", item_of)
+    if isinstance(item_of, tuple):
+        if not all(isinstance(holder, str) for holder in item_of):
+            msg = f"TagDef item_of must hold strings, not {item_of!r}"
+            raise TypeError(msg)
+        if not item_of:
+            msg = "TagDef item_of is empty; name the tags that hold the item"
+            raise ValueError(msg)
+    elif item_of is not None and not isinstance(item_of, str):
+        msg = f"TagDef item_of must be a string, not {type(item_of).__name__}"
+        raise TypeError(msg)
+
+
 def _check_item(tag_def: TagDef) -> None:
     """Reject item fields of the wrong type, or that contradict how the tag parses.
 
     :param tag_def: The definition to check.
-    :raises TypeError: If ``item_of`` is not a string, or ``line_item`` or
-        ``reopen`` is not a bool.
-    :raises ValueError: If ``item_of`` is set on a raw, self-closing or
-        regex tag, ``line_item`` without ``item_of``, or a
-        ``template_item`` without ``{content}``.
+    :raises TypeError: If ``item_of`` is not a string or a tuple of strings,
+        or ``line_item`` or ``reopen`` is not a bool.
+    :raises ValueError: If ``item_of`` is an empty tuple, is set on a raw,
+        self-closing or regex tag, ``line_item`` without ``item_of``, or a
+        ``template_item`` without ``{content}``. ``_check_item_of`` raises
+        for the type of ``item_of``.
     """
-    if tag_def.item_of is not None and not isinstance(tag_def.item_of, str):
-        msg = f"TagDef item_of must be a string, not {type(tag_def.item_of).__name__}"
-        raise TypeError(msg)
+    _check_item_of(tag_def)
     for flag in ("line_item", "reopen"):
         value = getattr(tag_def, flag)
         if not isinstance(value, bool):

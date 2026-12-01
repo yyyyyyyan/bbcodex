@@ -1,8 +1,17 @@
 description = "Tags defined by the bbcode.org specification"
 layers = ["common"]
 
+# [li] holds its content up to the next [li] or the end of the list, so it
+# needs no closing tag. It belongs to both kinds of list.
+[tags.ul]
+role = "list"
+
+[tags.ol]
+role = "list_ordered"
+
 [tags.li]
-template = "- {content}\n"
+role = "list_item"
+item_of = ["ul", "ol"]
 
 # YouTube (embed as link)
 [tags.youtube]

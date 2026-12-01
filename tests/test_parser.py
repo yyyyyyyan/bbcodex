@@ -1408,6 +1408,94 @@ def _item(position: int, *children: Node, name: str = "*") -> TagNode:
     return TagNode(name, None, children, position=position)
 
 
+_BOTH_LISTS = {"li": ItemRule("ul", also=("ol",))}
+
+
+class TestItemInSeveralContainers:
+    """End an item that belongs to more than one container, as ``li`` does."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[ol][li]a[li]b[/ol]",
+                (
+                    TagNode(
+                        "ol",
+                        None,
+                        (
+                            _item(4, TextNode("a", 8), name="li"),
+                            _item(9, TextNode("b", 13), name="li"),
+                        ),
+                        position=0,
+                    ),
+                ),
+                id="siblings-in-the-second-container",
+            ),
+            pytest.param(
+                "[ul][li]a[ol][li]b[/ol][li]c[/ul]",
+                (
+                    TagNode(
+                        "ul",
+                        None,
+                        (
+                            _item(
+                                4,
+                                TextNode("a", 8),
+                                TagNode(
+                                    "ol",
+                                    None,
+                                    (_item(13, TextNode("b", 17), name="li"),),
+                                    position=9,
+                                ),
+                                name="li",
+                            ),
+                            _item(23, TextNode("c", 27), name="li"),
+                        ),
+                        position=0,
+                    ),
+                ),
+                id="a-nested-container-of-the-other-kind-scopes-the-item",
+            ),
+        ],
+    )
+    def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
+        """Let a container of either name end the item at the next item."""
+        assert parse(source, items=_BOTH_LISTS) == expected
+
+    def test_a_container_that_is_also_an_item_does_not_stop_a_sibling(self) -> None:
+        """End a row at the next row, though ``row`` holds cells, as a container."""
+        items = {"row": ItemRule("table"), "cell": ItemRule("row")}
+        assert parse("[table][row]a[row]b[/table]", items=items) == (
+            TagNode(
+                "table",
+                None,
+                (
+                    TagNode("row", None, (TextNode("a", 12),), position=7),
+                    TagNode("row", None, (TextNode("b", 18),), position=13),
+                ),
+                position=0,
+            ),
+        )
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[ol][li]a[/ol]", [], id="in-the-second-container"),
+            pytest.param(
+                "[li]a",
+                [("li", "Item outside [ul] or [ol]", 0)],
+                id="outside-both-names-them",
+            ),
+        ],
+    )
+    def test_reports(self, source: str, expected: list[tuple[str, str, int]]) -> None:
+        """Report an item outside every container, and name them all."""
+        events: list[RecoveryInfo] = []
+        parse(source, on_recovery=events.append, items=_BOTH_LISTS)
+        assert [(e.tag, e.message, e.position) for e in events] == expected
+
+
 class TestItems:
     """End items, which have no closing tag, where their rule says."""
 

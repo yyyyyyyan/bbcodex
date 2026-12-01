@@ -37,7 +37,7 @@ def emit_bbcode(
     :returns: The BBCode text.
     """
     rules = _NO_ITEMS if items is None else items
-    containers = {rule.container for rule in rules.values()}
+    containers = {name for rule in rules.values() for name in rule.containers}
     open_containers: Counter[str] = Counter()
     parts: list[str] = []
     stack: list[tuple[tuple[Node, ...], int, TagNode | None]] = [(nodes, 0, None)]
@@ -59,7 +59,10 @@ def emit_bbcode(
         rule = rules.get(node.name)
         following = children[index + 1] if index + 1 < len(children) else None
         if rule is not None and _ends_by_itself(
-            rule, following, rules, outside=not open_containers[rule.container]
+            rule,
+            following,
+            rules,
+            outside=not any(open_containers[name] for name in rule.containers),
         ):
             stack.append((node.children, 0, None))
         else:
