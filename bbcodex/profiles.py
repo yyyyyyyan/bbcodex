@@ -40,6 +40,7 @@ _WINDOWS_DEVICE_NAMES = frozenset(
 _TAGS_SECTION = "tags"
 _ROLES_SECTION = "roles"
 _SYNTAX_KEY = "syntax"
+_EXCLUDE_KEY = "exclude_tags"
 _TAG_DEF_FIELDS = frozenset(f.name for f in fields(TagDef))
 _REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
 
@@ -180,7 +181,7 @@ def resolve_profile(
     )
     tags.update(_parse_section(profile_data, _TAGS_SECTION))
 
-    exclude = _validate_string_list(profile_data, "exclude_tags")
+    exclude = _validate_string_list(profile_data, _EXCLUDE_KEY)
     for tag_name in exclude:
         tags.pop(tag_name, None)
 
@@ -297,8 +298,14 @@ def _resolve_layers(
     path: tuple[Path, ...],
     section: str,
     syntax: set[str] | None = None,
+    accumulated: dict[str, TagDef] | None = None,
 ) -> dict[str, TagDef]:
     """Merge the definitions of the layers, a later layer over an earlier one.
+
+    ``accumulated`` holds the definitions merged so far and is changed in
+    place, and returned. A layer of a layer merges into it too, so an
+    ``exclude_tags`` there removes what an earlier layer of the profile
+    defined, as it does at the top.
 
     ``path`` holds the layer files already in the chain, to detect a cycle
     (files, not names: a user's ``common.toml`` and the built-in one are two
@@ -308,7 +315,8 @@ def _resolve_layers(
     the built-ins only.
     """
     layers = _validate_string_list(profile_data, "layers")
-    accumulated: dict[str, TagDef] = {}
+    if accumulated is None:
+        accumulated = {}
 
     for layer_name in layers:
         layer_path = _find_toml_file(layer_name, search_dirs, builtin_fallback, "layer")
@@ -322,17 +330,20 @@ def _resolve_layers(
             syntax |= _syntax_of(layer_name, layer_data)
 
         new_path = (*path, layer_path)
-        inner = _resolve_layers(
+        _resolve_layers(
             layer_data,
             [] if layer_path.parent == builtin_fallback else search_dirs,
             builtin_fallback,
             new_path,
             section,
             syntax,
+            accumulated,
         )
-        accumulated.update(inner)
 
         accumulated.update(_parse_section(layer_data, section))
+        if section == _TAGS_SECTION:
+            for tag_name in _validate_string_list(layer_data, _EXCLUDE_KEY):
+                accumulated.pop(tag_name, None)
 
     return accumulated
 
@@ -344,6 +355,8 @@ def _validate_layer_keys(
     allowed = {"description", "layers", section}
     if section == _ROLES_SECTION:
         allowed.add(_SYNTAX_KEY)
+    else:
+        allowed.add(_EXCLUDE_KEY)
     unsupported = layer_data.keys() - allowed
     if unsupported:
         kind = "Preset" if section == _ROLES_SECTION else "Layer"

@@ -37,7 +37,8 @@ def _layer_error(key: str) -> str:
     """Return the error for a layer that sets the profile-only ``key``."""
     return (
         f"\u2717 Error: Layer 'bad_layer' contains unsupported top-level keys: "
-        f"'{key}'. Layers only support 'description', 'layers', 'tags'."
+        f"'{key}'. Layers only support 'description', 'exclude_tags', 'layers', "
+        "'tags'."
     )
 
 
@@ -258,7 +259,7 @@ class TestCommandErrors:
     ) -> None:
         """Exit 1 with a one-line error when a layer sets profile-only keys."""
         (tmp_path / "bad_layer.toml").write_text(
-            'exclude_tags = ["b"]\n', encoding="utf-8"
+            'markdown_preset = "gfm"\n', encoding="utf-8"
         )
         (tmp_path / "child.toml").write_text(
             'layers = ["bad_layer"]\n', encoding="utf-8"
@@ -270,7 +271,7 @@ class TestCommandErrors:
         )
         assert (result.exit_code, _one_line(result.output)) == (
             1,
-            _layer_error("exclude_tags"),
+            _layer_error("markdown_preset"),
         )
 
     @pytest.mark.parametrize(

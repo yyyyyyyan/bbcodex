@@ -176,6 +176,80 @@ class TestLayerResolution:
                 {"b": "**{content}**"},
                 id="exclude-a-layer-tag",
             ),
+            pytest.param(
+                {
+                    "base": f'exclude_tags = ["b"]\n\n{_B_TOML}',
+                    "top": 'layers = ["base"]\n',
+                },
+                {},
+                id="a-layer-excludes-its-own-tag",
+            ),
+            pytest.param(
+                {
+                    "inner": f'[tags.aud]\ntemplate = "audio"\n\n{_B_TOML}',
+                    "outer": 'layers = ["inner"]\nexclude_tags = ["aud"]\n',
+                    "top": 'layers = ["outer"]\n',
+                },
+                {"b": "**{content}**"},
+                id="a-layer-excludes-a-tag-of-its-layer",
+            ),
+            pytest.param(
+                {
+                    "inner": '[tags.aud]\ntemplate = "audio"\n',
+                    "outer": 'layers = ["inner"]\nexclude_tags = ["aud"]\n',
+                    "top": 'layers = ["outer"]\n\n[tags.aud]\ntemplate = "mine"\n',
+                },
+                {"aud": "mine"},
+                id="the-profile-defines-an-excluded-tag-again",
+            ),
+            pytest.param(
+                {
+                    "first": 'exclude_tags = ["t"]\n\n[tags.t]\ntemplate = "A"\n',
+                    "second": '[tags.t]\ntemplate = "B"\n',
+                    "top": 'layers = ["first", "second"]\n',
+                },
+                {"t": "B"},
+                id="a-later-layer-defines-an-excluded-tag-again",
+            ),
+            pytest.param(
+                {
+                    "first": '[tags.t]\ntemplate = "A"\n',
+                    "second": 'exclude_tags = ["t"]\n',
+                    "top": 'layers = ["first", "second"]\n',
+                },
+                {},
+                id="a-later-layer-excludes-an-earlier-layer-tag",
+            ),
+            pytest.param(
+                {
+                    "first": '[tags.t]\ntemplate = "A"\n',
+                    "dropper": 'exclude_tags = ["t"]\n',
+                    "wrapper": 'layers = ["dropper"]\n',
+                    "top": 'layers = ["first", "wrapper"]\n',
+                },
+                {},
+                id="a-nested-layer-excludes-an-earlier-sibling-tag",
+            ),
+            pytest.param(
+                {
+                    "dropper": 'exclude_tags = ["t"]\n',
+                    "wrapper": 'layers = ["dropper"]\n\n[tags.t]\ntemplate = "W"\n',
+                    "top": 'layers = ["wrapper"]\n',
+                },
+                {"t": "W"},
+                id="a-layer-defines-a-tag-its-own-layer-excludes",
+            ),
+            pytest.param(
+                {
+                    "first": '[tags.t]\ntemplate = "A"\n',
+                    "dropper": 'exclude_tags = ["t"]\n',
+                    "wrapper": 'layers = ["dropper"]\n',
+                    "last": '[tags.t]\ntemplate = "L"\n',
+                    "top": 'layers = ["first", "wrapper", "last"]\n',
+                },
+                {"t": "L"},
+                id="a-later-sibling-defines-the-tag-again",
+            ),
         ],
     )
     def test_resolves(
@@ -277,12 +351,12 @@ class TestInvalidProfile:
             ),
             pytest.param(
                 {
-                    "base": f'exclude_tags = ["b"]\n\n{_B_TOML}',
+                    "base": f'exclude_tags = "b"\n\n{_B_TOML}',
                     "top": 'layers = ["base"]\n',
                 },
-                ValueError,
-                "unsupported top-level keys",
-                id="exclude-tags-in-layer",
+                TypeError,
+                "'exclude_tags' must be a list",
+                id="exclude-tags-in-layer-not-a-list",
             ),
             pytest.param(
                 {
@@ -439,6 +513,32 @@ class TestPresetLayersInline:
         profile = resolve_profile(data, [profile_dir])
         assert dict(profile.tags) == {"b": TagDef(template=expected)}
         assert profile.default_preset == "test_preset"
+
+
+class TestLayerOnRed:
+    """Test that a profile can build on the built-in ``red`` profile."""
+
+    def test_keeps_the_tags_red_excludes_out(self, tmp_path: Path) -> None:
+        """Load a profile with ``layers = ["red"]`` that has no ``[mp3]`` tag."""
+        _write_files(tmp_path, {"mine": 'layers = ["red"]\n'})
+        tags = load_profile("mine", [tmp_path]).tags
+        assert "mp3" not in tags
+        assert "php" in tags
+
+    def test_converts_like_red(self, tmp_path: Path) -> None:
+        """Read ``[MP3 / 320]`` as text and ``[php]`` as ``red`` does."""
+        _write_files(tmp_path, {"mine": 'layers = ["red"]\n'})
+        source = "Album [MP3 / 320] [php]x[/php]"
+        expected = BBCode(profile="red").convert(source)
+        mine = BBCode(profile="mine", profile_dirs=[tmp_path])
+        assert mine.convert(source) == expected
+
+    def test_a_profile_can_define_an_excluded_tag_again(self, tmp_path: Path) -> None:
+        """Let the profile's own ``[mp3]`` replace the exclusion of the layer."""
+        toml = 'layers = ["red"]\n\n[tags.mp3]\ntemplate = "<{content}>"\n'
+        _write_files(tmp_path, {"mine": toml})
+        bb = BBCode(profile="mine", profile_dirs=[tmp_path])
+        assert bb.convert("[mp3]x[/mp3]") == "<x>"
 
 
 class TestBuiltinAttrPatterns:

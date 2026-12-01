@@ -52,7 +52,7 @@ A layer can have layers of its own, and bbcodex resolves them all. When two laye
 
 The layers of a built-in profile are always built-in profiles, also when your own profile builds on it. A `common.toml` in your profile directory does not change `xenforo`. To change what a built-in profile does, write a profile of your own that layers on it and overrides the tags.
 
-A layer file may contain only `description`, `layers` and `tags`. The profile-level keys `exclude_tags`, `markdown_preset` and `unknown_tags` belong in the profile that uses the layer, and a layer that sets one of them raises `ValueError`.
+A layer file may contain only `description`, `layers`, `tags` and `exclude_tags`. The profile-level keys `markdown_preset` and `unknown_tags` belong in the profile that uses the layer, and a layer that sets one of them raises `ValueError`.
 
 ## Excluding tags
 
@@ -62,6 +62,8 @@ A layer file may contain only `description`, `layers` and `tags`. The profile-le
 layers = ["common"]
 exclude_tags = ["color", "size"]
 ```
+
+A layer can set `exclude_tags` too. It removes tags from what that layer and the layers before it define, so a later layer, or the profile itself, can define the tag again. The built-in `red` profile excludes `mp3` this way, and a profile that layers on `red` keeps `[mp3]` as plain text unless it defines the tag itself.
 
 ## Custom profiles
 
