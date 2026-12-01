@@ -39,7 +39,7 @@ template = "{content}"
 
 # Inline code (XenForo-specific)
 [tags.icode]
-role = "code"
+role = "inline_code"
 
 # Inline spoiler
 [tags.ispoiler]

@@ -158,7 +158,7 @@ class TestXenforoMedia:
     @pytest.mark.parametrize(
         ("tag", "expected"),
         [
-            pytest.param("code", "`[media=youtube]abc[/media]`", id="code"),
+            pytest.param("code", "```\n[media=youtube]abc[/media]\n```", id="code"),
             pytest.param("plain", r"\[media=youtube\]abc\[/media\]", id="plain"),
         ],
     )
@@ -285,7 +285,7 @@ class TestPresetsRenderEveryProfile:
         [
             ("gazelle", "[hide]x[/hide]", "[spoiler]x[/spoiler]"),
             ("xenforo", "[ispoiler]x[/ispoiler]", "[spoiler]x[/spoiler]"),
-            ("xenforo", "[icode]x[/icode]", "[code]x[/code]"),
+            ("xenforo", "a [icode]x[/icode]", "a [code]x[/code]"),
             ("ggn", "[important]x[/important]", "[b]x[/b]"),
         ],
     )
@@ -354,9 +354,9 @@ def _raw_tag_pairs() -> list[tuple[str, str]]:
 
 
 _UNCLOSED_RAW_MARKDOWN = {
-    "code": "`[b]x`",
-    "php": "`[b]x`",
-    "html": "`[b]x`",
+    "code": "```\n[b]x\n```",
+    "php": "```php\n[b]x\n```",
+    "html": "```html\n[b]x\n```",
     "pre": "```\n[b]x\n```",
     "codeblock": "```\n[b]x\n```",
     "plain": r"\[b\]x",
@@ -365,7 +365,13 @@ _UNCLOSED_RAW_MARKDOWN = {
     "noparse": r"\[b\]x",
     "attach": r"[Attachment: \[b\]x]",
 }
-"""Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile."""
+"""Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile.
+
+``_UNCLOSED_RAW_MARKDOWN_IN`` holds the exceptions, by profile and tag.
+"""
+
+_UNCLOSED_RAW_MARKDOWN_IN = {("red", "php"): "```\n[b]x\n```"}
+"""Markdown of ``[<tag>][b]x`` where a profile's raw tag differs from the rest."""
 
 
 class TestUnclosedRawTag:
@@ -378,7 +384,10 @@ class TestUnclosedRawTag:
             f"add {tag!r} to _UNCLOSED_RAW_MARKDOWN: the Markdown of [{tag}][b]x"
         )
         result = BBCode(profile=profile).convert(f"[{tag}][b]x")
-        assert result == _UNCLOSED_RAW_MARKDOWN[tag]
+        expected = _UNCLOSED_RAW_MARKDOWN_IN.get(
+            (profile, tag), _UNCLOSED_RAW_MARKDOWN[tag]
+        )
+        assert result == expected
 
     @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs())
     def test_validate_reports_only_the_unclosed_tag(
@@ -435,7 +444,7 @@ class TestUnclosedRawTag:
     ) -> None:
         """Treat ``[CODE]...[/Code]`` as a closed raw tag."""
         bb = BBCode(profile=profile)
-        assert bb.convert("[CODE][b]x[/Code]") == "`[b]x`"
+        assert bb.convert("[CODE][b]x[/Code]") == "```\n[b]x\n```"
         assert bb.validate("[CODE][b]x[/Code]") == []
 
     @pytest.mark.parametrize("profile", ALL_PROFILES)
@@ -443,7 +452,7 @@ class TestUnclosedRawTag:
         """End the raw content at the closing tag of a tag open around it."""
         bb = BBCode(profile=profile)
         source = "[quote][code]x[/quote] after [b]bold[/b]"
-        assert bb.convert(source) == "> `x`\n\nafter **bold**"
+        assert bb.convert(source) == "> ```\n> x\n> ```\n\nafter **bold**"
         fixed = bb.fix(source)
         assert fixed == "[quote][code]x[/code][/quote] after [b]bold[/b]"
         assert bb.validate(fixed) == []
@@ -463,7 +472,7 @@ class TestUnclosedRawTag:
         """End the raw content at an enclosing close that an attribute spans."""
         bb = BBCode(profile=profile)
         source = "[quote][code]a[b [/quote] x] after"
-        assert bb.convert(source) == "> `a[b `\n\nx\\] after"
+        assert bb.convert(source) == "> ```\n> a[b\n> ```\n\nx\\] after"
         fixed = bb.fix(source)
         assert fixed == "[quote][code]a[b [/code][/quote] x] after"
         assert bb.validate(fixed) == []
@@ -500,7 +509,7 @@ class TestUnclosedRawTag:
         """
         bb = BBCode(profile=profile)
         assert bb.convert("[quote][code]x[/quote] [code]y[/code]") == (
-            "> `x[/quote] [code]y`"
+            "> ```\n> x[/quote] [code]y\n> ```"
         )
 
     def test_a_raw_tag_inside_a_table_cell_ends_at_the_cell(self) -> None:
@@ -508,7 +517,8 @@ class TestUnclosedRawTag:
         bb = BBCode(profile="common")
         source = "[table][tr][td][code]x[/td][/tr][/table] tail [b]t[/b]"
         assert bb.convert(source) == (
-            "<table>\n\n<tr>\n\n<td>\n\n`x`\n\n</td></tr>\n\n</table>\n\ntail **t**"
+            "<table>\n\n<tr>\n\n<td>\n\n```\nx\n```\n\n</td></tr>\n\n</table>"
+            "\n\ntail **t**"
         )
         assert bb.fix(source) == (
             "[table][tr][td][code]x[/code][/td][/tr][/table] tail [b]t[/b]"
@@ -519,7 +529,7 @@ class TestUnclosedRawTag:
         """End an unclosed raw tag in a list item at the list's closing tag."""
         bb = BBCode(profile=profile)
         source = "[list][*][code]x[/list] tail [b]t[/b]"
-        assert bb.convert(source) == "- `x`\n\ntail **t**"
+        assert bb.convert(source) == "- ```\n  x\n  ```\n\ntail **t**"
         assert bb.fix(source) == "[list][*][code]x[/code][/list] tail [b]t[/b]"
 
     def test_the_text_before_a_closing_tag_of_a_closed_tag_stays_raw(self) -> None:
@@ -530,7 +540,7 @@ class TestUnclosedRawTag:
     def test_a_regex_tag_before_the_raw_tag_still_applies(self) -> None:
         """Apply a profile's regex tag in the text before an unclosed raw tag."""
         bb = BBCode(profile="gazelle")
-        assert bb.convert("==H==\n[code][b]x") == "## H\n\n`[b]x`"
+        assert bb.convert("==H==\n[code][b]x") == "## H\n\n```\n[b]x\n```"
 
     def test_a_tag_that_is_raw_and_self_closing_does_not_stop_parsing(self) -> None:
         """Let a self-closing tag win over raw, so the rest of the text is parsed."""
@@ -796,7 +806,7 @@ class TestRegexTagsLeakIntoRawTags:
     def test_list_stays_literal_in_code(self) -> None:
         """Keep list markup verbatim inside ``[code]``."""
         result = BBCode().convert("[code][list][*]x[/list][/code]")
-        assert result == "`[list][*]x[/list]`"
+        assert result == "```\n[list][*]x[/list]\n```"
 
     @pytest.mark.parametrize(
         ("profile", "source", "expected"),
@@ -804,7 +814,7 @@ class TestRegexTagsLeakIntoRawTags:
             pytest.param(
                 "common",
                 "[list][*][code][list][/code][/list]",
-                "- `[list]`",
+                "- ```\n  [list]\n  ```",
                 id="list-in-code-in-list",
             ),
             pytest.param(
@@ -846,13 +856,13 @@ class TestRegexTagsLeakIntoRawTags:
             pytest.param(
                 "common",
                 "[code][list][*]x[/list]",
-                "`[list][*]x[/list]`",
+                "```\n[list][*]x[/list]\n```",
                 id="list-in-code",
             ),
             pytest.param(
                 "common",
                 "[quote][code][list][*]x[/list][/quote]after",
-                "> `[list][*]x[/list]`\n\nafter",
+                "> ```\n> [list][*]x[/list]\n> ```\n\nafter",
                 id="ended-by-enclosing-close",
             ),
             pytest.param(
@@ -873,7 +883,7 @@ class TestRegexTagsLeakIntoRawTags:
             pytest.param(
                 "common",
                 "[list][*][code]x[/*][*]b[/list]",
-                "- `x`\n- b",
+                "- ```\n  x\n  ```\n- b",
                 id="ended-by-the-item-closing-tag",
             ),
         ],

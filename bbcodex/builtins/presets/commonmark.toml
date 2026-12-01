@@ -41,6 +41,11 @@ content_prefix = "> "
 template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
 
+# Code that stays in its line, such as XenForo's [ICODE]
+[roles.inline_code]
+template = "`{content}`"
+single_line = true
+
 # Spoiler (HTML details element — valid in CommonMark)
 [roles.spoiler]
 template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"

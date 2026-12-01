@@ -68,7 +68,7 @@ The CLI uses the first of these that is set:
 
 ## Roles
 
-Every built-in preset defines these 26 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` previews only each role's main template.
+Every built-in preset defines these 27 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` previews only each role's main template.
 
 | Role | Tags in `common` | `commonmark` template |
 |---|---|---|
@@ -83,7 +83,8 @@ Every built-in preset defines these 26 roles. The table shows the tags of the `c
 | `email` | `[email]` | `[{content}](mailto:{attr|url})` |
 | `image` | `[img]` | `![{attr.alt}]({text|image})` |
 | `quote` | `[quote]` | `{content}` |
-| `code` | `[code]` | `` `{content}` `` |
+| `code` | `[code]` | `` `{content}` ``, with a code block as `template_block` |
+| `inline_code` | (none) | `` `{content}` `` |
 | `preformatted` | `[pre]` | `` ```\n{content}\n``` `` |
 | `spoiler` | `[spoiler]` | `<details><summary>Spoiler</summary>\n\n{content}\n\n</details>` |
 | `hr` | `[hr]` | `---` |

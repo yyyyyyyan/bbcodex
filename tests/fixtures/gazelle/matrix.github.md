@@ -63,7 +63,9 @@ Radiohead
 
 $$E = mc^2$$
 
-`inline_code`
+```
+inline_code
+```
 
 - item one
 - item two

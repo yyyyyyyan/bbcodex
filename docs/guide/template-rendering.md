@@ -37,7 +37,7 @@ The text in `{content}` is escaped by where the template puts it:
 
 A tag with a `content_prefix` that follows text on its line, and has no usable `template_inline`, starts a paragraph of its own. A blank line goes before it and after it, so `text [quote]q[/quote] more` renders `text`, a quote, and `more`. After only a list or quote marker it stays on that line, inside the item. Inside a list item, the quote and the text after it are indented to the item. The spaces and line breaks that start the text after the quote are dropped.
 
-A tag whose template has no line break, such as bold, a link or a heading, cannot hold a block. A quote inside it stays on the line: `**text > q more**`. A tag whose template starts with a code fence, a rule (`---`), or a `<table>` or `<details>` tag works the other way. That covers `[hr]`, `[pre]`, a multi-line `[code]`, `[table]` and a spoiler with a title. After text on its line, such a tag starts a paragraph of its own, and the text that follows it starts another. So `[hr]text` is `---`, a blank line and `text`, not `---text`.
+A tag whose template has no line break, such as bold, a link or a heading, cannot hold a block. A quote inside it stays on the line: `**text > q more**`. A tag whose template starts with a code fence, a rule (`---`), or a `<table>` or `<details>` tag works the other way. That covers `[hr]`, `[pre]`, a `[code]` block, `[table]` and a spoiler with a title. After text on its line, such a tag starts a paragraph of its own, and the text that follows it starts another. So `[hr]text` is `---`, a blank line and `text`, not `---text`.
 
 ## Code fences and code spans
 

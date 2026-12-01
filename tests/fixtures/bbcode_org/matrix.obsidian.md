@@ -38,7 +38,9 @@ centered
 1. one
 2. two
 
-`inline_code`
+```
+inline_code
+```
 
 [YouTube](https://www.youtube.com/watch?v=dQw4w9WgXcQ)
 

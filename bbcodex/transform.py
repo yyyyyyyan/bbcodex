@@ -1334,10 +1334,10 @@ def transform(
     """
     walk = _Walk(tags, _OutputBudget(max_output), syntax, escape=escape)
     budget = walk.budget
-    stack = [_Frame(iter(nodes), [], [], None)]
+    stack = [_Frame(_Children(tuple(nodes)), [], [], None)]
     while True:
         frame = stack[-1]
-        node = next(frame.children, None)
+        node = frame.children.next()
         if node is None:
             stack.pop()
             content = "".join(frame.parts)
@@ -1520,6 +1520,31 @@ class _OutputBudget:
         self.used += size
 
 
+class _Children:
+    """The nodes of one level, read one at a time, with a look at the next one."""
+
+    __slots__ = ("_index", "_nodes")
+
+    def __init__(self, nodes: tuple[Node, ...]) -> None:
+        self._nodes = nodes
+        self._index = 0
+
+    def next(self) -> Node | None:
+        """Return the next node and move past it, or ``None`` after the last."""
+        node = self.peek()
+        self._index += 1
+        return node
+
+    def peek(self) -> Node | None:
+        """Return the next node without moving past it, or ``None`` after the last."""
+        return self._nodes[self._index] if self._index < len(self._nodes) else None
+
+    def following(self) -> Iterator[Node]:
+        """Yield the nodes still to read, in order, without moving past them."""
+        for index in range(self._index, len(self._nodes)):
+            yield self._nodes[index]
+
+
 @dataclass(frozen=True, slots=True)
 class _Frame:
     """Hold one level of the explicit stack that ``transform`` walks.
@@ -1527,7 +1552,7 @@ class _Frame:
     The stack replaces recursion, so input nested thousands of levels
     deep does not exhaust Python's recursion limit.
 
-    :param children: Iterator over the nodes still to render at this level.
+    :param children: The nodes still to render at this level.
     :param parts: Non-empty rendered output of the nodes already visited.
     :param text_parts: Non-empty text of the nodes already visited, without
         markup.
@@ -1553,7 +1578,7 @@ class _Frame:
     :param items: One item: how many items of ``tag`` have rendered.
     """
 
-    children: Iterator[Node]
+    children: _Children
     parts: list[str]
     text_parts: list[str]
     tag: TagNode | None
@@ -1646,7 +1671,7 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
         table_part == "table" and not parent.inline_only and _is_pipe_table(node, tags)
     )
     return _Frame(
-        iter(node.children),
+        _Children(node.children),
         [],
         [],
         node,
@@ -2081,7 +2106,13 @@ def _render_template(
         return None
     is_inline = _last_char(parent.parts) not in ("", "\n")
     content = _join_lines(tag_def, content)
-    chosen = _choose_with_attr(tag_def, node.attr, content, is_inline=is_inline)
+    chosen = _choose_with_attr(
+        tag_def,
+        node.attr,
+        content,
+        is_inline=is_inline,
+        alone=not is_inline and _ends_line(parent),
+    )
     if chosen is None:
         return None
     template, mode, attr = chosen
@@ -2224,14 +2255,19 @@ _RenderMode = Literal["inline", "distribute", "block"]
 
 
 def _choose_with_attr(
-    tag_def: TagDef, attr: str | None, content: str, *, is_inline: bool
+    tag_def: TagDef,
+    attr: str | None,
+    content: str,
+    *,
+    is_inline: bool,
+    alone: bool,
 ) -> tuple[str, _RenderMode, str | None] | None:
     """Pick the template and the attribute that render a tag, if a template applies.
 
     A tag whose chosen template reads only ``{attr.0}``, and whose attribute
     holds no such value, renders as a tag with no attribute.
     """
-    chosen = _choose_template(tag_def, attr, content, is_inline=is_inline)
+    chosen = _choose_template(tag_def, attr, content, is_inline=is_inline, alone=alone)
     if (
         chosen is not None
         and attr is not None
@@ -2239,14 +2275,27 @@ def _choose_with_attr(
         and not parse_attrs(attr).get(_POSITIONAL_KEY, "").strip()
     ):
         attr = None
-        chosen = _choose_template(tag_def, attr, content, is_inline=is_inline)
+        chosen = _choose_template(
+            tag_def, attr, content, is_inline=is_inline, alone=alone
+        )
     return None if chosen is None else (*chosen, attr)
 
 
 def _choose_template(
-    tag_def: TagDef, attr: str | None, content: str, *, is_inline: bool
+    tag_def: TagDef,
+    attr: str | None,
+    content: str,
+    *,
+    is_inline: bool,
+    alone: bool = False,
 ) -> tuple[str, _RenderMode] | None:
-    """Pick the template that renders a tag, and how, or ``None`` if none applies."""
+    """Pick the template that renders a tag, and how, or ``None`` if none applies.
+
+    ``template_block`` applies when the content holds a line break, when the
+    tag stands on a line of its own (``alone``), and when the tag has an
+    attribute that only ``template_block`` shows, such as a code block's
+    language.
+    """
     if (
         is_inline
         and "\n" not in content
@@ -2259,8 +2308,11 @@ def _choose_template(
     else:
         base = tag_def.template_no_attr or tag_def.template
     multiline = "\n" in content
-    if multiline and tag_def.template_block is not None:
-        selected = tag_def.template_block
+    block = tag_def.template_block
+    if block is not None and (
+        multiline or alone or _only_block_shows(attr, block, base)
+    ):
+        selected = block
     else:
         selected = base
     if selected is None:
@@ -2268,6 +2320,40 @@ def _choose_template(
     if base is not None and tag_def.distribute and multiline:
         return base, "distribute"
     return selected, "block"
+
+
+def _only_block_shows(attr: str | None, block: str, base: str | None) -> bool:
+    """Tell whether a tag's attribute is shown by ``block`` and not by ``base``.
+
+    An attribute that is empty, or holds only quotes around nothing but
+    spaces, as ``[code=""]`` does, shows nothing.
+    """
+    if attr is None or not _unquote_attr(attr).strip():
+        return False
+    return (
+        base is not None
+        and bool(_parse_template(block).attr_keys)
+        and not _parse_template(base).attr_keys
+    )
+
+
+def _ends_line(parent: _Frame) -> bool:
+    """Tell whether the tag just rendered in ``parent`` ends its line.
+
+    It does when a line break, after spaces or tabs, or the end of
+    ``parent`` follows it, unless ``parent`` cannot hold a block, as bold
+    can't: what follows the bold is not known yet. The spaces and tabs may
+    span several text nodes; a tag after them is content on the line.
+    """
+    if parent.inline_only:
+        return False
+    for node in parent.children.following():
+        if not isinstance(node, TextNode):
+            return False
+        rest = node.text.lstrip(" \t")
+        if rest:
+            return rest.startswith("\n")
+    return True
 
 
 def _distributed_size_bound(base: str, content: str, attr: str | None) -> int:

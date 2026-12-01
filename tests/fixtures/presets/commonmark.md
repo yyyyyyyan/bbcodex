@@ -67,9 +67,9 @@ after
 > **Warning:**
 > an alert after a quote
 
-``a` **b** `c``
+span: ``a` **b** `c``
 
-`` `edge` ``
+span: `` `edge` ``
 
 ```ab
 line
@@ -102,13 +102,13 @@ line
 
 > quoted
 
-```a``b```
+span: ```a``b```
 
 after the span
 
 more text
 
-``  a`b  ``
+span: ``  a`b  ``
 
 - text
 

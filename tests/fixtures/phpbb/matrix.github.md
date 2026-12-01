@@ -47,7 +47,9 @@ fonted
 1. one
 2. two
 
-`inline_code`
+```
+inline_code
+```
 
 | Header |
 | --- |

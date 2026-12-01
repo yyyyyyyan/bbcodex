@@ -65,7 +65,9 @@ text <details><summary>Spoiler</summary>secret</details> more
 1. one
 2. two
 
-`inline_code`
+```
+inline_code
+```
 
 not \[b\]parsed\[/b\]
 

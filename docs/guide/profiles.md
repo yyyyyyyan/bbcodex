@@ -243,7 +243,7 @@ A tag picks one of these template fields:
 | `template` | No other field applies |
 | `template_no_attr` | The tag has no attribute, or its attribute holds no value for a template that reads only `{attr.0}`, as `[quote=""]` and `[URL unfurl="true"]` do |
 | `template_with_attr` | The tag has an attribute |
-| `template_block` | The content holds a line break |
+| `template_block` | The content holds a line break, the tag stands on a line of its own and not inside markup that holds no block, such as bold, or the tag has an attribute that `template_block` shows and the other template doesn't, such as a code block's language |
 | `template_inline` | The tag follows text on its line and its content holds no line break. A tag with an attribute and a `template_with_attr` uses that template instead |
 
 #### Regex mode

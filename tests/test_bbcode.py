@@ -197,7 +197,38 @@ class TestCodeAndLists:
                 id="code-block-with-language",
             ),
             pytest.param("[code]\nx = 1\n[/code]", "```\nx = 1\n```", id="code-block"),
-            pytest.param("[code]x = 1[/code]", "`x = 1`", id="inline-code"),
+            pytest.param(
+                "[code]x = 1[/code]", "```\nx = 1\n```", id="one-line-code-alone"
+            ),
+            pytest.param(
+                "a\n[code=php]x[/code]\nb",
+                "a\n\n```php\nx\n```\n\nb",
+                id="one-line-code-on-its-own-line",
+            ),
+            pytest.param(
+                "a [code=php]x[/code] b",
+                "a\n\n```php\nx\n```\n\nb",
+                id="code-with-language-in-a-line",
+            ),
+            pytest.param("a [code]x[/code] b", "a `x` b", id="inline-code"),
+            pytest.param("[code]x[/code] b", "`x` b", id="code-before-text"),
+            pytest.param(
+                "[code]x[/code] [b]y[/b]", "`x` **y**", id="code-before-space-and-a-tag"
+            ),
+            pytest.param(
+                '[code=""]x[/code] y', "`x` y", id="empty-quoted-language-in-a-line"
+            ),
+            pytest.param(
+                "a [code=' ']x[/code] b", "a `x` b", id="blank-quoted-language-mid-line"
+            ),
+            pytest.param("[code=]x[/code] y", "`x` y", id="empty-language-in-a-line"),
+            pytest.param("[code]x[/code][b]y[/b]", "`x`**y**", id="code-before-a-tag"),
+            pytest.param("[b][code]x[/code][/b]", "**`x`**", id="code-in-bold"),
+            pytest.param(
+                "[list][*][code]x[/code]  \n[/list]",
+                "- ```\n  x\n  ```",
+                id="code-alone-in-an-item",
+            ),
             pytest.param(
                 "[list=1][*]first[*]second[*]third[/list]",
                 "1. first\n2. second\n3. third",
@@ -214,6 +245,18 @@ class TestCodeAndLists:
     def test_converts(self, source: str, expected: str) -> None:
         """Render code as a span or a fence, and lists with their markers."""
         assert BBCode().convert(source) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[icode]x[/icode]", "`x`", id="alone"),
+            pytest.param("[icode=php]x[/icode]", "`x`", id="with-attribute"),
+            pytest.param("[icode]a\nb[/icode]", "`a b`", id="lines-joined"),
+        ],
+    )
+    def test_xenforo_icode_stays_a_span(self, source: str, expected: str) -> None:
+        """Render XenForo's ``[ICODE]`` as a code span wherever it stands."""
+        assert BBCode(profile="xenforo").convert(source) == expected
 
 
 class TestDefaults:
@@ -819,13 +862,15 @@ class TestRawTagIntegration:
     def test_convert_preserves_raw_content(self) -> None:
         """Keep BBCode inside a code block as literal text."""
         bb = BBCode(profile="common")
-        assert bb.convert("[code][b]not bold[/b][/code]") == "`[b]not bold[/b]`"
+        assert bb.convert("[code][b]not bold[/b][/code]") == (
+            "```\n[b]not bold[/b]\n```"
+        )
 
     def test_convert_code_block_with_brackets(self) -> None:
         """Keep brackets inside a code block as written."""
         bb = BBCode(profile="red")
         result = bb.convert("[php]Ra - To Sirius [MP3 / 320][/php]")
-        assert result == "`Ra - To Sirius [MP3 / 320]`"
+        assert result == "```\nRa - To Sirius [MP3 / 320]\n```"
 
     def test_fix_raw_tag_round_trip(self) -> None:
         """Leave the content of a raw tag alone."""
@@ -914,7 +959,7 @@ class TestRoles:
     def test_bound_tag_keeps_raw_flag(self) -> None:
         """Keep the tag's ``raw`` flag when binding."""
         bb = BBCode().with_tags(src=TagDef(role="code", raw=True))
-        assert bb.convert("[src][b]x[/b][/src]") == "`[b]x[/b]`"
+        assert bb.convert("[src][b]x[/b][/src]") == "```\n[b]x[/b]\n```"
 
     def test_bound_tag_inherits_role_self_closing(self) -> None:
         """Make a tag self-closing when its role is."""
@@ -955,7 +1000,7 @@ class TestRoles:
                 "#": TagDef(template="1. {content}", item_of="list", line_item=True),
             }
         )
-        assert bb.convert("[#]a\n[code]x[/#] :)") == "1. a\n\n`x[/#] :)`"
+        assert bb.convert("[#]a\n[code]x[/#] :)") == "1. a\n\n```\nx[/#] :)\n```"
 
     def test_tags_property_shows_bound_definition(self) -> None:
         """Expose the preset's rendering for role tags in ``tags``."""

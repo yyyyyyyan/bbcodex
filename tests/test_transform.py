@@ -148,9 +148,18 @@ class TestTemplates:
             ),
             pytest.param(
                 _CODE_TAGS,
-                _wrap("code", "inline"),
-                "`inline`",
-                id="no-block-for-a-line",
+                _wrap("code", "alone"),
+                "```\nalone\n```",
+                id="block-for-a-tag-alone-on-its-line",
+            ),
+            pytest.param(
+                _CODE_TAGS,
+                (
+                    TextNode("a ", 0),
+                    TagNode("code", None, (TextNode("inline", 8),), position=2),
+                ),
+                "a `inline`",
+                id="no-block-in-a-line",
             ),
             pytest.param(
                 {
@@ -334,8 +343,11 @@ class TestFenceLength:
 
     def test_single_line_code_span_is_not_a_fence(self) -> None:
         """Treat a single-line code span as a span, not as a fence."""
-        nodes = (TagNode("code", None, (TextNode("a```b", 6),), position=0),)
-        assert transform(nodes, {"code": self._FENCED}) == "````a```b````"
+        nodes = (
+            TextNode("x ", 0),
+            TagNode("code", None, (TextNode("a```b", 8),), position=2),
+        )
+        assert transform(nodes, {"code": self._FENCED}) == "x ````a```b````"
 
 
 class TestInlineCodeSpan:
@@ -1541,8 +1553,8 @@ class TestAttrWithoutValue:
             pytest.param(
                 "{attr}|{content}",
                 "A:{attr.0} C:{content}",
-                "[x k=v]a[/x]",
-                "k=v|a",
+                "t [x k=v]a[/x]",
+                "t k=v|a",
                 id="inline-content-uses-the-template",
             ),
         ],

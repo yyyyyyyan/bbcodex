@@ -52,7 +52,9 @@ a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
 
 <td>
 
-`&lt;img src=x onerror=alert(1)&gt;`
+```
+&lt;img src=x onerror=alert(1)&gt;
+```
 
 </td></tr>
 
@@ -64,7 +66,9 @@ a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
 
 <td>
 
-`&lt;img src=x onerror=alert(2)&gt;`
+```
+&lt;img src=x onerror=alert(2)&gt;
+```
 
 more
 

@@ -57,11 +57,17 @@ sized
 1. one
 2. two
 
-`inline_code`
+```
+inline_code
+```
 
-`<div>test</div>`
+```html
+<div>test</div>
+```
 
-`echo "hi";`
+```php
+echo "hi";
+```
 
 <table>
 

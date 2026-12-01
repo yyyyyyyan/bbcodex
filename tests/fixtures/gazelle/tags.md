@@ -34,7 +34,9 @@ Radiohead
 
 $$E = mc^2$$
 
-`inline_code`
+```
+inline_code
+```
 
 ```
 preformatted
