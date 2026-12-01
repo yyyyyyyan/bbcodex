@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import re
 import types
 from typing import TYPE_CHECKING
@@ -25,7 +26,7 @@ from bbcodex.profiles import (
     resolve_profile,
     ResolvedProfile,
 )
-from bbcodex.transform import apply_regex_tags, TagDef
+from bbcodex.transform import apply_regex_tags, item_rules, TagDef
 from tests.conftest import ALL_PRESETS, ALL_PROFILES, assert_scales_linearly
 
 if TYPE_CHECKING:
@@ -472,6 +473,119 @@ class TestBuiltinProfileLayers:
         """Take ``xenforo.toml`` from the user's directory over the built-in one."""
         _write_toml(tmp_path / "xenforo.toml", '[tags.x]\ntemplate = "X"\n')
         assert list(load_profile("xenforo", [tmp_path]).tags) == ["x"]
+
+
+class TestGazelleTagsStayClosed:
+    """Test that the Gazelle profiles never open a tag again after a misnest."""
+
+    @pytest.mark.parametrize("profile", ["gazelle", "ggn", "ops", "red"])
+    def test_every_parsed_tag_sets_reopen_false(self, profile: str) -> None:
+        """Set ``reopen = false`` on each tag that the parser could open again."""
+        tags = load_profile(profile, []).tags
+        items = item_rules(tags)
+        containers = {name for rule in items.values() for name in rule.containers}
+        reopened = [
+            name
+            for name, tag in tags.items()
+            if tag.reopen
+            and tag.pattern is None
+            and not (tag.raw or tag.self_closing)
+            and name not in items
+            and name not in containers
+        ]
+        assert reopened == []
+
+    @pytest.mark.parametrize("tag", ["b", "img", "size", "spoiler"])
+    def test_tag_from_common_changes_only_in_reopen(self, tag: str) -> None:
+        """Take ``common``'s definition as it is, with ``reopen`` turned off."""
+        gazelle = load_profile("gazelle", []).tags[tag]
+        assert gazelle == dataclasses.replace(
+            load_profile("common", []).tags[tag], reopen=False
+        )
+
+
+class TestProfileReopen:
+    """Test the profile-level ``reopen`` key and how layers pass it on."""
+
+    def test_default_keeps_reopen_on(self) -> None:
+        """Leave ``reopen`` as each tag sets it when no file sets the key."""
+        tags = load_profile("common", []).tags
+        assert tags["b"].reopen
+        assert not tags["url"].reopen
+
+    def test_user_tag_takes_it_from_the_layer(self, tmp_path: Path) -> None:
+        """Turn ``reopen`` off on a tag that a profile on ``gazelle`` adds."""
+        _write_toml(
+            tmp_path / "mine.toml",
+            'layers = ["gazelle"]\n[tags.mark]\ntemplate = "{content}"\n',
+        )
+        assert not load_profile("mine", [tmp_path]).tags["mark"].reopen
+
+    def test_tag_that_sets_reopen_keeps_it(self, tmp_path: Path) -> None:
+        """Let a tag's own ``reopen = true`` win over the profile's."""
+        _write_toml(
+            tmp_path / "mine.toml",
+            'layers = ["gazelle"]\n[tags.b]\nrole = "bold"\nreopen = true\n',
+        )
+        tags = load_profile("mine", [tmp_path]).tags
+        assert tags["b"].reopen
+        assert not tags["i"].reopen
+
+    def test_profile_turns_it_back_on(self, tmp_path: Path) -> None:
+        """Reopen the tags that don't set ``reopen`` themselves, and only those."""
+        _write_toml(tmp_path / "mine.toml", 'layers = ["gazelle"]\nreopen = true\n')
+        tags = load_profile("mine", [tmp_path]).tags
+        assert tags["b"].reopen
+        assert tags["hide"].reopen
+        assert not tags["url"].reopen
+
+    def test_later_layer_wins(self, tmp_path: Path) -> None:
+        """Take the value of the last layer that sets the key."""
+        _write_toml(tmp_path / "on.toml", "reopen = true\n")
+        _write_toml(tmp_path / "mine.toml", 'layers = ["gazelle", "on"]\n')
+        assert load_profile("mine", [tmp_path]).tags["b"].reopen
+
+    def test_layer_without_the_key_keeps_the_earlier_value(
+        self, tmp_path: Path
+    ) -> None:
+        """Keep ``gazelle``'s value through a later layer that doesn't set it."""
+        _write_toml(tmp_path / "extra.toml", '[tags.mark]\ntemplate = "{content}"\n')
+        _write_toml(tmp_path / "mine.toml", 'layers = ["gazelle", "extra"]\n')
+        tags = load_profile("mine", [tmp_path]).tags
+        assert not tags["b"].reopen
+        assert not tags["mark"].reopen
+
+    def test_redefined_tag_loses_an_earlier_own_value(self, tmp_path: Path) -> None:
+        """Use the profile's value for a tag whose last definition doesn't set it."""
+        _write_toml(
+            tmp_path / "mine.toml",
+            'layers = ["gazelle"]\n[tags.url]\nrole = "link"\n',
+        )
+        assert not load_profile("mine", [tmp_path]).tags["url"].reopen
+        _write_toml(
+            tmp_path / "mine.toml",
+            'layers = ["gazelle"]\nreopen = true\n[tags.url]\nrole = "link"\n',
+        )
+        assert load_profile("mine", [tmp_path]).tags["url"].reopen
+
+    def test_regex_tag_is_left_alone(self) -> None:
+        """Leave a regex tag as it is, since the parser never sees it."""
+        assert load_profile("gazelle", []).tags["heading_2"].reopen
+
+    @pytest.mark.parametrize("where", ["profile", "layer"])
+    def test_rejects_a_value_that_is_not_a_boolean(
+        self, tmp_path: Path, where: str
+    ) -> None:
+        """Raise ``TypeError`` for a string, in a profile or in a layer."""
+        if where == "layer":
+            _write_toml(tmp_path / "base.toml", 'reopen = "no"\n')
+            _write_toml(tmp_path / "mine.toml", 'layers = ["base"]\n')
+        else:
+            _write_toml(tmp_path / "mine.toml", 'reopen = "no"\n')
+        with pytest.raises(
+            TypeError, match="'reopen' must be a boolean, got str: 'no'"
+        ):
+            load_profile("mine", [tmp_path])
 
 
 class TestPresetLayersInline:

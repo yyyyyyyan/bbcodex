@@ -38,6 +38,9 @@ _NOT_FIXABLE = frozenset(
 )
 """Issues that ``fix`` leaves, since repairing them would change the text's meaning."""
 
+_GAZELLE_PROFILES = ("gazelle", "ggn", "ops", "red")
+"""The profiles that never open a tag again after a misnest, as Gazelle doesn't."""
+
 
 class TestGoldenProfiles:
     """Verify every profile fixture converts to its golden file."""
@@ -492,10 +495,17 @@ class TestUnclosedRawTag:
 
     @pytest.mark.parametrize("profile", ALL_PROFILES)
     def test_the_close_of_a_reopened_tag_ends_it_in_fix(self, profile: str) -> None:
-        """End the raw content at the close of a tag that ``fix`` opens again."""
+        """End the raw content at the close of a tag that ``fix`` opens again.
+
+        The Gazelle profiles don't open ``[i]`` again, so its late closing
+        tag is part of the code.
+        """
         bb = BBCode(profile=profile)
         fixed = bb.fix("[b][i]a[/b][code]x[/i] [u]y[/u]")
-        assert fixed == "[b][i]a[/i][/b][i][code]x[/code][/i] [u]y[/u]"
+        if profile in _GAZELLE_PROFILES:
+            assert fixed == "[b][i]a[/i][/b][code]x[/i] [u]y[/u][/code]"
+        else:
+            assert fixed == "[b][i]a[/i][/b][i][code]x[/code][/i] [u]y[/u]"
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
@@ -632,6 +642,41 @@ class TestRoundTrip:
         assert bb.fix(fixed) == fixed
         assert bb.convert(fixed) == bb.convert(source)
         assert [issue.message for issue in bb.validate(fixed)] == ["Orphan closing tag"]
+
+    @pytest.mark.parametrize(
+        ("broken_input", "expected"),
+        [
+            pytest.param(
+                "[b][i][u]x[/b] after",
+                "[b][i][u]x[/u][/i][/b] after",
+                id="closed-by-the-outer-tag",
+            ),
+            pytest.param(
+                "[b][i][u]x[/i][/b]. after",
+                "[b][i][u]x[/u][/i][/b]. after",
+                id="closed-by-a-middle-tag",
+            ),
+            pytest.param(
+                "[quote][b]x[/quote] y[/b]",
+                "[quote][b]x[/b][/quote] y",
+                id="late-closing-tag-dropped",
+            ),
+        ],
+    )
+    @pytest.mark.parametrize("profile", _GAZELLE_PROFILES)
+    def test_gazelle_closes_tags_for_good(
+        self, profile: str, broken_input: str, expected: str
+    ) -> None:
+        """End the inner tags at the misnest and keep them closed, as Gazelle does.
+
+        ``gazelle/misnest`` holds the Markdown of these cases.
+        """
+        bb = BBCode(profile=profile)
+        fixed = bb.fix(broken_input)
+        assert fixed == expected
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == bb.convert(broken_input)
 
     @pytest.mark.parametrize(
         ("profile", "name"),

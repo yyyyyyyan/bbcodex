@@ -6,7 +6,7 @@ import functools
 import importlib.resources
 import tomllib
 import unicodedata
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, field, fields, replace
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast, get_args
@@ -41,6 +41,8 @@ _TAGS_SECTION = "tags"
 _ROLES_SECTION = "roles"
 _SYNTAX_KEY = "syntax"
 _EXCLUDE_KEY = "exclude_tags"
+_PROFILE_FLAGS = {"reopen": True}
+"""The flags that a profile or a layer may set, with their defaults."""
 _TAG_DEF_FIELDS = frozenset(f.name for f in fields(TagDef))
 _REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
 
@@ -59,6 +61,61 @@ class ResolvedProfile:
     tags: MappingProxyType[str, TagDef]
     unknown_tags: UnknownTagStrategy
     default_preset: str | None = None
+
+
+@dataclass(slots=True)
+class _Flags:
+    """Collect the flags of a profile and its layers, a later file over an earlier one.
+
+    :param values: The value of each flag that a file sets.
+    :param own_reopen: The tags whose definition, in the last file that
+        defines them, sets ``reopen`` itself, so the profile's ``reopen``
+        doesn't change them.
+    """
+
+    values: dict[str, bool] = field(default_factory=dict)
+    own_reopen: set[str] = field(default_factory=set)
+
+    def read(self, data: dict[str, Any]) -> None:
+        """Take the flags and the tag definitions of a file, after its layers.
+
+        :param data: The parsed TOML content of the file.
+        :raises TypeError: If a flag is not a boolean.
+        """
+        for key in sorted(_PROFILE_FLAGS.keys() & data.keys()):
+            value = data[key]
+            if not isinstance(value, bool):
+                msg = (
+                    f"'{key}' must be a boolean, got {type(value).__name__}: {value!r}"
+                )
+                raise TypeError(msg)
+            self.values[key] = value
+        for name, config in data.get(_TAGS_SECTION, {}).items():
+            if "reopen" in config:
+                self.own_reopen.add(name)
+            else:
+                self.own_reopen.discard(name)
+
+    def get(self, key: str) -> bool:
+        """Return a flag's value, or its default when no file sets it."""
+        return self.values.get(key, _PROFILE_FLAGS[key])
+
+    def apply(self, tags: dict[str, TagDef]) -> dict[str, TagDef]:
+        """Return the tags, with ``reopen = false`` where the profile says so.
+
+        The profile's ``reopen`` goes on each tag but a regex tag and a tag
+        whose own definition sets ``reopen``.
+
+        :param tags: The resolved tag definitions.
+        :returns: The definitions, changed where the profile's value applies.
+        """
+        reopen = self.get("reopen")
+        return {
+            name: tag
+            if reopen or tag.pattern is not None or name in self.own_reopen
+            else replace(tag, reopen=False)
+            for name, tag in tags.items()
+        }
 
 
 @dataclass(frozen=True, slots=True)
@@ -157,12 +214,16 @@ def resolve_profile(
 
     Handle layer merging, inline tag overrides, and ``exclude_tags``
     removal. The profile's ``markdown_preset`` is recorded as its default
-    preset; it contributes no tags.
+    preset; it contributes no tags. A flag such as ``reopen`` comes from the
+    profile itself, or else from the last layer that sets it, and
+    ``reopen = false`` goes on each tag whose own definition doesn't set
+    ``reopen``.
 
     :param profile_data: Parsed TOML content of the profile file.
     :param profile_dirs: Directories to search for layers.
     :returns: The fully resolved profile.
-    :raises TypeError: If ``markdown_preset`` is not a string.
+    :raises TypeError: If ``markdown_preset`` is not a string, or a flag
+        is not a boolean.
     """
     default_preset = profile_data.get("markdown_preset")
     if default_preset is not None and not isinstance(default_preset, str):
@@ -172,14 +233,18 @@ def resolve_profile(
         )
         raise TypeError(msg)
 
+    flags = _Flags()
     tags = _resolve_layers(
         profile_data,
         profile_dirs,
         builtin_profiles_path(),
         (),
         _TAGS_SECTION,
+        flags=flags,
     )
     tags.update(_parse_section(profile_data, _TAGS_SECTION))
+    flags.read(profile_data)
+    tags = flags.apply(tags)
 
     exclude = _validate_string_list(profile_data, _EXCLUDE_KEY)
     for tag_name in exclude:
@@ -299,6 +364,7 @@ def _resolve_layers(
     section: str,
     syntax: set[str] | None = None,
     accumulated: dict[str, TagDef] | None = None,
+    flags: _Flags | None = None,
 ) -> dict[str, TagDef]:
     """Merge the definitions of the layers, a later layer over an earlier one.
 
@@ -311,8 +377,9 @@ def _resolve_layers(
     (files, not names: a user's ``common.toml`` and the built-in one are two
     layers), and ``section`` is ``tags`` for a profile or ``roles`` for a
     preset. For a preset, each layer's ``syntax`` list is added to
-    ``syntax``, in place. The layers of a built-in layer are looked up among
-    the built-ins only.
+    ``syntax``, in place. For a profile, ``flags`` reads each layer, in
+    place. The layers of a built-in layer are looked up among the built-ins
+    only.
     """
     layers = _validate_string_list(profile_data, "layers")
     if accumulated is None:
@@ -338,12 +405,15 @@ def _resolve_layers(
             section,
             syntax,
             accumulated,
+            flags,
         )
 
         accumulated.update(_parse_section(layer_data, section))
         if section == _TAGS_SECTION:
             for tag_name in _validate_string_list(layer_data, _EXCLUDE_KEY):
                 accumulated.pop(tag_name, None)
+        if flags is not None:
+            flags.read(layer_data)
 
     return accumulated
 
@@ -357,6 +427,7 @@ def _validate_layer_keys(
         allowed.add(_SYNTAX_KEY)
     else:
         allowed.add(_EXCLUDE_KEY)
+        allowed |= _PROFILE_FLAGS.keys()
     unsupported = layer_data.keys() - allowed
     if unsupported:
         kind = "Preset" if section == _ROLES_SECTION else "Layer"

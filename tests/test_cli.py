@@ -37,8 +37,8 @@ def _layer_error(key: str) -> str:
     """Return the error for a layer that sets the profile-only ``key``."""
     return (
         f"\u2717 Error: Layer 'bad_layer' contains unsupported top-level keys: "
-        f"'{key}'. Layers only support 'description', 'exclude_tags', 'layers', "
-        "'tags'."
+        f"'{key}'. Layers only support 'description', 'exclude_tags', "
+        "'layers', 'reopen', 'tags'."
     )
 
 

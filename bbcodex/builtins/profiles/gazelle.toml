@@ -1,6 +1,10 @@
 description = "Gazelle-based music trackers"
 layers = ["common"]
 
+# Gazelle parses the content of a tag on its own, so a closing tag ends the
+# tags opened inside it for good.
+reopen = false
+
 # A heading takes its trailing line break and writes its own, so the next
 # line can't join it.
 [tags.heading_2]
