@@ -5,6 +5,7 @@
 **Bob:**
 
 > **Alice:**
+>
 > > Does anyone have the 24-bit remaster?
 >
 > I do. Check [the group page](https://example.com/torrents.php?id=1).

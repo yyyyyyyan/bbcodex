@@ -25,6 +25,7 @@ hidden
 | Cell |
 
 > **Note:**
+>
 > Take note of this.
 
 **bold text**

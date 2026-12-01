@@ -252,17 +252,19 @@ _DETAILS = "<details><summary>Spoiler</summary>\n\nx\n\n</details>"
 _SAMPLE_BY_PRESET = {
     "commonmark": (
         "**bold** <del>strike</del> <u>under</u> <sup>2</sup> <mark>hl</mark>"
-        f"\n\n{_DETAILS}\n\n> **Note:**\n> heads up"
+        f"\n\n{_DETAILS}\n\n> **Note:**\n>\n> heads up"
     ),
     "gfm": (
         "**bold** ~~strike~~ <u>under</u> <sup>2</sup> <mark>hl</mark>"
-        f"\n\n{_DETAILS}\n\n> **Note:**\n> heads up"
+        f"\n\n{_DETAILS}\n\n> **Note:**\n>\n> heads up"
     ),
     "github": (
         "**bold** ~~strike~~ <ins>under</ins> <sup>2</sup> <mark>hl</mark>"
         f"\n\n{_DETAILS}\n\n> [!NOTE]\n> heads up"
     ),
-    "reddit": ("**bold** ~~strike~~ under ^(2) hl\n\n>!x!<\n\n> **Note:**\n> heads up"),
+    "reddit": (
+        "**bold** ~~strike~~ under ^(2) hl\n\n>!x!<\n\n> **Note:**\n>\n> heads up"
+    ),
     "obsidian": (
         "**bold** ~~strike~~ <u>under</u> <sup>2</sup> ==hl=="
         "\n\n> [!info]- Spoiler\n> x\n\n> [!note]\n> heads up"
@@ -472,7 +474,7 @@ class TestUnclosedRawTag:
         """End the raw content at an enclosing close that an attribute spans."""
         bb = BBCode(profile=profile)
         source = "[quote][code]a[b [/quote] x] after"
-        assert bb.convert(source) == "> ```\n> a[b\n> ```\n\nx\\] after"
+        assert bb.convert(source) == "> ```\n> a[b \n> ```\n\nx\\] after"
         fixed = bb.fix(source)
         assert fixed == "[quote][code]a[b [/code][/quote] x] after"
         assert bb.validate(fixed) == []

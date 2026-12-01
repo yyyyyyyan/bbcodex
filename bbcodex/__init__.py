@@ -83,7 +83,7 @@ DEFAULT_MAX_OUTPUT_RATIO = 250
 The golden files stay below 3x. Only deep nesting raises the ratio: the
 built-in presets add at most 11 characters per nesting level to a line
 (``<del>…</del>``, ``<ins>…</ins>``). Around 20,000 short lines, 100
-levels give about 100x for quotes, 200x for ``[b]`` and 540x for ``[s]``
+levels give about 195x for quotes, 200x for ``[b]`` and 540x for ``[s]``
 or ``[u]``. 250 converts every built-in tag nested up to about 45 levels.
 """
 

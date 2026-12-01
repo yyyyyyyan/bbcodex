@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 
+from bbcodex.parser import MAX_NESTING_DEPTH
 from bbcodex.transform import LIST_MARKER_PATTERN, MIN_FENCE_LENGTH, TAB_WIDTH
 
 _FENCED_RE = re.compile(rf"^(`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})")
@@ -14,7 +15,11 @@ _FENCE_OPENER_RE = re.compile(
 _LIST_PREFIX_RE = re.compile(rf"^{LIST_MARKER_PATTERN}")
 _LIST_MARKER_RE = re.compile(LIST_MARKER_PATTERN)
 _BLOCKQUOTE_RE = re.compile(r"^>( |$)")
+_QUOTE_LINE_RE = re.compile(rf"^(?P<lead>(?:(?>{LIST_MARKER_PATTERN}))*+[ ]*+)>(?: |$)")
+"""A line of a block quote, after the indentation and list markers it starts with."""
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
+_CALLOUT_RE = re.compile(r"\[![A-Za-z]+\]")
+"""The type that starts a GitHub alert or an Obsidian callout, on its first line."""
 _TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 
 # CommonMark allows up to 3 spaces of indentation before a closing fence.
@@ -132,6 +137,16 @@ def _is_code_span(opener: re.Match[str], line: str) -> bool:
     return bool(opener.group("fence")[0] == "`" and "`" in line[opener.end() :])
 
 
+def _columns(text: str, column: int = 0) -> int:
+    """Return the column where text that starts at ``column`` ends.
+
+    A tab moves to the next tab stop.
+    """
+    for char in text:
+        column += TAB_WIDTH - column % TAB_WIDTH if char == "\t" else 1
+    return column
+
+
 def _track_list_items(line: str, columns: list[int]) -> int:
     """Track the list items open at a line, and return the innermost content column.
 
@@ -146,9 +161,8 @@ def _track_list_items(line: str, columns: list[int]) -> int:
     position = 0
     column = 0
     while (marker := _LIST_MARKER_RE.match(line, position)) is not None:
-        for char in marker.group():
-            column += TAB_WIDTH - column % TAB_WIDTH if char == "\t" else 1
         position = marker.end()
+        column = _columns(marker.group(), column)
         columns.append(column)
     return columns[-1] if columns else 0
 
@@ -185,27 +199,99 @@ def _process_line(
     return 0, "", 0
 
 
-def normalize_block_spacing(
-    text: str,
-    *,
-    trailing_newline: bool = False,
-    tables: bool = False,
-) -> str:
-    """Normalize blank lines around block-level Markdown elements.
+def _match_quote(line: str) -> re.Match[str] | None:
+    """Match the start of a block quote line, ignoring the spaces that end it.
 
-    Treat every single newline as a paragraph break by inserting blank
-    lines between consecutive non-blank lines. Consecutive list items
-    and consecutive blockquote lines are kept together. Strip trailing
-    whitespace from lines outside fenced code blocks. Collapse runs of
-    multiple consecutive blank lines to one.
-
-    :param text: The raw Markdown text.
-    :param trailing_newline: Whether to preserve a trailing newline.
-    :param tables: Whether the flavor has pipe tables, whose rows stay
-        together from the header row on.
-    :returns: The normalized Markdown text.
+    A ``>`` followed by nothing but spaces or tabs is a quote line with no
+    content.
     """
-    lines = text.split("\n")
+    return _QUOTE_LINE_RE.match(line.rstrip())
+
+
+def _quote_run(
+    lines: list[str], start: int, first: re.Match[str], *, tables: bool, depth: int
+) -> tuple[list[str], int]:
+    """Space out the lines of one block quote as the lines outside it.
+
+    The quote starts at ``lines[start]``, which ``first`` matched, after its
+    lead: the indentation, and the list markers that put the quote in an
+    item. Its later lines start in the same column, after spaces only, and
+    a line without that, or an empty line, ends the quote. Columns count a
+    tab up to the next tab stop. Its content, without the ``>``, is spaced
+    out as the lines outside it are, so a blank line between two of its
+    lines becomes a ``>`` line. The quote always holds its first line, so
+    the caller moves on.
+
+    :param lines: The lines that hold the quote.
+    :param start: The index of the quote's first line.
+    :param first: The match of ``_match_quote`` on the first line.
+    :param tables: Whether the flavor has pipe tables.
+    :param depth: How many quotes hold this one.
+    :returns: The quote's lines, and the index of the line after it.
+    """
+    lead = str(first.group("lead"))
+    width = _columns(lead)
+    content = [lines[start][first.end() :]]
+    end = start + 1
+    while end < len(lines):
+        line = lines[end]
+        quote = _match_quote(line)
+        if quote is None:
+            break
+        indent = quote.group("lead")
+        if indent.strip() or _columns(indent) != width:
+            break
+        content.append(line[quote.end() :])
+        end += 1
+    spaced = _space_lines(content, tables=tables, depth=depth + 1) or [""]
+    indent = " " * width
+    quoted = [
+        (lead if number == 0 else indent) + ("> " + line if line else ">")
+        for number, line in enumerate(spaced)
+    ]
+    return quoted, end
+
+
+def _space_lines(lines: list[str], *, tables: bool, depth: int) -> list[str]:
+    """Space out lines as ``normalize_block_spacing`` describes.
+
+    A quote nested deeper than ``MAX_NESTING_DEPTH`` keeps its lines as
+    they are. The parser builds no deeper tags, so only text that is not
+    escaped can nest further, and spacing it out at every level would take
+    time that grows with its depth times its length.
+
+    :param lines: The lines to space out.
+    :param tables: Whether the flavor has pipe tables.
+    :param depth: How many quotes hold the lines.
+    :returns: The spaced lines, with no blank line at the end.
+    """
+    result = _space_blocks(lines, tables=tables, depth=depth)
+    while result and result[-1] == "":
+        result.pop()
+    if (
+        depth
+        and len(lines) > 1
+        and lines[1].strip()
+        and _CALLOUT_RE.match(lines[0])
+        and result[1:2] == [""]
+    ):
+        del result[1]
+    return result
+
+
+def _space_blocks(lines: list[str], *, tables: bool, depth: int) -> list[str]:
+    """Space out lines as ``_space_lines`` does, before its last touches.
+
+    ``_space_lines`` drops the blank lines at the end, and the blank line
+    between the type line of a quoted GitHub alert or Obsidian callout and
+    the content right under it, where GitHub and Obsidian read the content
+    from.
+
+    :param lines: The lines to space out.
+    :param tables: Whether the flavor has pipe tables.
+    :param depth: How many quotes hold the lines.
+    :returns: The spaced lines.
+    """
     result: list[str] = []
     fence_marker = ""
     fence_indent = 0
@@ -213,13 +299,16 @@ def normalize_block_spacing(
     in_table = False
     columns: list[int] = []
 
-    for index, line in enumerate(lines):
+    index = 0
+    while index < len(lines):
+        line = lines[index]
+        index += 1
         if fence_marker:
             blank_count = 0
             result.append(line)
             if _is_closing_fence(line, fence_marker, fence_indent):
                 fence_marker = ""
-                following = lines[index + 1 : index + 2]
+                following = lines[index : index + 1]
                 if fence_indent and following and _is_list_item(following[0].lstrip()):
                     blank_count = _MAX_CONSECUTIVE_BLANKS
                 else:
@@ -233,13 +322,44 @@ def normalize_block_spacing(
         if in_table:
             result.append(row)
             continue
+        quote = _match_quote(row)
+        if quote and depth < MAX_NESTING_DEPTH:
+            quoted, index = _quote_run(
+                lines, index - 1, quote, tables=tables, depth=depth
+            )
+            _track_list_items(quoted[0], columns)
+            _ensure_blank_before(quoted[0], result, blank_count)
+            result.extend(quoted)
+            blank_count = 0
+            continue
         blank_count, fence_marker, fence_indent = _process_line(
             row, result, blank_count, columns
         )
+    return result
 
-    while result and result[-1] == "":
-        result.pop()
 
+def normalize_block_spacing(
+    text: str,
+    *,
+    trailing_newline: bool = False,
+    tables: bool = False,
+) -> str:
+    """Normalize blank lines around block-level Markdown elements.
+
+    Treat every single newline as a paragraph break by inserting blank
+    lines between consecutive non-blank lines. Consecutive list items
+    and consecutive blockquote lines are kept together, and the lines
+    inside a block quote are spaced out by the same rules. Strip trailing
+    whitespace from lines outside fenced code blocks. Collapse runs of
+    multiple consecutive blank lines to one.
+
+    :param text: The raw Markdown text.
+    :param trailing_newline: Whether to preserve a trailing newline.
+    :param tables: Whether the flavor has pipe tables, whose rows stay
+        together from the header row on.
+    :returns: The normalized Markdown text.
+    """
+    result = _space_lines(text.split("\n"), tables=tables, depth=0)
     if not result:
         return ""
 

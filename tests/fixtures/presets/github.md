@@ -36,6 +36,7 @@ after
 `````
 
 > first quote
+>
 > with a second line
 >
 > and a second paragraph
@@ -44,6 +45,7 @@ after
 
 > [!NOTE]
 > a multi-line
+>
 > callout
 
 > a quote after an alert
@@ -102,6 +104,7 @@ span: ``  a`b  ``
   ```
 - two
 - > a
+  >
   > b
 
 - two
@@ -219,6 +222,7 @@ c
 <mark> marked </mark>text
 
 > **q**
+>
 > **r**
 
 **after**
@@ -240,10 +244,12 @@ y
 </details>
 
 > **a**
+>
 > ```
 > x
 > y
 > ```
+>
 > **b**
 
 <details><summary>Spoiler</summary>

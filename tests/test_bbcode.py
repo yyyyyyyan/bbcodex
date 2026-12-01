@@ -1053,9 +1053,9 @@ class TestRoles:
     @pytest.mark.parametrize(
         ("preset", "expected"),
         [
-            ("commonmark", "> **Warning:**\n> Danger"),
-            ("gfm", "> **Warning:**\n> Danger"),
-            ("reddit", "> **Warning:**\n> Danger"),
+            ("commonmark", "> **Warning:**\n>\n> Danger"),
+            ("gfm", "> **Warning:**\n>\n> Danger"),
+            ("reddit", "> **Warning:**\n>\n> Danger"),
             ("github", "> [!WARNING]\n> Danger"),
             ("obsidian", "> [!warning]\n> Danger"),
         ],
@@ -1169,14 +1169,15 @@ class TestDeepNesting:
         """Bound the output of large content inside quotes nested past the cap.
 
         Each quote level prefixes every line with ``> ``, so the output
-        grows with depth times content. At 100 levels, 10,000 lines give
-        about 2 MB; at 1,000 levels they gave 20 MB.
+        grows with depth times content. Each line of text, and the ``>``
+        line after it, carries the prefix, so at 100 levels 10,000 lines
+        give about 4 MB; at 1,000 levels they gave 40 MB.
         """
         lines = 10_000
         depth = 150
         source = "[quote]" * depth + "a\n" * lines + "[/quote]" * depth
         result = bb.convert(source)
-        assert len(result) < lines * (2 * 100 + 10)
+        assert len(result) < 2 * lines * (2 * 100 + 10)
 
     def test_validate_reports_cap_once(self, bb: BBCode) -> None:
         """Report the cap once, at the first tag past it."""

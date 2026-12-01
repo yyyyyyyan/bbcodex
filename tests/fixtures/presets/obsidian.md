@@ -33,6 +33,7 @@ after
 `````
 
 > first quote
+>
 > with a second line
 >
 > and a second paragraph
@@ -41,6 +42,7 @@ after
 
 > [!note]
 > a multi-line
+>
 > callout
 
 > a quote after an alert
@@ -99,6 +101,7 @@ span: ``  a`b  ``
   ```
 - two
 - > a
+  >
   > b
 
 - two
@@ -216,6 +219,7 @@ c
 ==marked== text
 
 > **q**
+>
 > **r**
 
 **after**
@@ -232,14 +236,20 @@ y
 
 > [!info]- T
 > **s**
+>
 > **a**
+>
 > ```
 > x
 > y
 > ```
+>
 > **b**
+>
 > [!info]- Spoiler
+>
 > *x*
+>
 > *y*
 
 text

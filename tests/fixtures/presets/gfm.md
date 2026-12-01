@@ -25,6 +25,7 @@ hidden
 | Cell |
 
 > **Note:**
+>
 > Take note of this.
 
 `````
@@ -36,6 +37,7 @@ after
 `````
 
 > first quote
+>
 > with a second line
 >
 > and a second paragraph
@@ -43,12 +45,15 @@ after
 > a separate quote
 
 > **Note:**
+>
 > a multi-line
+>
 > callout
 
 > a quote after an alert
 
 > **Warning:**
+>
 > an alert after a quote
 
 span: ``a` **b** `c``
@@ -102,6 +107,7 @@ span: ``  a`b  ``
   ```
 - two
 - > a
+  >
   > b
 
 - two
@@ -219,6 +225,7 @@ c
 <mark> marked </mark>text
 
 > **q**
+>
 > **r**
 
 **after**
@@ -240,10 +247,12 @@ y
 </details>
 
 > **a**
+>
 > ```
 > x
 > y
 > ```
+>
 > **b**
 
 <details><summary>Spoiler</summary>

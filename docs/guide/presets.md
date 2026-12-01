@@ -123,7 +123,7 @@ The `list_ordered` role is a list that is numbered whatever its attribute, as bb
 
 The `list_item` role renders an item that is not directly inside a list, as a bullet of its own.
 
-The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well. So a one-line callout in the middle of a line is bold (`**{content}**`), and a one-line spoiler without a title is an inline `<details>` element. A spoiler with a title keeps its block form. The `reddit` spoiler is `>!{content}!<` in both places.
+The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. Each line break between lines of text in the quote becomes a paragraph break, with a `>` line between them, as outside a quote. A callout's first line of content stays right under its type, such as `> [!NOTE]`. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well. So a one-line callout in the middle of a line is bold (`**{content}**`), and a one-line spoiler without a title is an inline `<details>` element. A spoiler with a title keeps its block form. The `reddit` spoiler is `>!{content}!<` in both places.
 
 The other presets change these roles. A role that a preset doesn't list keeps the definition from the preset's layer.
 

@@ -18,7 +18,7 @@ The regular-expression passes of a profile run before rendering, and bbcodex che
 
 A template can't multiply the output at each level. It may use `{content}` only once, `{text}` and the attribute of a `distribute` template go on one line, and a line break in a `content_prefix` or a `distribute` template raises `ValueError`. So the built-in profiles and presets add at most 11 characters per nesting level to each line, plus one copy of the text per level for `[email]`.
 
-At the 100-level cap, around 20,000 short lines give about 100 times the input for quotes, 200 for `[b]`, and 540 for `[s]` in `commonmark` or `[u]` in `github`. The default limit refuses the 540 cases. The golden files stay below 3 times.
+At the 100-level cap, around 20,000 short lines give about 195 times the input for quotes, 200 for `[b]`, and 540 for `[s]` in `commonmark` or `[u]` in `github`. The default limit refuses the 540 cases. The golden files stay below 3 times.
 
 One built-in shape multiplies two parts of the input. A `distribute` template with `{attr}` repeats the attribute on every line, as the `reddit` preset's `[spoiler=…]` does. A long attribute over many lines reaches the limit, and `convert` raises `OutputTooLargeError`.
 

@@ -41,7 +41,7 @@ print(bb.convert("Use 2*3*4, not <b>, and [b]bold[/b]."))
 Use 2\*3\*4, not &lt;b>, and **bold**.
 ```
 
-Each line break between lines of text becomes a paragraph break, because Markdown would join the lines that a forum shows one under another. Code and quotes keep their lines:
+Each line break between lines of text becomes a paragraph break, because Markdown would join the lines that a forum shows one under another. Inside a quote, the same holds, and the blank line between keeps the quote's `>`. Code keeps its lines:
 
 ```python
 print(bb.convert("Alice Smith\n12 High Street\nLondon"))

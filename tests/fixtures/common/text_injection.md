@@ -9,6 +9,7 @@ a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
 &lt;!-- comment --> &lt;http://auto.example> &lt;me@evil.example> &amp;copy; &amp;#65;
 
 > \>x
+>
 > y
 
 \> x

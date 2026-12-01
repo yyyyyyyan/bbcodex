@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+import contextlib
+import multiprocessing
+import resource
+from typing import Any, TYPE_CHECKING
+
 import pytest
 
+from bbcodex import BBCode
+from bbcodex.parser import MAX_NESTING_DEPTH
 from bbcodex.postprocess import normalize_block_spacing
 from tests.conftest import assert_scales_linearly
+
+if TYPE_CHECKING:
+    from multiprocessing.queues import Queue
 
 
 class TestNormalizeBlockSpacing:
@@ -73,18 +83,13 @@ class TestNormalizeBlockSpacing:
                 id="blank-line-after-blockquote",
             ),
             pytest.param(
-                "> line 1\n> line 2\n> line 3",
-                "> line 1\n> line 2\n> line 3",
-                id="blockquote-lines-stay-together",
-            ),
-            pytest.param(
                 "> [!NOTE]\n>\n> body",
                 "> [!NOTE]\n>\n> body",
                 id="bare-quote-line-inside-blockquote",
             ),
             pytest.param(
                 ">\n> a\n>\ntext",
-                ">\n> a\n>\n\ntext",
+                ">\n> a\n\ntext",
                 id="bare-quote-line-then-paragraph",
             ),
             pytest.param(
@@ -143,6 +148,141 @@ class TestNormalizeBlockSpacing:
         text = "paragraph\n# Heading"
         assert normalize_block_spacing(text, trailing_newline=trailing_newline) == (
             expected
+        )
+
+
+def _space_and_convert(text: str, results: Queue[Any]) -> None:
+    """Put what spacing out and converting ``text`` give, under 1 GiB of memory."""
+    with contextlib.suppress(ValueError, OSError):
+        resource.setrlimit(resource.RLIMIT_AS, (1 << 30, 1 << 30))
+    results.put([normalize_block_spacing(text), BBCode(escape=False).convert(text)])
+
+
+def _run_limited(text: str) -> list[str]:
+    """Space out ``text``, and convert it unescaped, in a child process with limits.
+
+    The child may use 1 GiB of memory, and the results must come within 30
+    seconds, or ``queue.Empty`` fails the test.
+
+    :param text: The text to space out and convert.
+    :returns: What ``normalize_block_spacing`` and ``convert`` returned.
+    """
+    context = multiprocessing.get_context("spawn")
+    results = context.Queue()
+    process = context.Process(target=_space_and_convert, args=(text, results))
+    process.start()
+    try:
+        return [str(value) for value in results.get(timeout=30)]
+    finally:
+        process.kill()
+        process.join()
+
+
+class TestQuoteLines:
+    """Space out the lines inside a block quote as the lines outside it."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "> line 1\n> line 2\n> line 3",
+                "> line 1\n>\n> line 2\n>\n> line 3",
+                id="lines-become-paragraphs",
+            ),
+            pytest.param(
+                "> text\n> **b:**\n> > inner\n>\n> after",
+                "> text\n>\n> **b:**\n>\n> > inner\n>\n> after",
+                id="nested-quote-after-text",
+            ),
+            pytest.param("> > a\n> > b", "> > a\n> >\n> > b", id="nested-quote-lines"),
+            pytest.param("> a\n>\n>\n>\n> b", "> a\n>\n> b", id="blank-lines-collapse"),
+            pytest.param("> a\n>", "> a", id="trailing-blank-line-dropped"),
+            pytest.param(">", ">", id="empty-quote"),
+            pytest.param("> - a\n> - b", "> - a\n> - b", id="list-items-stay-together"),
+            pytest.param(
+                "> ```\n> x  \n>\n> y\n> ```\n> z",
+                "> ```\n> x  \n>\n> y\n> ```\n>\n> z",
+                id="fence-keeps-its-lines",
+            ),
+            pytest.param(
+                "> [!NOTE]\n> a\n> b",
+                "> [!NOTE]\n> a\n>\n> b",
+                id="callout-type-stays-on-its-content",
+            ),
+            pytest.param(
+                "> [!info]- Title\n> a",
+                "> [!info]- Title\n> a",
+                id="callout-with-title",
+            ),
+            pytest.param(
+                "[!NOTE]\nbody", "[!NOTE]\n\nbody", id="callout-type-outside-a-quote"
+            ),
+            pytest.param(
+                "> a\n> [!NOTE]\n> b",
+                "> a\n>\n> [!NOTE]\n>\n> b",
+                id="callout-type-later-in-a-quote",
+            ),
+            pytest.param(
+                "> [!NOTE]\n> > a",
+                "> [!NOTE]\n> > a",
+                id="callout-type-then-a-nested-quote",
+            ),
+            pytest.param(
+                "-\t> a\n    > b",
+                "-\t> a\n    >\n    > b",
+                id="tab-after-list-marker",
+            ),
+            pytest.param(
+                "-\t> a\n  > b",
+                "-\t> a\n  > b",
+                id="narrower-indent-starts-a-quote",
+            ),
+            pytest.param(">!a\n>!b", ">!a\n\n>!b", id="spoiler-marker-is-not-a-quote"),
+            pytest.param(
+                "> a\n  > b", "> a\n  > b", id="other-indentation-starts-a-quote"
+            ),
+        ],
+    )
+    def test_normalizes(self, text: str, expected: str) -> None:
+        """Put a ``>`` line between two lines of text in a quote."""
+        assert normalize_block_spacing(text) == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(">\t", ">", id="tab"),
+            pytest.param("> \t", ">", id="space-and-tab"),
+            pytest.param(">\t\t\n> b", ">\n> b", id="tabs-then-a-line"),
+            pytest.param("-\t>\t", "-\t>", id="in-an-item"),
+            pytest.param("  >\t", "  >", id="indented"),
+        ],
+    )
+    def test_bare_marker_ends(self, text: str, expected: str) -> None:
+        """Read a ``>`` with only spaces or tabs after it as an empty quote line.
+
+        A child process runs the conversion with a time and a memory limit,
+        so a loop that never moves on fails the test instead of hanging it.
+        """
+        assert _run_limited(text) == [expected, expected]
+
+    def test_table_in_quote(self) -> None:
+        """Keep the rows of a pipe table in a quote together."""
+        text = "> | a |\n> | --- |\n> | b |"
+        assert normalize_block_spacing(text, tables=True) == text
+
+    def test_quotes_past_the_nesting_cap_keep_their_lines(self) -> None:
+        """Leave the lines of a quote nested past the parser's cap as they are."""
+        prefix = "> " * (MAX_NESTING_DEPTH + 1)
+        text = f"{prefix}a\n{prefix}b"
+        assert normalize_block_spacing(text) == text
+
+    def test_nested_quotes_scale_linearly(self) -> None:
+        """Space out quote markers that are not escaped in linear time."""
+        assert_scales_linearly(
+            lambda n: ("> " * n + "x\n") * 2,
+            normalize_block_spacing,
+            small=4_000,
+            large=32_000,
         )
 
 
@@ -231,7 +371,9 @@ class TestFenceInListItem:
                 id="fence-line-with-text-does-not-close",
             ),
             pytest.param(
-                "- > a\n  > b", "- > a\n  > b", id="blockquote-in-item-stays-one-quote"
+                "- > a\n  > b",
+                "- > a\n  >\n  > b",
+                id="blockquote-in-item-stays-one-quote",
             ),
             pytest.param(
                 "- ```\n  a\n  ```\n- two",

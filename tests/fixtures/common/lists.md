@@ -10,6 +10,7 @@
 - Item with a quote:
 
   > quoted
+  >
   > text
 
   and text after it

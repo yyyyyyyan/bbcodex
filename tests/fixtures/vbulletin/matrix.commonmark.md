@@ -41,6 +41,7 @@ Cell
 </table>
 
 > **Note:**
+>
 > Take note of this.
 
 **bold**

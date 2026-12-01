@@ -5,6 +5,7 @@
 **Bob Smith:**
 
 > **Alice:**
+>
 > > Which version of the plugin fixes the login loop?
 >
 > Version 3.2 does, and 3.1 does not.

@@ -1,8 +1,10 @@
 **bob:**
 
 > **bold *both*** *italic?*
+>
 > - one
 > - two
+>
 >   [link](https://example.com)
 
 \[/spoiler\]

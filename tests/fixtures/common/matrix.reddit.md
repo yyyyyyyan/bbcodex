@@ -21,6 +21,7 @@ highlighted
 | Cell |
 
 > **Note:**
+>
 > Take note of this.
 
 **bold text**

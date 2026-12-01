@@ -924,7 +924,7 @@ class TestPresetRendering:
                 "common",
                 "obsidian",
                 "[spoiler]line1\nline2[/spoiler]",
-                "> [!info]- Spoiler\n> line1\n> line2",
+                "> [!info]- Spoiler\n> line1\n>\n> line2",
                 id="obsidian-multiline-spoiler",
             ),
             pytest.param(
