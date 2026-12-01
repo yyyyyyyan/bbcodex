@@ -616,7 +616,8 @@ class TestParseTagDef:
                 "Tag",
                 "['attr_pattern', 'content_prefix', 'distribute', 'item_of', "
                 "'line_item', 'own_template', 'pattern', 'pipe_table', 'raw', "
-                "'replace', 'role', 'self_closing', 'single_line', 'skip_blank', "
+                "'reopen', 'replace', 'role', 'self_closing', 'single_line', "
+                "'skip_blank', "
                 "'sub_pattern', 'sub_replace', 'template', 'template_block', "
                 "'template_inline', 'template_item', 'template_no_attr', "
                 "'template_with_attr', 'variants']",
@@ -736,6 +737,16 @@ class TestParseTagDef:
         """Name the tag when its item fields contradict how it parses."""
         with pytest.raises(ValueError, match=r"^Tag 'li': TagDef sets item_of"):
             _parse_tag_def("li", {"role": "x", "item_of": "list", "raw": True})
+
+    def test_role_tag_keeps_reopen(self) -> None:
+        """Read ``reopen`` on a role tag."""
+        tag_def = _parse_tag_def("url", {"role": "link", "reopen": False})
+        assert tag_def == TagDef(role="link", reopen=False)
+
+    def test_role_definition_rejects_reopen(self) -> None:
+        """Keep ``reopen`` out of a preset's role, as it sets how a tag parses."""
+        with pytest.raises(ValueError, match=r"Role 'x' sets \['reopen'\]"):
+            _parse_role_def("x", {"template": "{content}", "reopen": False})
 
     @pytest.mark.parametrize("key", ["item_of", "line_item"])
     def test_role_definition_rejects_item_fields(self, key: str) -> None:

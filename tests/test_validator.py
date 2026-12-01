@@ -9,7 +9,7 @@ import pytest
 from bbcodex import BBCode
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.emit import emit_bbcode
-from bbcodex.parser import ItemRule, parse, RecoveryInfo, Repair
+from bbcodex.parser import ItemRule, parse, RecoveryInfo, Repair, TagEnds
 from bbcodex.transform import TagDef
 from bbcodex.validator import fix, validate, ValidationIssue
 from tests.conftest import assert_scales_linearly
@@ -140,7 +140,7 @@ class TestValidate:
             "[url=x][foo]a\n\nb",
             tags={"url": _B},
             unknown_tags="error",
-            paragraph_tags={"url"},
+            ends=TagEnds(frozenset({"url"})),
         )
         assert issues == [
             ValidationIssue("url", "Unclosed tag", 0),
@@ -202,7 +202,7 @@ class TestFix:
         self, text: str, expected: str
     ) -> None:
         """Close an unclosed link before the first blank line, keeping its breaks."""
-        assert fix(text, paragraph_tags={"url"}) == expected
+        assert fix(text, ends=TagEnds(frozenset({"url"}))) == expected
 
     def test_raw_link_keeps_its_literal_content(self) -> None:
         """Close a raw link tag at the end, keeping its content literal."""
@@ -212,8 +212,11 @@ class TestFix:
     def test_blank_line_inside_an_unknown_tag_is_left_alone(self) -> None:
         """Close the link after an unknown tag that holds a blank line, stably."""
         text = "[url=x]a [foo=p\n\nq] z"
-        fixed = fix(text, known_tags={"url"}, paragraph_tags={"url"})
-        assert (fixed, fix(fixed, known_tags={"url"}, paragraph_tags={"url"})) == (
+        fixed = fix(text, known_tags={"url"}, ends=TagEnds(frozenset({"url"})))
+        assert (
+            fixed,
+            fix(fixed, known_tags={"url"}, ends=TagEnds(frozenset({"url"}))),
+        ) == (
             f"{text}[/url]",
             f"{text}[/url]",
         )

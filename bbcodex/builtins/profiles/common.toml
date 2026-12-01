@@ -15,6 +15,7 @@ role = "strikethrough"
 
 [tags.url]
 role = "link"
+reopen = false
 
 [tags.img]
 role = "image"
@@ -44,6 +45,7 @@ role = "highlight"
 
 [tags.email]
 role = "email"
+reopen = false
 
 [tags.pre]
 role = "preformatted"
@@ -63,15 +65,19 @@ role = "warning"
 
 [tags.table]
 role = "table"
+reopen = false
 
 [tags.tr]
 role = "table_row"
+reopen = false
 
 [tags.th]
 role = "table_header"
+reopen = false
 
 [tags.td]
 role = "table_cell"
+reopen = false
 
 # No Markdown equivalent in any flavor: keep the content.
 [tags.color]

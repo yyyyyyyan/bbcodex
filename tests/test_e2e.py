@@ -571,6 +571,67 @@ class TestRoundTrip:
         assert bb.validate(fixed) == []
 
     @pytest.mark.parametrize(
+        ("broken_input", "expected"),
+        [
+            pytest.param(
+                "[b][url=https://e.com]x[/b]y[/url]",
+                "[b][url=https://e.com]x[/url][/b]y",
+                id="link",
+            ),
+            pytest.param(
+                "[b][email=a@e.com]x[/b]y[/email]",
+                "[b][email=a@e.com]x[/email][/b]y",
+                id="email",
+            ),
+            pytest.param(
+                "[quote][list][*]a[/quote]b[/list]",
+                "[quote][list][*]a[/list][/quote]b",
+                id="list",
+            ),
+            pytest.param(
+                "[quote][table][tr][td]a[/quote]b[/td][/tr][/table]",
+                "[quote][table][tr][td]a[/td][/tr][/table][/quote]b",
+                id="table",
+            ),
+            pytest.param(
+                "[list][*]a[quote][list][*]b[/quote][/list][*]c[/list]",
+                "[list][*]a[quote][list][*]b[/list][/quote][*]c[/list]",
+                id="inner-list-takes-its-closing-tag",
+            ),
+            pytest.param(
+                "[b][url=u]x[/b]y\n[/url]",
+                "[b][url=u]x[/url][/b]y",
+                id="no-line-break-left-at-the-end",
+            ),
+            pytest.param(
+                "[b][url=u]x[/b]y\r\n[/url]",
+                "[b][url=u]x[/url][/b]y",
+                id="no-crlf-left-at-the-end",
+            ),
+        ],
+    )
+    def test_fix_does_not_reopen_a_link_or_container(
+        self, broken_input: str, expected: str
+    ) -> None:
+        """End a link or container at the misnest, as ``convert`` does, cleanly."""
+        bb = BBCode(profile="common")
+        fixed = bb.fix(broken_input)
+        assert fixed == expected
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == bb.convert(broken_input)
+
+    def test_fix_keeps_a_closing_tag_that_would_make_a_tag(self) -> None:
+        """Keep ``[/url]`` between ``[i`` and ``]y``, so no ``[i]`` appears."""
+        bb = BBCode(profile="common")
+        source = "[b][url=u]x[/b][i[/url]]y"
+        fixed = bb.fix(source)
+        assert fixed == "[b][url=u]x[/url][/b][i[/url]]y"
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == bb.convert(source)
+        assert [issue.message for issue in bb.validate(fixed)] == ["Orphan closing tag"]
+
+    @pytest.mark.parametrize(
         ("profile", "name"),
         [*golden_cases(), *((profile, MATRIX_NAME) for profile in ALL_PROFILES)],
     )

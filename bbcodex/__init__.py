@@ -27,7 +27,7 @@ from bbcodex.exceptions import (
     ProfileNotFoundError,
     UnknownTagError,
 )
-from bbcodex.parser import ItemRule, ParagraphEnds, parse, Repair
+from bbcodex.parser import ItemRule, parse, Repair, TagEnds
 from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import load_profile, resolve_preset
 from bbcodex.transform import (
@@ -113,8 +113,9 @@ class _ResolvedConfig:
     :param tags: Tag definitions, with every role bound.
     :param self_closing_tags: Names of the self-closing tags.
     :param raw_tags: Names of the tags whose content is not parsed as BBCode.
-    :param paragraph_tags: Names of the tags that cannot span paragraphs,
-        the ``single_line`` ones.
+    :param ends: Where a tag that its own closing tag doesn't end stops:
+        the ``single_line`` tags at a blank line, and the tags that set
+        ``reopen = False`` at the misnest that ends them.
     :param known_tags: The names of the tags that structure the text, or
         ``None`` if every tag does. Set only when ``unknown_tags`` is
         ``passthrough``, where any other tag is text, written as it is. A
@@ -132,7 +133,7 @@ class _ResolvedConfig:
     tags: dict[str, TagDef] = dataclasses.field(default_factory=dict)
     self_closing_tags: set[str] = dataclasses.field(default_factory=set)
     raw_tags: set[str] = dataclasses.field(default_factory=set)
-    paragraph_tags: set[str] = dataclasses.field(default_factory=set)
+    ends: TagEnds = dataclasses.field(default_factory=TagEnds)
     known_tags: set[str] | None = None
     items: dict[str, ItemRule] = dataclasses.field(default_factory=dict)
 
@@ -144,7 +145,10 @@ class _ResolvedConfig:
             tags=tags,
             self_closing_tags={name for name, tag in defs if tag.self_closing},
             raw_tags={name for name, tag in defs if tag.raw},
-            paragraph_tags={name for name, tag in defs if tag.single_line},
+            ends=TagEnds(
+                paragraph=frozenset(name for name, tag in defs if tag.single_line),
+                no_reopen=frozenset(name for name, tag in defs if not tag.reopen),
+            ),
             known_tags=(
                 {name for name, tag in defs if tag.pattern is None}
                 if self.unknown_tags == "passthrough"
@@ -194,8 +198,8 @@ def _bind_roles(
     """Replace each role-mode tag with the preset's definition of its role.
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
-    ``line_item`` and ``attr_pattern``, and is self-closing if either the
-    tag or the role is.
+    ``line_item``, ``reopen`` and ``attr_pattern``, and is self-closing if
+    either the tag or the role is.
 
     :param tags: Tag definitions, some of which may name a ``role``.
     :param roles: Role definitions of the active preset.
@@ -221,6 +225,7 @@ def _bind_roles(
             self_closing=tag_def.self_closing or role_def.self_closing,
             item_of=tag_def.item_of,
             line_item=tag_def.line_item,
+            reopen=tag_def.reopen,
             attr_pattern=tag_def.attr_pattern,
         )
     return bound
@@ -388,9 +393,7 @@ class BBCode:
             raw_tags=self._config.raw_tags,
             repair=Repair.REOPEN,
             known_tags=self._config.known_tags,
-            paragraphs=ParagraphEnds(
-                frozenset(self._config.paragraph_tags), tuple(written)
-            ),
+            ends=dataclasses.replace(self._config.ends, regex_spans=tuple(written)),
             items=self._config.items,
         )
         if text.endswith("\n") and _ends_in_raw_tag(nodes, self._config.raw_tags):
@@ -442,7 +445,7 @@ class BBCode:
             validator_strategy,
             raw_tags=self._config.raw_tags,
             known_tags=self._config.known_tags,
-            paragraph_tags=self._config.paragraph_tags,
+            ends=self._config.ends,
             items=self._config.items,
         )
 
@@ -453,8 +456,10 @@ class BBCode:
         version. Unclosed tags are closed, a link or other ``single_line``
         tag at the first blank line in its content. A misnested tag is
         closed where its enclosing tag ends and opened again after it, so
-        ``[b][i]x[/b][/i]`` becomes ``[b][i]x[/i][/b]``. A closing tag that
-        matches no opening tag is kept as text. Closing tags go before the
+        ``[b][i]x[/b][/i]`` becomes ``[b][i]x[/i][/b]``. A link, a list or
+        another tag that sets ``reopen = False`` is not opened again, and its
+        late closing tag is dropped. A closing tag that matches no opening
+        tag is kept as text. Closing tags go before the
         whitespace that ends the text. The result is BBCode, and fixing
         changes nothing that ``convert()`` renders, within the [limits][].
 
@@ -473,7 +478,7 @@ class BBCode:
             self._config.self_closing_tags,
             raw_tags=self._config.raw_tags,
             known_tags=self._config.known_tags,
-            paragraph_tags=self._config.paragraph_tags,
+            ends=self._config.ends,
             items=self._config.items,
         )
         return restore_regex_tags(fixed, saved, fillers)

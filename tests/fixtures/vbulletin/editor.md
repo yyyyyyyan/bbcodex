@@ -11,6 +11,8 @@
 
 Thanks @Bob Smith, that did it.
 
+Thanks also to @Alice.
+
 **Carol:**
 
 > Quoted without a post number.

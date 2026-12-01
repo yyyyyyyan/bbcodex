@@ -11,11 +11,11 @@ from bbcodex.parser import (
     _tokenize,
     ItemRule,
     MAX_NESTING_DEPTH,
-    ParagraphEnds,
     parse,
     raw_content_spans,
     RecoveryInfo,
     Repair,
+    TagEnds,
     Token,
     TokenKind,
 )
@@ -710,6 +710,120 @@ class TestParseRecovery:
         assert [issue.message for issue in issues] == ["Misnested tag: closed by [/b]"]
 
 
+_URL_IN_B = TagNode(
+    "b",
+    None,
+    (TagNode("url", "u", (TextNode("x", 10),), position=3),),
+    position=0,
+)
+"""``[b][url=u]x[/b]`` as the parser builds it."""
+
+
+class TestNoReopen:
+    """Keep ``TagEnds.no_reopen`` tags closed after a misnest; drop their closer."""
+
+    def test_tag_is_not_opened_again(self) -> None:
+        """End a link at the misnest and drop its late closing tag."""
+        result = parse(
+            "[b][url=u]x[/b]y[/url]",
+            ends=TagEnds(no_reopen=frozenset({"url"})),
+            repair=Repair.REOPEN,
+        )
+        assert result == (_URL_IN_B, TextNode("y", 15))
+
+    def test_names_ignore_case(self) -> None:
+        """Match ``TagEnds.no_reopen`` names without regard to case, as tags are."""
+        result = parse(
+            "[b][url=u]x[/b]y[/url]",
+            ends=TagEnds(no_reopen=frozenset({"URL"})),
+            repair=Repair.REOPEN,
+        )
+        assert result == (_URL_IN_B, TextNode("y", 15))
+
+    def test_tag_inside_it_is_still_opened_again(self) -> None:
+        """Reopen a tag that the kept-closed one held, outside it."""
+        result = parse(
+            "[quote][url=u][b]x[/quote]y[/b][/url]",
+            ends=TagEnds(no_reopen=frozenset({"url"})),
+            repair=Repair.REOPEN,
+        )
+        assert result[1:] == (TagNode("b", None, (TextNode("y", 26),), position=18),)
+
+    def test_dropped_closing_tag_is_not_reported(self) -> None:
+        """Report the misnest only, not the late closing tag that is dropped."""
+        issues: list[RecoveryInfo] = []
+        parse(
+            "[b][url=u]x[/b]y[/url]",
+            on_recovery=issues.append,
+            ends=TagEnds(no_reopen=frozenset({"url"})),
+            repair=Repair.REOPEN,
+        )
+        assert [(i.tag, i.message) for i in issues] == [
+            ("url", "Misnested tag: closed by [/b]")
+        ]
+
+    def test_one_closing_tag_is_dropped_per_tag(self) -> None:
+        """Keep a second late closing tag as an orphan."""
+        issues: list[RecoveryInfo] = []
+        parse(
+            "[b][url=u]x[/b]y[/url]z[/url]",
+            on_recovery=issues.append,
+            ends=TagEnds(no_reopen=frozenset({"url"})),
+            repair=Repair.REOPEN,
+        )
+        assert [(i.message, i.position) for i in issues][1:] == [
+            ("Orphan closing tag", 23)
+        ]
+
+    def test_closing_tag_after_an_open_bracket_stays_text(self) -> None:
+        """Keep the late closing tag as text where dropping it would make ``[i]``."""
+        issues: list[RecoveryInfo] = []
+        result = parse(
+            "[b][url=u]x[/b][i[/url]]y",
+            on_recovery=issues.append,
+            ends=TagEnds(no_reopen=frozenset({"url"})),
+            repair=Repair.REOPEN,
+        )
+        assert result[1:] == (
+            TextNode("[i", 15),
+            TextNode("[/url]", 17),
+            TextNode("]y", 23),
+        )
+        assert [(i.message, i.position) for i in issues][1:] == [
+            ("Orphan closing tag", 17)
+        ]
+
+    def test_tag_opened_later_takes_its_own_closing_tag(self) -> None:
+        """Close a link opened after the misnest before dropping the ended one's."""
+        result = parse(
+            "[b][url=u]x[/b][url=v]y[/url]z[/url]",
+            ends=TagEnds(no_reopen=frozenset({"url"})),
+            repair=Repair.REOPEN,
+        )
+        assert result[1:] == (
+            TagNode("url", "v", (TextNode("y", 22),), position=15),
+            TextNode("z", 29),
+        )
+
+    def test_late_closing_tag_stays_text_without_reopen(self) -> None:
+        """Keep the late closing tag as text when the parser reopens nothing."""
+        result = parse(
+            "[b][url=u]x[/b]y[/url]", ends=TagEnds(no_reopen=frozenset({"url"}))
+        )
+        assert result[1:] == (TextNode("y", 15), TextNode("[/url]", 16))
+
+    def test_late_closing_tag_does_not_end_raw_content(self) -> None:
+        """Run an unclosed raw tag past the closing tag of a tag kept closed."""
+        result = parse(
+            "[b][url=u]x[/b][code]y[/url]z",
+            raw_tags={"code"},
+            ends=TagEnds(no_reopen=frozenset({"url"})),
+            repair=Repair.REOPEN,
+        )
+        code = TagNode("code", None, (TextNode("y[/url]z", 21),), position=15)
+        assert result == (_URL_IN_B, code)
+
+
 class TestTokenizerRawTags:
     """Tokenize raw tags without parsing inner content."""
 
@@ -1188,7 +1302,7 @@ class TestParagraphTags:
         nodes = parse(
             text,
             raw_tags={"code", "x"},
-            paragraphs=ParagraphEnds(frozenset({"url", "email", "x"})),
+            ends=TagEnds(frozenset({"url", "email", "x"})),
         )
         assert nodes == expected
 
@@ -1199,7 +1313,7 @@ class TestParagraphTags:
         nodes = parse(
             "[url=x]a [foo=p\n\nq] z",
             known_tags={"url"},
-            paragraphs=ParagraphEnds(frozenset({"url"})),
+            ends=TagEnds(frozenset({"url"})),
         )
         assert nodes == (
             TagNode(
@@ -1212,7 +1326,7 @@ class TestParagraphTags:
 
     def test_tag_names_are_read_in_any_case(self) -> None:
         """Cut a link named in upper case, as tag names are lowercase."""
-        nodes = parse("[url=x]a\n\nb", paragraphs=ParagraphEnds(frozenset({"URL"})))
+        nodes = parse("[url=x]a\n\nb", ends=TagEnds(frozenset({"URL"})))
         assert nodes == (
             TagNode("url", "x", (TextNode("a", 7),), position=0),
             TextNode("\n\n", 8),
@@ -1224,7 +1338,7 @@ class TestParagraphTags:
         nodes = parse(
             "[b][url=x]a[/b] r\n\nz",
             repair=Repair.REOPEN,
-            paragraphs=ParagraphEnds(frozenset({"url"})),
+            ends=TagEnds(frozenset({"url"})),
         )
         assert nodes == (
             TagNode(
@@ -1240,7 +1354,7 @@ class TestParagraphTags:
 
     def test_other_tags_still_run_to_the_end(self) -> None:
         """Leave an unclosed tag that may span paragraphs open to the end."""
-        assert parse("[b]a\n\nb", paragraphs=ParagraphEnds(frozenset({"url"}))) == (
+        assert parse("[b]a\n\nb", ends=TagEnds(frozenset({"url"}))) == (
             TagNode("b", None, (TextNode("a\n\nb", 3),), position=0),
         )
 
@@ -1267,7 +1381,7 @@ class TestParagraphTags:
         """
         assert_cost_independent_of_depth(
             build,
-            lambda text: parse(text, paragraphs=ParagraphEnds(frozenset({"url"}))),
+            lambda text: parse(text, ends=TagEnds(frozenset({"url"}))),
             shallow=1,
             deep=99,
         )
@@ -1276,7 +1390,7 @@ class TestParagraphTags:
         """Take time linear in the text that moves out of 99 unclosed links."""
         assert_scales_linearly(
             lambda n: "[url=x]" * 99 + "a\n\n" + "[b]x[/b] " * n,
-            lambda text: parse(text, paragraphs=ParagraphEnds(frozenset({"url"}))),
+            lambda text: parse(text, ends=TagEnds(frozenset({"url"}))),
             small=5_000,
             large=20_000,
         )
@@ -1506,6 +1620,43 @@ class TestItems:
         assert [node.name for node in nodes if isinstance(node, TagNode)] == ["#"]
         assert len(nodes) == 1
 
+    def test_container_is_not_opened_again_after_a_closing_tag(self) -> None:
+        """End a list at the misnest, with no empty list after it."""
+        nodes = parse(
+            "[quote][list][*]a[/quote]b[/list]", items=_ITEMS, repair=Repair.REOPEN
+        )
+        assert nodes[1:] == (TextNode("b", 25),)
+
+    def test_ended_inner_container_takes_the_next_closing_tag(self) -> None:
+        """Give the first ``[/list]`` to the inner list, so the outer one goes on."""
+        nodes = parse(
+            "[list][*]a[quote][list][*]b[/quote][/list][*]c[/list]",
+            items=_ITEMS,
+            repair=Repair.REOPEN,
+        )
+        assert len(nodes) == 1
+        outer = nodes[0]
+        assert isinstance(outer, TagNode)
+        assert [child.position for child in outer.children] == [6, 42]
+
+    def test_closing_tag_an_ended_container_takes_does_not_end_raw_content(
+        self,
+    ) -> None:
+        """Run an unclosed raw tag past a ``[/list]`` that the parser drops."""
+        nodes = parse(
+            "[list][*]a[quote][list][*]b[/quote][code]x[/list]y",
+            raw_tags={"code"},
+            items=_ITEMS,
+            repair=Repair.REOPEN,
+        )
+        outer = nodes[0]
+        assert isinstance(outer, TagNode)
+        item = outer.children[0]
+        assert isinstance(item, TagNode)
+        assert item.children[-1] == TagNode(
+            "code", None, (TextNode("x[/list]y", 41),), position=35
+        )
+
     def test_item_is_not_opened_again_after_a_closing_tag(self) -> None:
         """Leave an item ended by its container's closing tag ended."""
         nodes = parse("[list][*]a[/list]b", items=_ITEMS, repair=Repair.REOPEN)
@@ -1552,7 +1703,7 @@ class TestItems:
             on_recovery=events.append,
             items=_ITEMS,
             repair=Repair.REOPEN,
-            paragraphs=ParagraphEnds(frozenset({"url"})),
+            ends=TagEnds(frozenset({"url"})),
         )
         link = TagNode(
             "url", "x", (TagNode("list", None, (_item(13),), position=7),), position=0

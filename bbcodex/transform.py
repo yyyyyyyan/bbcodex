@@ -157,8 +157,8 @@ class TagDef:
 
     A tag uses exactly one of three modes: role, template, or regex.
     Role mode names a semantic construct (``role``) that the active
-    preset renders; only ``raw``, ``self_closing`` and ``attr_pattern``
-    may be set alongside it.
+    preset renders; only ``raw``, ``self_closing``, ``item_of``,
+    ``line_item``, ``reopen`` and ``attr_pattern`` may be set alongside it.
     Template mode uses ``{content}``, ``{text}`` and ``{attr}`` placeholders.
     ``{content}`` is the rendered Markdown of the tag's children and may
     appear at most once in a template, because a template that repeats it
@@ -274,6 +274,12 @@ class TagDef:
         such as ``[quote=bob|123]``. It applies to a role or a template tag
         that uses ``{attr}``, not to a regex tag, and a preset's role may
         not set it.
+    :param reopen: When ``False``, a tag that the closing tag of a tag
+        around it ends early is not opened again after that closing tag,
+        and its own closing tag, which comes later, is dropped. Set it on a
+        link, whose target would otherwise spread to text that was never in
+        it, and on a table and its parts. A tag that an ``item_of`` names
+        is never opened again, whatever this says.
     :raises ValueError: If ``role`` is set together with a rendering field,
         if a template field is set together with a regex field, if a
         template uses ``{content}`` more than once, if a ``distribute``
@@ -287,8 +293,8 @@ class TagDef:
         that is not a rendering field, or if ``attr_pattern`` is not a
         regular expression with a group, is set on a regex tag, or is set
         on a template tag that never uses ``{attr}``.
-    :raises TypeError: If ``item_of`` is not a string, ``line_item`` is not
-        a bool, or ``attr_pattern`` is not a string.
+    :raises TypeError: If ``item_of`` is not a string, ``line_item`` or
+        ``reopen`` is not a bool, or ``attr_pattern`` is not a string.
     """
 
     template: str | None = None
@@ -316,6 +322,7 @@ class TagDef:
     own_template: bool = False
 
     attr_pattern: str | None = None
+    reopen: bool = True
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -533,7 +540,7 @@ def _check_filters(field: str, template: str) -> None:
 
 
 ROLE_COMPATIBLE_FIELDS = frozenset(
-    {"role", "raw", "self_closing", "item_of", "line_item", "attr_pattern"}
+    {"role", "raw", "self_closing", "item_of", "line_item", "reopen", "attr_pattern"}
 )
 
 
@@ -605,8 +612,8 @@ def _check_item(tag_def: TagDef) -> None:
     """Reject item fields of the wrong type, or that contradict how the tag parses.
 
     :param tag_def: The definition to check.
-    :raises TypeError: If ``item_of`` is not a string or ``line_item`` is
-        not a bool.
+    :raises TypeError: If ``item_of`` is not a string, or ``line_item`` or
+        ``reopen`` is not a bool.
     :raises ValueError: If ``item_of`` is set on a raw, self-closing or
         regex tag, ``line_item`` without ``item_of``, or a
         ``template_item`` without ``{content}``.
@@ -614,9 +621,11 @@ def _check_item(tag_def: TagDef) -> None:
     if tag_def.item_of is not None and not isinstance(tag_def.item_of, str):
         msg = f"TagDef item_of must be a string, not {type(tag_def.item_of).__name__}"
         raise TypeError(msg)
-    if not isinstance(tag_def.line_item, bool):
-        msg = f"TagDef line_item must be a bool, not {type(tag_def.line_item).__name__}"
-        raise TypeError(msg)
+    for flag in ("line_item", "reopen"):
+        value = getattr(tag_def, flag)
+        if not isinstance(value, bool):
+            msg = f"TagDef {flag} must be a bool, not {type(value).__name__}"
+            raise TypeError(msg)
     if tag_def.item_of is not None and tag_def.pattern is not None:
         msg = (
             f"TagDef sets item_of {tag_def.item_of!r} with pattern; a regex tag "

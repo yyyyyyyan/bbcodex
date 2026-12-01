@@ -100,6 +100,70 @@ class ItemRule:
     line: bool = False
 
 
+class _EndedTags:
+    """Remember the tags that a closing tag ended early and that stay closed.
+
+    Each one waits for its own closing tag, which then closes nothing. It is
+    kept with its depth, the number of open tags around it, and its depth
+    drops when they close. A closing tag takes an ended tag of its name
+    only if that tag is deeper than the innermost open tag of the name, so a
+    tag opened after the misnest, or one that holds the ended tag, takes the
+    closing tag that is its own. Each name has a list of ``[depth, count]``
+    runs, deepest last, and only the names that have one are kept, so each
+    step costs no more than the few names that a profile keeps closed.
+    """
+
+    __slots__ = ("_runs",)
+
+    def __init__(self) -> None:
+        self._runs: dict[str, list[list[int]]] = {}
+
+    def add(self, name: str, depth: int) -> None:
+        """Record a tag that stays closed, with ``depth`` open tags around it."""
+        runs = self._runs.setdefault(name, [])
+        if runs and runs[-1][0] == depth:
+            runs[-1][1] += 1
+        else:
+            runs.append([depth, 1])
+
+    def shrink(self, depth: int) -> None:
+        """Bring the ended tags deeper than ``depth`` up to it, as their tags closed."""
+        for runs in self._runs.values():
+            if runs[-1][0] > depth:
+                count = 0
+                while runs and runs[-1][0] >= depth:
+                    count += runs.pop()[1]
+                runs.append([depth, count])
+
+    def waits(self, name: str, live: int) -> bool:
+        """Tell whether an ended tag ``name`` is deeper than the open one at ``live``.
+
+        ``live`` is ``-1`` when no tag ``name`` is open. Its closing tag
+        would then go to the ended tag and close nothing.
+        """
+        runs = self._runs.get(name)
+        return bool(runs) and runs[-1][0] > live
+
+    def take(self, name: str, live: int) -> bool:
+        """Take an ended tag ``name`` deeper than the open one at index ``live``.
+
+        Return whether there was one to take (see ``waits``).
+        """
+        if not self.waits(name, live):
+            return False
+        runs = self._runs[name]
+        runs[-1][1] -= 1
+        if not runs[-1][1]:
+            runs.pop()
+            if not runs:
+                del self._runs[name]
+        return True
+
+    def clear(self) -> None:
+        """Forget every ended tag."""
+        self._runs.clear()
+
+
 class _ItemScopes:
     """Track the open items and containers, to find the item that a new one ends.
 
@@ -217,7 +281,10 @@ class Repair(Flag):
     characters that the reopened tags add are capped at the length of the
     text plus a fixed allowance for the nesting depth, so crafted input
     cannot multiply the output by the depth or the attribute length; past
-    the cap a closing tag that lost its tag stays an orphan.
+    the cap a closing tag that lost its tag stays an orphan. A tag in
+    ``TagEnds.no_reopen``, a container and an item are not opened again, and the
+    late closing tag of such a tag is dropped, so ``[b][url=u]x[/b]y[/url]``
+    parses as ``[b][url=u]x[/url][/b]y``.
 
     ``CLOSE_TEXT`` adds text closing tags for opening tags past the nesting
     cap that are never closed, or that a closing tag of an enclosing tag
@@ -262,19 +329,25 @@ class Token:
 
 
 @dataclass(frozen=True, slots=True)
-class ParagraphEnds:
-    """Say which unclosed tags end at a blank line, and which lines count.
+class TagEnds:
+    """Say where a tag that its own closing tag doesn't end stops.
 
-    :param tags: Names of the tags that cannot span paragraphs, such as a
-        link. One left unclosed ends at the first blank line in its text
-        instead of at the end of the text.
+    :param paragraph: Names of the tags that cannot span paragraphs, such
+        as a link. One left unclosed ends at the first blank line in its
+        text instead of at the end of the text.
     :param regex_spans: Sorted, separate stretches of the text that a regex
         tag wrote, as ``apply_regex_tags`` reports them. A blank line that
         touches one is the regex tag's output, not a paragraph end.
+    :param no_reopen: Names of the tags that ``Repair.REOPEN`` doesn't open
+        again after the closing tag of a tag around them ends them, such as
+        a link, whose target would spread to text that was never in it. The
+        late closing tag of such a tag is dropped. Containers, items and raw
+        tags aren't opened again either.
     """
 
-    tags: frozenset[str] = frozenset()
+    paragraph: frozenset[str] = frozenset()
     regex_spans: tuple[tuple[int, int], ...] = ()
+    no_reopen: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -330,21 +403,28 @@ class _OpenTags:
     :param raw_tags: Names of the raw tags, which are never opened again:
         a raw tag that a closing tag ended early had no closing tag of its
         own, and what follows it is not its content.
-    :param paragraphs: Which unclosed tags end at a blank line, and which
-        blank lines count.
+    :param ends: Which unclosed tags end at a blank line, which blank
+        lines count, and which tags are never opened again. A container is
+        never opened again either, as reopening it makes a container with
+        no items.
     :param items: How each item tag ends. An item is never opened again,
         since ending where a tag around it closes is how it ends.
+    :param reopens: Whether the tags that a closing tag ends early are
+        opened again, as ``Repair.REOPEN`` asks.
     """
 
     __slots__ = (
         "_counts",
+        "_ended",
         "_entries",
+        "_no_reopen",
         "_open_paragraphs",
         "_regex_ends",
         "_regex_starts",
         "paragraph_tags",
         "raw_tags",
         "reopen_budget",
+        "reopens",
         "scopes",
     )
 
@@ -352,19 +432,26 @@ class _OpenTags:
         self,
         reopen_budget: int = 0,
         raw_tags: frozenset[str] = frozenset(),
-        paragraphs: ParagraphEnds | None = None,
+        ends: TagEnds | None = None,
         items: Mapping[str, ItemRule] | None = None,
+        *,
+        reopens: bool = False,
     ) -> None:
-        paragraphs = paragraphs or ParagraphEnds()
+        ends = ends or TagEnds()
         self._entries: list[_StackEntry] = []
         self._counts: Counter[str] = Counter()
+        self._ended = _EndedTags()
         self._open_paragraphs = 0
-        self._regex_starts = [start for start, _ in paragraphs.regex_spans]
-        self._regex_ends = [end for _, end in paragraphs.regex_spans]
+        self._regex_starts = [start for start, _ in ends.regex_spans]
+        self._regex_ends = [end for _, end in ends.regex_spans]
         self.reopen_budget = reopen_budget
         self.raw_tags = raw_tags
-        self.paragraph_tags = frozenset(tag.lower() for tag in paragraphs.tags)
+        self.paragraph_tags = frozenset(tag.lower() for tag in ends.paragraph)
         self.scopes = _ItemScopes(items or {})
+        self._no_reopen = (
+            frozenset(tag.lower() for tag in ends.no_reopen) | self.scopes.containers
+        )
+        self.reopens = reopens
 
     def __len__(self) -> int:
         """Return the number of open tags."""
@@ -385,6 +472,7 @@ class _OpenTags:
         """Pop the innermost open tag."""
         entry = self._entries.pop()
         self.scopes.popped(entry.name, len(self._entries))
+        self._ended.shrink(len(self._entries))
         self._counts[entry.name] -= 1
         self._open_paragraphs -= self.ends_at_paragraph(entry)
         return entry
@@ -438,6 +526,32 @@ class _OpenTags:
         """Return how a tag ends if it is an item, else ``None``."""
         return self.scopes.rules.get(name)
 
+    def reopen_after(self, name: str, attr: str | None, position: int) -> None:
+        """Open a tag again after a closing tag ended it early, if it may be.
+
+        A tag in ``no_reopen`` stays closed, and its own closing tag, when
+        one comes, is dropped (see ``drop_ended``). A raw tag and an item
+        stay closed too, with no closing tag of their own to come.
+        """
+        if not self.reopens or name in self.raw_tags or name in self.scopes.rules:
+            return
+        if name in self._no_reopen:
+            self._ended.add(name, len(self._entries))
+            return
+        cost = _reopen_cost(name, attr)
+        if self.reopen_budget >= cost:
+            self.reopen_budget -= cost
+            self.push(_StackEntry(name, attr, position, reopened=True))
+
+    def drop_ended(self, name: str, live: int | None) -> bool:
+        """Report whether a closing tag belongs to a tag ended early and kept closed.
+
+        Each such tag takes one closing tag, which is then not an orphan,
+        if it is deeper than ``live``, the index of the innermost open tag
+        with the name (see ``_EndedTags``).
+        """
+        return self._ended.take(name, -1 if live is None else live)
+
     def children_or(self, root: list[Node]) -> list[Node]:
         """Return the child list of the innermost open tag, or ``root`` if none."""
         entries = self._entries
@@ -473,16 +587,26 @@ class _NameStack:
 
     """
 
-    __slots__ = ("_counts", "_entries", "scopes")
+    __slots__ = ("_entries", "_positions", "ended", "scopes")
 
     def __init__(self, items: Mapping[str, ItemRule] | None = None) -> None:
         self._entries: list[tuple[str, int]] = []
-        self._counts: Counter[str] = Counter()
+        self._positions: dict[str, list[int]] = {}
         self.scopes = _ItemScopes(items or {})
+        self.ended = _EndedTags()
 
     def __contains__(self, name: object) -> bool:
         """Report whether a tag with this name is on the stack."""
-        return isinstance(name, str) and self._counts[name] > 0
+        return isinstance(name, str) and bool(self._positions.get(name))
+
+    def __len__(self) -> int:
+        """Return the number of names on the stack."""
+        return len(self._entries)
+
+    def innermost(self, name: str) -> int:
+        """Return the index of the innermost tag with a name, or ``-1``."""
+        positions = self._positions.get(name, [])
+        return positions[-1] if positions else -1
 
     def __reversed__(self) -> Iterator[str]:
         """Iterate over the names, innermost first."""
@@ -491,15 +615,15 @@ class _NameStack:
     def push(self, name: str, cost: int = 0) -> None:
         """Push a tag name, and what it costs to open the tag again."""
         self.scopes.pushed(name, len(self._entries))
+        self._positions.setdefault(name, []).append(len(self._entries))
         self._entries.append((name, cost))
-        self._counts[name] += 1
 
     def _pop(self) -> tuple[str, int]:
         """Pop the innermost tag name and its cost."""
         top = self._entries.pop()
         self.scopes.popped(top[0], len(self._entries))
-
-        self._counts[top[0]] -= 1
+        self._positions[top[0]].pop()
+        self.ended.shrink(len(self._entries))
         return top
 
     def close(self, name: str) -> list[tuple[str, int]] | None:
@@ -508,7 +632,7 @@ class _NameStack:
         Return the name and cost of each tag that was opened inside it,
         outermost first, or ``None`` if no tag has that name.
         """
-        if not self._counts[name]:
+        if name not in self:
             return None
         above: list[tuple[str, int]] = []
         while True:
@@ -529,14 +653,15 @@ class _NameStack:
         """Pop the innermost tags while each is an item that a line break ends."""
         while self._entries:
             rule = self.scopes.rules.get(self._entries[-1][0])
-            if rule is None or self._counts[rule.container]:
+            if rule is None or rule.container in self:
                 return
             self._pop()
 
     def clear(self) -> None:
         """Forget every tag."""
         self._entries.clear()
-        self._counts.clear()
+        self._positions.clear()
+        self.ended.clear()
 
 
 class _TagState:
@@ -557,11 +682,15 @@ class _TagState:
     :param known_tags: Tag names that structure the text, or ``None`` if
         every tag does. Any other tag stays text, as written.
     :param items: How each item tag ends, as for the parser.
+    :param no_reopen: The tags that the parser never opens again, as for
+        the parser. Containers aren't opened again either.
     """
 
     __slots__ = (
         "_missing_close",
+        "_no_reopen",
         "_open",
+        "_reopens",
         "_unknown",
         "known_tags",
         "raw_tags",
@@ -576,8 +705,11 @@ class _TagState:
         self_closing_tags: set[str],
         known_tags: set[str] | None,
         items: Mapping[str, ItemRule] | None = None,
+        no_reopen: frozenset[str] = frozenset(),
     ) -> None:
         self._open = _NameStack(items)
+        self._no_reopen = no_reopen | self._open.scopes.containers
+        self._reopens = reopen_budget > 0
         self._unknown: Counter[str] = Counter()
         self._missing_close: dict[str, int] = {}
         self.reopen_budget = reopen_budget
@@ -594,6 +726,16 @@ class _TagState:
     def encloses(self, name: str) -> bool:
         """Report whether the parser has a tag with this name open."""
         return name in self._open
+
+    def ends_raw(self, name: str) -> bool:
+        """Tell whether a closing tag ``name`` ends the content of an unclosed raw tag.
+
+        It does when it closes a tag open around the raw tag, and not when
+        a tag that stays closed takes it.
+        """
+        return name in self and not self._open.ended.waits(
+            name, self._open.innermost(name)
+        )
 
     def note_unknown(self, name: str, *, closing: bool) -> None:
         """Record an unknown tag, which stays text but still ends a raw tag.
@@ -632,9 +774,20 @@ class _TagState:
         return close_pos
 
     def close(self, name: str) -> None:
-        """Record a closing tag, which also ends the tags opened inside it."""
+        """Record a closing tag, which also ends the tags opened inside it.
+
+        The parser's rules decide which of those tags open again and which
+        stay closed, and a closing tag that a tag kept closed takes closes
+        nothing.
+        """
+        if self._open.ended.take(name, self._open.innermost(name)):
+            return
         for above, cost in self._open.close(name) or ():
-            if above not in self._open.scopes.rules and self.reopen_budget >= cost:
+            if not self._reopens or above in self._open.scopes.rules:
+                continue
+            if above in self._no_reopen:
+                self._open.ended.add(above, len(self._open))
+            elif self.reopen_budget >= cost:
                 self.reopen_budget -= cost
                 self._open.push(above, cost)
 
@@ -667,7 +820,7 @@ def _emit_raw_content(
         end = len(text)
         closer = None
         for m in _CLOSE_RE.finditer(text, content_start):
-            if m.group("name").lower() in state:
+            if state.ends_raw(m.group("name").lower()):
                 end = m.start()
                 closer = m.group("name").lower()
                 break
@@ -727,6 +880,7 @@ def _tokenize(
     reopen_budget: int = 0,
     known_tags: set[str] | None = None,
     items: Mapping[str, ItemRule] | None = None,
+    no_reopen: frozenset[str] = frozenset(),
 ) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
@@ -736,8 +890,9 @@ def _tokenize(
     content runs to the closing tag of a tag open around it, or to the end
     of the text. A tag that is also self-closing has no content, so it is
     never raw. A tag that is not in ``known_tags`` is kept as text, and
-    ``reopen_budget`` and ``items`` are the parser's, so that the tags it
-    opens again count as open here too, and the items it ends do not.
+    ``reopen_budget``, ``items`` and ``no_reopen`` are the parser's, so that
+    the tags it opens again count as open here too, and the items it ends
+    do not.
     """
     if raw_tags is None:
         raw_tags = set()
@@ -745,7 +900,9 @@ def _tokenize(
         self_closing_tags = set()
 
     tokens: list[Token] = []
-    state = _TagState(reopen_budget, raw_tags, self_closing_tags, known_tags, items)
+    state = _TagState(
+        reopen_budget, raw_tags, self_closing_tags, known_tags, items, no_reopen
+    )
     last_end = 0
     scanner = _TagScanner(text)
 
@@ -892,6 +1049,14 @@ def _find_matching_open(stack: _OpenTags, name: str) -> int | None:
     return next(i for i in reversed(range(len(stack))) if stack[i].name == name)
 
 
+def _ends_in_open_bracket(children: list[Node]) -> bool:
+    """Tell whether the last child is text with a ``[`` after its last ``]``."""
+    if not children or not isinstance(children[-1], TextNode):
+        return False
+    text = children[-1].text
+    return text.rfind("[") > text.rfind("]")
+
+
 def _auto_close_above(
     stack: _OpenTags,
     match_index: int,
@@ -941,10 +1106,18 @@ def _handle_close_token(
 ) -> bool:
     """Close the tag that a CLOSE token ends, and return whether it closed one.
 
-    An orphan closing tag is kept as text and returns ``False``.
+    An orphan closing tag is kept as text and returns ``False``. The closing
+    tag of a tag that an earlier closing tag ended and that was not opened
+    again is dropped, and returns ``False`` too. It is kept as an orphan
+    instead when the text before it ends inside a ``[`` that is not closed,
+    since dropping it would join that text and the text after it into a tag.
     """
     match_index = _find_matching_open(stack, token.name)
 
+    if stack.drop_ended(token.name, match_index):
+        if not _ends_in_open_bracket(stack.children_or(root)):
+            return False
+        match_index = None
     if match_index is None:
         if on_recovery is not None:
             on_recovery(RecoveryInfo(token.name, "Orphan closing tag", token.position))
@@ -956,14 +1129,7 @@ def _handle_close_token(
     closed = _auto_close_above(stack, match_index, root, on_recovery)
     _close_top(stack, root, on_recovery)
     for name, attr in closed:
-        cost = _reopen_cost(name, attr)
-        if (
-            name not in stack.raw_tags
-            and stack.item_rule(name) is None
-            and stack.reopen_budget >= cost
-        ):
-            stack.reopen_budget -= cost
-            stack.push(_StackEntry(name, attr, token.position, reopened=True))
+        stack.reopen_after(name, attr, token.position)
     return True
 
 
@@ -1284,7 +1450,7 @@ def parse(
     *,
     repair: Repair = Repair.NONE,
     known_tags: set[str] | None = None,
-    paragraphs: ParagraphEnds | None = None,
+    ends: TagEnds | None = None,
     items: Mapping[str, ItemRule] | None = None,
 ) -> tuple[Node, ...]:
     """Parse BBCode text into an AST.
@@ -1306,10 +1472,11 @@ def parse(
     :param known_tags: Tag names that structure the text. Any other tag is
         kept as text, exactly as written, so it is never reported, closed or
         reordered. ``None`` means that every tag structures the text.
-    :param paragraphs: Which unclosed tags end at the first blank line in
-        their text, such as a link, and which blank lines count. Tags past
-        the nesting cap that are kept as text and left open turn this off,
-        so that ``fix`` closes them where it always has.
+    :param ends: Which unclosed tags end at the first blank line in their
+        text, such as a link, which blank lines count, and which tags are
+        not opened again after a misnest. Tags past the nesting cap that are
+        kept as text and left open turn the blank line ends off, so that
+        ``fix`` closes them where it always has.
     :param items: The tags that need no closing tag, such as ``*``, and how
         each one ends (see ``ItemRule``). An item that ends is never
         reported, but ``on_recovery`` hears of an item with no content, of
@@ -1318,17 +1485,22 @@ def parse(
     :returns: A tuple of top-level AST nodes.
     """
     self_closing_tags = {tag.lower() for tag in self_closing_tags or ()}
-    reopen_budget = len(text) + _REOPEN_ALLOWANCE if Repair.REOPEN in repair else 0
+    reopens = Repair.REOPEN in repair
+    reopen_budget = len(text) + _REOPEN_ALLOWANCE if reopens else 0
+    kept_closed = (
+        frozenset(tag.lower() for tag in ends.no_reopen) if ends else frozenset()
+    )
     tokens = _tokenize(
-        text, raw_tags, self_closing_tags, reopen_budget, known_tags, items
+        text, raw_tags, self_closing_tags, reopen_budget, known_tags, items, kept_closed
     )
     trailing = _split_trailing_whitespace(tokens, raw_tags, self_closing_tags)
 
     stack = _OpenTags(
         reopen_budget=reopen_budget,
         raw_tags=frozenset(raw_tags or ()),
-        paragraphs=paragraphs,
+        ends=ends,
         items=items,
+        reopens=reopens,
     )
     root: list[Node] = []
     close_text_tags = Repair.CLOSE_TEXT in repair

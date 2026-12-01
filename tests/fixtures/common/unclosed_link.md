@@ -9,7 +9,7 @@
 
 after
 
-**[reopened](https://example.com)**[ link](https://example.com)
+**[reopened](https://example.com)** link
 
 - one
 - two

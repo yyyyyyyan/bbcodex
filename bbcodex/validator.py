@@ -7,7 +7,7 @@ from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TextNode
 from bbcodex.emit import emit_bbcode
-from bbcodex.parser import ParagraphEnds, parse, RecoveryInfo, Repair
+from bbcodex.parser import parse, RecoveryInfo, Repair, TagEnds
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -30,6 +30,10 @@ class ValidationIssue:
     position: int
 
 
+_LINE_BREAKS = ("\n", "\r")
+"""The characters that end a line, in any of the forms ``convert`` reads."""
+
+
 def validate(
     text: str,
     tags: dict[str, TagDef],
@@ -37,7 +41,7 @@ def validate(
     unknown_tags: Literal["passthrough", "error"] = "passthrough",
     raw_tags: set[str] | None = None,
     known_tags: set[str] | None = None,
-    paragraph_tags: set[str] | None = None,
+    ends: TagEnds | None = None,
     items: Mapping[str, ItemRule] | None = None,
 ) -> list[ValidationIssue]:
     """Validate BBCode text and return a list of issues.
@@ -54,8 +58,8 @@ def validate(
     :param known_tags: Tag names that structure the text. Any other tag is
         text, as written, and is not reported. ``None`` means that every
         tag structures the text.
-    :param paragraph_tags: Tag names that cannot span paragraphs. One
-        left unclosed ends at the first blank line in its content.
+    :param ends: Which tags end at the first blank line in their content
+        when left unclosed, and which are not opened again after a misnest.
     :param items: The tags that need no closing tag, and how each one ends.
     :returns: A list of validation issues sorted by position.
     """
@@ -70,7 +74,7 @@ def validate(
         on_recovery=_collect,
         repair=Repair.REOPEN,
         known_tags=known_tags,
-        paragraphs=ParagraphEnds(frozenset(paragraph_tags or ())),
+        ends=ends,
         raw_tags=raw_tags,
         items=items,
     )
@@ -87,21 +91,25 @@ def fix(
     self_closing_tags: set[str] | None = None,
     raw_tags: set[str] | None = None,
     known_tags: set[str] | None = None,
-    paragraph_tags: set[str] | None = None,
+    ends: TagEnds | None = None,
     items: Mapping[str, ItemRule] | None = None,
 ) -> str:
     """Fix structural issues in BBCode text.
 
     Parse the text with error recovery and re-emit a corrected version.
-    Unclosed tags are closed, a tag in ``paragraph_tags`` at the first
+    Unclosed tags are closed, a tag in ``ends.paragraph`` at the first
     blank line in its content. A misnested tag is closed where its
     enclosing tag ends and opened again after it, so ``[b][i]x[/b]y[/i]``
     becomes ``[b][i]x[/i][/b][i]y[/i]``, and an opened-again tag that gets
     no content is left out. The characters added this way are capped at
-    the length of the text. An orphan closing tag, one that matches no
+    the length of the text. A tag in ``ends.no_reopen``, a container and an item
+    are not opened again, and the closing tag that such a tag gets later
+    is left out. An orphan closing tag, one that matches no
     tag that is open at that point, is preserved as literal text, so it
     round-trips faithfully: ``[b]x[/b][/b]`` keeps its second ``[/b]``.
-    Closing tags go before the whitespace that ends the text.
+    Closing tags go before the whitespace that ends the text. A dropped
+    closing tag that ended the text leaves no line break at the end, as
+    ``convert`` keeps a final line break only when the text has one.
     Unclosed tags past the nesting cap are closed too, so fixing the
     output again changes nothing.
 
@@ -117,8 +125,9 @@ def fix(
     :param known_tags: Tag names that structure the text. Any other tag is
         text, as written, and is left alone. ``None`` means that every tag
         structures the text.
-    :param paragraph_tags: Tag names that cannot span paragraphs. One
-        left unclosed ends at the first blank line in its content.
+    :param ends: Which tags end at the first blank line in their content
+        when left unclosed, and which are not opened again after a misnest.
+        The closing tag that such a tag gets later is dropped.
     :param items: The tags that need no closing tag, and how each one ends.
         An item gets a closing tag only where it would otherwise not end.
     :returns: The fixed BBCode text.
@@ -129,10 +138,13 @@ def fix(
         raw_tags=raw_tags,
         repair=Repair.REOPEN | Repair.CLOSE_TEXT,
         known_tags=known_tags,
-        paragraphs=ParagraphEnds(frozenset(paragraph_tags or ())),
+        ends=ends,
         items=items,
     )
-    return emit_bbcode(ast, items)
+    fixed = emit_bbcode(ast, items)
+    if not text.endswith(_LINE_BREAKS):
+        fixed = fixed.rstrip("".join(_LINE_BREAKS))
+    return fixed
 
 
 def _check_unknown_tags(

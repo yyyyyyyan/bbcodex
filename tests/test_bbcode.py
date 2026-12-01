@@ -349,6 +349,18 @@ class TestVbulletinSyntax:
                 id="video",
             ),
             pytest.param("[MENTION=12]bob[/MENTION]", "@bob", id="mention"),
+            pytest.param("[MENTION=12]@bob[/MENTION]", "@bob", id="mention-with-at"),
+            pytest.param(
+                "[mention=12]Bob Smith[/mention] hi", "@Bob Smith hi", id="mention-case"
+            ),
+            pytest.param(
+                "[MENTION=1]*b*[/MENTION]", r"@\*b\*", id="mention-is-escaped"
+            ),
+            pytest.param(
+                "[MENTION=12]@[/MENTION]",
+                r"\[MENTION=12\]@\[/MENTION\]",
+                id="mention-of-nobody",
+            ),
             pytest.param(
                 "[ATTACH=CONFIG]123[/ATTACH]", "[Attachment: 123]", id="attach-config"
             ),
@@ -971,6 +983,11 @@ class TestRoles:
         """Keep the tag's ``item_of`` and ``line_item`` when binding."""
         bb = BBCode().with_tags(li=TagDef(role="bold", item_of="ul", line_item=True))
         assert (bb.tags["li"].item_of, bb.tags["li"].line_item) == ("ul", True)
+
+    def test_bound_tag_keeps_reopen(self) -> None:
+        """Keep the tag's ``reopen`` when binding."""
+        bb = BBCode().with_tags(link=TagDef(role="link", reopen=False))
+        assert not bb.tags["link"].reopen
 
     def test_item_tags_reach_fix(self) -> None:
         """End items in ``fix`` as their tags say."""

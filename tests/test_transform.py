@@ -2343,6 +2343,15 @@ class TestTagDefItemFields:
         tag_def = TagDef(role="list_item", item_of="list", line_item=True)
         assert (tag_def.item_of, tag_def.line_item) == ("list", True)
 
+    def test_reopen_comes_after_the_positional_fields(self) -> None:
+        """Keep the positional order of the fields that came before ``reopen``."""
+        names = [f.name for f in dataclasses.fields(TagDef)]
+        assert names[-2:] == ["attr_pattern", "reopen"]
+
+    def test_reopen_allowed_with_role(self) -> None:
+        """Allow ``reopen``, which sets how a tag parses, on a role."""
+        assert not TagDef(role="link", reopen=False).reopen
+
     @pytest.mark.parametrize(
         ("make", "match"),
         [
@@ -2381,8 +2390,9 @@ class TestTagDefItemFields:
                 {"item_of": "list", "line_item": "no"},
                 "line_item must be a bool, not str",
             ),
+            pytest.param({"reopen": 0}, "reopen must be a bool, not int"),
         ],
-        ids=["item-of", "line-item"],
+        ids=["item-of", "line-item", "reopen"],
     )
     def test_wrong_types_raise(self, fields: dict[str, Any], match: str) -> None:
         """Reject item fields of the wrong type when the definition is made."""
