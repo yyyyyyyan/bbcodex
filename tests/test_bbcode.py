@@ -1778,6 +1778,10 @@ class TestDeepNesting:
             pytest.param(
                 lambda n: "[b]" * n + "x" + "[/b]" * n, 1_500, 12_000, id="nested"
             ),
+            pytest.param(
+                lambda n: "[url]" * n, 1_500, 12_000, id="unclosed-links-without-url"
+            ),
+            pytest.param(lambda n: "[img]" * n, 1_500, 12_000, id="unclosed-images"),
             pytest.param(lambda n: "[b]" * n + "x", 2_500, 20_000, id="unclosed"),
             pytest.param(
                 lambda n: "[b]" * MAX_NESTING_DEPTH + "[/i]" * n,

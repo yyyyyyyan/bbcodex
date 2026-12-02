@@ -45,7 +45,7 @@ from bbcodex.escape import (
     VERBATIM_OPEN,
 )
 from bbcodex.profiles import resolve_preset
-from tests.conftest import ALL_PRESETS
+from tests.conftest import ALL_PRESETS, assert_scales_linearly
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -465,6 +465,95 @@ class TestMarkText:
     def test_marks_each_line_of_plain_text(self, text: str, expected: str) -> None:
         """Mark every line of plain text, and copy protected text as written."""
         assert mark_text(text) == expected
+
+
+class TestEscapeMarkdownMixedCharacters:
+    """Test the characters escaped anywhere, mixed with those that need neighbours."""
+
+    @pytest.mark.parametrize(
+        ("value", "line_start", "syntax", "expected"),
+        [
+            pytest.param(
+                "a*b`c[d]e_f_g\\h<i&amp;",
+                False,
+                frozenset(),
+                "a\\*b\\`c\\[d\\]e_f_g\\h&lt;i&amp;amp;",
+                id="every-kind",
+            ),
+            pytest.param(
+                "[x]*_[y]_*[z]",
+                False,
+                frozenset(),
+                "\\[x\\]\\*\\_\\[y\\]\\_\\*\\[z\\]",
+                id="always-between-underscores",
+            ),
+            pytest.param(
+                "[[[]]]**``",
+                False,
+                frozenset(),
+                "\\[\\[\\[\\]\\]\\]\\*\\*\\`\\`",
+                id="runs",
+            ),
+            pytest.param(
+                "* [a] *b*",
+                True,
+                frozenset(),
+                "\\* \\[a\\] \\*b\\*",
+                id="marker-is-always-escaped",
+            ),
+            pytest.param(
+                "- `x` [y]",
+                True,
+                frozenset(),
+                "\\- \\`x\\` \\[y\\]",
+                id="marker-is-not",
+            ),
+            pytest.param(
+                "1. [a] *b",
+                True,
+                frozenset(),
+                "1\\. \\[a\\] \\*b",
+                id="ordered-marker",
+            ),
+            pytest.param(
+                "~~a~~ [b] ==c== `d`",
+                False,
+                frozenset({"strikethrough", "highlight"}),
+                "\\~\\~a\\~\\~ \\[b\\] \\==c\\== \\`d\\`",
+                id="flavor-syntax",
+            ),
+            pytest.param(
+                "[a]\\[b\\]",
+                False,
+                frozenset(),
+                "\\[a\\]\\\\\\[b\\\\\\]",
+                id="backslash-before-a-bracket",
+            ),
+            pytest.param(
+                "_" * 5, False, frozenset(), "\\_" * 5, id="adjacent-underscores"
+            ),
+            pytest.param("", False, frozenset(), "", id="empty"),
+        ],
+    )
+    def test_escapes(
+        self, value: str, *, line_start: bool, syntax: frozenset[str], expected: str
+    ) -> None:
+        """Escape each character as its own rule says, whichever others are near."""
+        assert escape_markdown(value, line_start=line_start, syntax=syntax) == expected
+
+    @pytest.mark.parametrize("value", ["_", "_*", "<", "&a", "a_b*c_d"])
+    def test_many_neighbour_characters_take_linear_time(self, value: str) -> None:
+        """Take about four times as long on four times the text.
+
+        Each character that depends on its neighbours cuts the text, so a
+        cost for every cut that doesn't shrink with the text would show here.
+        """
+        assert_scales_linearly(
+            lambda n: value * n,
+            lambda text: escape_markdown(text, line_start=False),
+            small=10_000,
+            large=40_000,
+        )
 
 
 class TestEscapeMarked:

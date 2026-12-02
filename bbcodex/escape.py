@@ -129,6 +129,10 @@ _ENTITY_RE = re.compile(r"&(?:#[0-9]{1,7}|#[xX][0-9a-fA-F]{1,6}|[A-Za-z][A-Za-z0
 _MAX_BLOCK_INDENT = 3
 _ALWAYS_ESCAPED = frozenset("`[]*")
 """Characters that open or close inline syntax wherever they are."""
+_CONTEXT_RE = re.compile(
+    f"[{re.escape(''.join(c for c in _ESCAPABLE if c not in _ALWAYS_ESCAPED))}]"
+)
+"""The characters that escaping decides on by their neighbours."""
 _LINE_START_BLANKS = " \t" + MARKERS
 _OTHER_BLOCK_STARTS = frozenset("-+0123456789")
 """The first characters of block markers that ``_SPECIAL_RE`` does not find."""
@@ -290,6 +294,20 @@ def encode_regex_url(value: str) -> str:
     return encoded
 
 
+_ALWAYS_ESCAPES = tuple((char, "\\" + char) for char in sorted(_ALWAYS_ESCAPED))
+"""Each character that is escaped wherever it is, with its escape."""
+
+
+def _escape_always(text: str) -> str:
+    """Put a backslash before each character that is escaped wherever it is."""
+    if not text:
+        return text
+    for char, escaped in _ALWAYS_ESCAPES:
+        if char in text:
+            text = text.replace(char, escaped)
+    return text
+
+
 def escape_markdown(
     value: str, *, line_start: bool, syntax: frozenset[str] = frozenset()
 ) -> str:
@@ -309,18 +327,21 @@ def escape_markdown(
     marker: int | None = None
     if line_start:
         value, marker = _block_marker(value)
-    positions = [m.start() for m in _SPECIAL_RE.finditer(value)]
+    positions = [m.start() for m in _CONTEXT_RE.finditer(value)]
     if marker is not None and marker not in positions:
         bisect.insort(positions, marker)
-    return _escape_at(
-        value,
-        positions,
-        lambda index: (
+    out: list[str] = []
+    cursor = 0
+    for index in positions:
+        out.append(_escape_always(value[cursor:index]))
+        out.append(
             "\\" + value[index]
             if index == marker
             else _escape_char(value, index, syntax)
-        ),
-    )
+        )
+        cursor = index + 1
+    out.append(_escape_always(value[cursor:]))
+    return "".join(out)
 
 
 def protect(literal: str) -> str:
