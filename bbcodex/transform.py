@@ -31,12 +31,14 @@ from bbcodex.escape import (
     GROUP_FILTERS,
     HTML_BLOCK_RE,
     html_length_bound,
+    is_blank_line,
     is_line_start,
     is_unsafe_url,
     mark_text,
     MARKERS,
     math_length_bound,
     needs_escape,
+    opens_html_block,
     PLACEHOLDER_FILTERS,
     protect,
     protected_after,
@@ -162,6 +164,16 @@ _BLOCK_LINE_AFTER_BREAK_RE = re.compile(f"\n{_BLOCK_LINE}")
 Two patterns, not one that starts with ``^`` and ``re.MULTILINE``, because
 that one tries every position, where this one finds each line break first.
 """
+_CONTAINER_PREFIX_RE = re.compile(rf"(?:(?>[ ]*(?:>[ ]?|{_LIST_MARKER})))*+[ ]*+")
+"""Quote and list markers, which a code fence may follow on its line."""
+_ZERO_WIDTH_SPACE = "\u200b"
+_MAX_FENCE_INDENT = 3
+"""The most spaces a block, such as a code fence, may have before it."""
+_BODY_PREFIX_RE = re.compile(r"[ \t>]*")
+_MARKED_SPACES_RE = re.compile(f"{TEXT_OPEN}([ \t]*){TEXT_CLOSE}")
+_FENCE_END_RE = re.compile(rf"(?:^|\n)[ \t>]*(?:{_FENCE_RUN_RE.pattern})[ \t]*\Z")
+_RAW_LINE_RE = re.compile(f"^[ \t>]*{VERBATIM_OPEN}", re.MULTILINE)
+"""A line that starts with raw content, as each line of a code block does."""
 _TEMPLATE_FENCE_RE = re.compile(
     rf"^(?P<indent>(?:(?>[ ]*(?:>[ ]?|{_LIST_MARKER})))*+[ ]*+)"
     rf"(?P<fence>`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})(?P<rest>[^\n]*)$",
@@ -1611,6 +1623,8 @@ class _Walk:
         the block once ``normalize_block_spacing`` spaces the lines out, so
         in both cases the content is escaped as Markdown. Its verbatim text is
         escaped for HTML first, since the block's first line reads it as HTML.
+        Content in a code span is joined onto one line, since a blank line
+        would end the span and leave the rest of the content as Markdown.
 
         :param template: The template that holds ``{content}``.
         :param content: The rendered content, with its plain text marked.
@@ -1626,7 +1640,9 @@ class _Walk:
             self.budget.check(html_length_bound(content))
             return escape_verbatim_html(content)
         if context == "code":
-            return to_verbatim(content)
+            verbatim = to_verbatim(content)
+            in_span = _CODE_SPAN_RE.search(template) is not None
+            return _single_line(verbatim) if in_span else verbatim
         if context == "math":
             self.budget.check(math_length_bound(content))
             return escape_math(content)
@@ -1637,21 +1653,35 @@ class _Walk:
         """Escape the marked text that is left, once the whole tree is rendered.
 
         The marks are removed from the whole render at once, and only a line
-        that ``needs_escape`` is escaped. No mark holds a line break, so the
-        lines of both stay aligned. Each escaped line is checked against the
-        limit as soon as it is escaped, so the output never grows past it by
-        more than one line's escapes.
+        that ``needs_escape`` is escaped. A line that may be inside an HTML
+        block, after a line that may open one once escaped, other than a line
+        of a code block, and before a blank line, is read as raw HTML, where
+        code spans are not read, so its raw content is escaped for HTML too.
+        Its text is escaped as Markdown, which is safe in HTML as well, in
+        case the line is Markdown after all. No mark holds a line break, so
+        the lines of both stay aligned. Each escaped line is checked against
+        the limit as soon as it is escaped, so the output never grows past it
+        by more than one line's escapes.
         """
         if not self.escape:
             return content
         lines = strip_markers(content).split("\n")
         grown = 0
+        in_html = False
         for index, line in enumerate(content.split("\n")):
-            if needs_escape(line):
-                escaped = escape_marked_line(line, self.syntax)
-                grown += len(escaped) - len(lines[index])
-                self.budget.check(grown)
-                lines[index] = escaped
+            plain = lines[index]
+            in_html = in_html and not is_blank_line(plain)
+            marked = escape_verbatim_html(line) if in_html else line
+            if needs_escape(marked):
+                escaped = escape_marked_line(marked, self.syntax)
+            else:
+                escaped = strip_markers(marked)
+            in_html = in_html or (
+                not _RAW_LINE_RE.match(line) and opens_html_block(escaped)
+            )
+            grown += len(escaped) - len(plain)
+            self.budget.check(grown)
+            lines[index] = escaped
         return "\n".join(lines)
 
 
@@ -1797,7 +1827,12 @@ class _Frame:
         """Append a node's Markdown and text, keeping both lists free of empty parts.
 
         A part that follows a block starts a paragraph of its own, unless it
-        starts a line already.
+        starts a line already. A part that would go on the line of a closing
+        code fence, as one does after a block inside bold, starts the next
+        line instead, or the fence would not close. A part that starts with
+        a backtick, after one that ends with a backtick, gets a space before
+        it, so the two runs don't make one, which would leave a code span
+        open.
 
         :param markdown: The node's Markdown.
         :param text: The node's text, without markup.
@@ -1806,6 +1841,10 @@ class _Frame:
         added = 0
         if markdown:
             rest, lead = self.break_before(markdown)
+            if not lead and not rest.startswith("\n") and _ends_in_fence(self.parts):
+                lead = "\n"
+            elif not lead and rest.startswith("`") and _ends_with(self.parts, "`"):
+                lead = " "
             added = len(lead)
             if self.after_block == [_BLOCK_NEXT]:
                 self.after_block[0] = _BREAK_NEXT
@@ -1813,6 +1852,25 @@ class _Frame:
         if text:
             self.text_parts.append(text)
         return added
+
+
+def _unmark_spaces(text: str) -> str:
+    """Drop the text marks around spaces, so a fence after spaces is found.
+
+    Only spaces and tabs: other marked text is escaped, so a run of
+    backticks that the input wrote never opens a fence.
+    """
+    return _MARKED_SPACES_RE.sub(r"\1", text) if TEXT_OPEN in text else text
+
+
+def _ends_with(parts: list[str], char: str) -> bool:
+    """Tell whether the output so far ends with ``char`` that a template wrote."""
+    return bool(parts) and parts[-1].endswith(char)
+
+
+def _ends_in_fence(parts: list[str]) -> bool:
+    """Tell whether the output so far ends with a code fence line."""
+    return bool(parts) and _FENCE_END_RE.search(parts[-1]) is not None
 
 
 def _holds_blocks(tag_def: TagDef) -> bool:
@@ -1998,7 +2056,10 @@ def _placement(line: str, rendered: str) -> tuple[str, str] | None:
 
     The first item is ``"item"`` when the line holds only a list marker or
     spaces, and ``"line"`` when the block starts a line of its own after
-    text. The second is the indent of the block's lines.
+    text. The second is the indent of the block's lines. A block that
+    starts with a code fence, a quote or a list marker starts a line of its
+    own, since after text on its line the marker is text, and a fence
+    inside it opens nothing.
     """
     if not line:
         return None
@@ -2006,7 +2067,10 @@ def _placement(line: str, rendered: str) -> tuple[str, str] | None:
     after_marker = line[item.end() :] if item else line
     if not after_marker.strip():
         return "item", " " * len(line.expandtabs(TAB_WIDTH))
-    if not (rendered.startswith(_BLOCK_SEPARATOR) or _FENCE_RUN_RE.match(rendered)):
+    if not (
+        rendered.startswith(_BLOCK_SEPARATOR)
+        or _BLOCK_LINE_START_RE.match(_unmark_spaces(rendered))
+    ):
         return None
     lead = item.group(1) if item else line[: len(line) - len(line.lstrip(" "))]
     return "line", " " * len(lead.expandtabs(TAB_WIDTH))
@@ -2028,7 +2092,7 @@ def _placed_size_bound(parts: list[str], rendered: str) -> int:
     """Bound ``_place_block``'s result: each line gains the indent it will get."""
     placement = _placement(_placed_line(parts), rendered)
     indent = len(placement[1]) if placement else 0
-    return len(rendered) + 1 + (rendered.count("\n") + 1) * indent
+    return len(rendered) + len(_BLOCK_SEPARATOR) + (rendered.count("\n") + 1) * indent
 
 
 def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
@@ -2061,7 +2125,20 @@ def _place_block(parts: list[str], rendered: str, budget: _OutputBudget) -> str:
     lines = [indent + text if text else text for text in rendered.split("\n")]
     if breaks_line and not lines[-1]:
         lines[-1] = indent
-    return ("" if breaks_line else "\n") + "\n".join(lines)
+    if breaks_line:
+        return "\n".join(lines)
+    return _line_break_before(rendered) + "\n".join(lines)
+
+
+def _line_break_before(block: str) -> str:
+    """Return the break that starts a block after text on its line.
+
+    A code fence ends the paragraph of the text on its own. A quote or a
+    list item may not, as an ordered item that starts at 2 does not, so
+    it gets a blank line before it.
+    """
+    fence = _FENCE_RUN_RE.match(_unmark_spaces(block).lstrip(" "))
+    return "\n" if fence else _BLOCK_SEPARATOR
 
 
 def _last_char(parts: list[str]) -> str:
@@ -2336,6 +2413,8 @@ def _render_template(
     template, mode, attr = chosen
     attr = _pick_attr(attr, tag_def)
     budget, syntax = walk.budget, walk.syntax
+    if mode != "distribute":
+        content = _code_blocks_inline(template, content)
     content = walk.resolve(template, content, is_inline=is_inline)
     if _drops_link(template, text, attr, walk.value):
         return _without_link(template, content, text, walk, is_inline=is_inline)
@@ -2376,6 +2455,132 @@ def _render_template(
         + separator
     )
     return _with_text(template, rendered, text)
+
+
+def _code_blocks_inline(template: str, content: str) -> str:
+    """Turn a fenced code block that template text would break into a code span.
+
+    A fence opens or closes a code block only on a line of its own, after
+    any quote or list markers. Where a template writes other text before
+    ``{content}`` on its line, as ``@{content}``, ``[{content}](…)`` and
+    ``<sub>{content}</sub>`` do, a block that opens the content opens
+    nothing, and so does one that the template's spaces push to four
+    spaces of indent, as nested ``[indent]`` tags do. Where it writes text
+    after it, a block that ends the content never closes. The code would
+    then be read as Markdown, and the raw content of a code tag is not
+    escaped. So such a block becomes a code span of its lines, joined by
+    spaces, as a one-line code tag inside text renders. Its raw content
+    stays marked as written, inside the span. A block between other lines
+    of the content keeps its fences.
+    """
+    if "\n" not in content:
+        return content
+    before, after, indent = _text_around_content(template)
+    lines = content.split("\n")
+    if not (before or after or _too_indented(indent, lines[0])):
+        return content
+    blocks = list(_fenced_blocks(lines))
+    if not blocks:
+        return content
+    opens_broken = before or _too_indented(indent, lines[0])
+    chosen = [
+        block
+        for block in blocks
+        if (opens_broken and block[0] == 0) or (after and block[1] == len(lines))
+    ]
+    for first, stop in reversed(chosen):
+        opener = _TEMPLATE_FENCE_RE.match(_unmark_spaces(lines[first]))
+        indent = opener["indent"] if opener else ""
+        fence = str(opener["fence"]) if opener else ""
+        closed = (
+            bool(fence) and stop - first > 1 and _closes_fence(fence, lines[stop - 1])
+        )
+        body = lines[first + 1 : stop - 1 if closed else stop]
+        span = _code_span(
+            " ".join(_BODY_PREFIX_RE.sub("", line, count=1) for line in body)
+        )
+        lines[first:stop] = [f"{indent}{span}"]
+    return "\n".join(lines)
+
+
+def _fenced_blocks(lines: list[str]) -> Iterator[tuple[int, int]]:
+    """Yield where each fenced code block starts and where it stops, as line indexes."""
+    index = 0
+    while index < len(lines):
+        opener = _TEMPLATE_FENCE_RE.match(_unmark_spaces(lines[index]))
+        if opener is None or (opener["fence"][0] == "`" and "`" in opener["rest"]):
+            index += 1
+            continue
+        first = index
+        index += 1
+        fence = str(opener["fence"])
+        while index < len(lines) and not _closes_fence(fence, lines[index]):
+            index += 1
+        index = min(index + 1, len(lines))
+        yield first, index
+
+
+def _closes_fence(fence: str, line: str) -> bool:
+    """Tell whether ``line`` closes a code block that ``fence`` opened."""
+    closer = _TEMPLATE_FENCE_RE.match(_unmark_spaces(line))
+    if closer is None:
+        return False
+    closing = str(closer["fence"])
+    return (
+        closing[0] == fence[0]
+        and len(closing) >= len(fence)
+        and not str(closer["rest"]).strip()
+    )
+
+
+def _text_around_content(template: str) -> tuple[bool, bool, int]:
+    """Tell what a template writes around ``{content}`` on its line.
+
+    The first item says whether it writes text before it, where quote and
+    list markers don't count, since a block may follow them. The second
+    says whether it writes text after it. The third is the width of the
+    spaces that end what it writes before it, which indent the content's
+    first line.
+    """
+    for line in template.split("\n"):
+        before, found, after = line.partition(CONTENT_PLACEHOLDER)
+        if found:
+            spaces = before[len(before.rstrip(" \t")) :].expandtabs(TAB_WIDTH)
+            return (
+                not _CONTAINER_PREFIX_RE.fullmatch(before),
+                bool(after.strip()),
+                len(spaces),
+            )
+    return False, False, 0
+
+
+def _too_indented(indent: int, line: str) -> bool:
+    """Tell whether a fence on ``line``, after ``indent`` more spaces, encloses nothing.
+
+    A block may have at most three spaces before it. With four, its first
+    line, quote or list markers and fence included, is indented code, and
+    the code after it is read as Markdown. A fence that opens a list item
+    breaks with any indent: the template indents only the first line, and
+    the item's other lines, now indented less than its marker, leave it.
+    """
+    unmarked = _unmark_spaces(line)
+    if _TEMPLATE_FENCE_RE.match(unmarked) is None:
+        return False
+    leading = len(unmarked) - len(unmarked.lstrip(" "))
+    in_item = _LIST_ITEM_START_RE.match(unmarked) is not None
+    return indent + leading > _MAX_FENCE_INDENT or bool(indent and in_item)
+
+
+def _code_span(text: str) -> str:
+    """Wrap marked text in a code span longer than any backtick run in it."""
+    plain = strip_markers(text)
+    if not plain.strip():
+        return ""
+    longest = max((len(run) for run in _BACKTICK_RUN_RE.findall(plain)), default=0)
+    spaced = plain.startswith(" ") and plain.endswith(" ")
+    pad = " " if plain.startswith("`") or plain.endswith("`") or spaced else ""
+    delimiter = "`" * (longest + 1)
+    return f"{delimiter}{pad}{text}{pad}{delimiter}"
 
 
 def _render_item(
@@ -2815,7 +3020,11 @@ def _line_hugger(
             lambda line: _hug_line(template, line, attr, syntax, decode=decode)
         ), False
     before, after = affixes
-    return (lambda line: before + _line_text(line) + after), True
+    return (
+        lambda line: (
+            before + _apart_from_bang(before, len(before), _line_text(line)) + after
+        )
+    ), True
 
 
 def _line_affixes(
@@ -2841,16 +3050,30 @@ def _line_affixes(
 
 
 def _split_code(content: str) -> list[tuple[bool, str]]:
-    """Split content into runs of code-fence lines and runs of the other lines."""
-    if "`" * MIN_FENCE_LENGTH not in content and "~" * MIN_FENCE_LENGTH not in content:
+    """Split content into runs of code-fence lines and runs of the other lines.
+
+    A line of a code tag's raw content counts as code too, wherever the
+    fences around it are, so a template distributed over the lines never
+    wraps it, and it is never read as Markdown.
+    """
+    if (
+        "`" * MIN_FENCE_LENGTH not in content
+        and "~" * MIN_FENCE_LENGTH not in content
+        and not _RAW_LINE_RE.search(content)
+    ):
         return [(False, content)]
     runs: list[tuple[bool, list[str]]] = []
-    for line in _template_lines(content):
-        in_code = line.in_code or line.fence is not None
+    texts = content.split("\n")
+    for text, line in zip(texts, _template_lines(_unmark_spaces(content)), strict=True):
+        in_code = (
+            line.in_code
+            or line.fence is not None
+            or bool(_RAW_LINE_RE.match(line.text))
+        )
         if runs and runs[-1][0] == in_code:
-            runs[-1][1].append(line.text)
+            runs[-1][1].append(text)
         else:
-            runs.append((in_code, [line.text]))
+            runs.append((in_code, [text]))
     return [(in_code, "\n".join(lines)) for in_code, lines in runs]
 
 
@@ -3024,7 +3247,7 @@ def _substitute(
 
     def fill(m: re.Match[str], line: _TemplateLine, offset: int) -> str:
         if m.group(1) == "content":
-            return content
+            return _apart_from_bang(line.text, m.start(), content)
         if line.fence is not None:
             return _info_string(values.of(m), line.fence)
         value = values.placed(m, line.text)
@@ -3059,6 +3282,18 @@ def _reads_entities(
     if line.in_code or offset + m.start() in template.autolinked:
         return False
     return not _in_code_span(line.text, m.start())
+
+
+def _apart_from_bang(line: str, start: int, content: str) -> str:
+    """Keep content that starts with a link from making an image with a ``!``.
+
+    A template such as Reddit's spoiler, ``>!{content}!<``, writes a ``!``
+    right before the content, and ``!`` and a link's ``[`` make an image.
+    A zero-width space between them shows nothing and keeps them apart.
+    """
+    if content.startswith("[") and line[:start].endswith("!"):
+        return _ZERO_WIDTH_SPACE + content
+    return content
 
 
 @dataclass(frozen=True, slots=True)

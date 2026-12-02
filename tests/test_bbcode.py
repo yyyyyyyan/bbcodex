@@ -34,7 +34,7 @@ from bbcodex import (
     ValidationIssue,
 )
 from bbcodex.parser import MAX_NESTING_DEPTH
-from bbcodex.profiles import resolve_preset
+from bbcodex.profiles import load_profile, resolve_preset
 from tests.conftest import (
     ALL_PRESETS,
     ALL_PROFILES,
@@ -453,6 +453,239 @@ class TestHtmlEntities:
             [ValidationIssue("b", "Unclosed tag", 21)],
             "&#91;b&#93; It&#39;s [b]x[/b]",
         )
+
+
+_SCRIPT = "x<script>alert(1)</script>"
+_LIVE_HTML_RE = re.compile(
+    r"<script\b|<svg\b|<iframe\b|<img\b[^>]*\sonerror=", re.IGNORECASE
+)
+_PAYLOADS = (
+    "<script>alert(1)</script>",
+    "<img src=x onerror=alert(1)>",
+    "<svg onload=alert(1)>",
+    "<iframe src=javascript:alert(1)>",
+)
+_OPENERS = (
+    "[b]",
+    "[i]",
+    "[u]",
+    "[s]",
+    "[sub]",
+    "[sup]",
+    "[url=https://e.com]",
+    "[url]",
+    "[email]",
+    "[img]",
+    "[user]",
+    "[artist]",
+    "[quote]",
+    "[quote=bob]",
+    "[spoiler]",
+    "[spoiler=t]",
+    "[hide]",
+    "[size=3]",
+    "[color=red]",
+    "[center]",
+    "[list]",
+    "[*]",
+    "[#]",
+    "[table]",
+    "[tr]",
+    "[td]",
+    "[h1]",
+    "[headline=1]",
+    "[icode]",
+    "[mention]",
+    "[youtube]",
+    "[[",
+    "==",
+    "[align=center]",
+    "[important]",
+    "[note]",
+    "x ",
+    " ",
+    "[indent]",
+)
+_RAW_FORMS = (
+    "[code]{p}[/code]",
+    "[code=python]{p}[/code]",
+    "[code]{p}\n{p}[/code]",
+    "[pre]{p}[/pre]",
+    "[plain]{p}[/plain]",
+    "[php]{p}[/php]",
+    "[noparse]{p}[/noparse]",
+    "[icode]{p}[/icode]",
+    "[tex]{p}[/tex]",
+    "{p}",
+    "[html]{p}[/html]",
+)
+_CLOSERS = (
+    "[/b]",
+    "[/i]",
+    "[/url]",
+    "[/quote]",
+    "[/spoiler]",
+    "[/list]",
+    "[/table]",
+    "[/td]",
+    "[/user]",
+    "]]",
+    "==",
+    "\n",
+    " ",
+    "x",
+)
+_NESTING_STRIDE = 53
+"""Every how many nestings of two openers, a raw form and a closer to convert."""
+
+
+def _raw_blocks(profile: str) -> str:
+    """Write each raw tag of a profile as a block, holding a script, in three forms."""
+    tags = load_profile(profile, []).tags
+    return "".join(
+        f"[{n}]{_SCRIPT}[/{n}][{n}=python]{_SCRIPT}[/{n}][{n}]{_SCRIPT}\ny[/{n}]"
+        for n, tag in tags.items()
+        if tag.raw and not tag.self_closing and tag.pattern is None
+    )
+
+
+class TestRawContentStaysCode:
+    """Keep a code tag's raw content in code, wherever the tag sits."""
+
+    @pytest.mark.parametrize(
+        ("profile", "text", "expected"),
+        [
+            pytest.param(
+                "gazelle",
+                f"[user][pre]{_SCRIPT}[/pre]",
+                f"@`{_SCRIPT}`",
+                id="after-template-text",
+            ),
+            pytest.param(
+                "common",
+                f"[url=https://e.com][code]{_SCRIPT}\ny[/code][/url]",
+                f"[`{_SCRIPT} y`](https://e.com)",
+                id="in-link-text",
+            ),
+            pytest.param(
+                "common",
+                f"[sub][code=python]{_SCRIPT}[/code][/sub]",
+                f"<sub>`{_SCRIPT}`</sub>",
+                id="in-inline-html",
+            ),
+            pytest.param(
+                "common",
+                "[url=https://e.com][code]a`b\nc[/code][/url]",
+                "[``a`b c``](https://e.com)",
+                id="span-longer-than-a-backtick-run",
+            ),
+            pytest.param(
+                "ggn",
+                "[b][pre]a[/pre][pre]b[/pre]d[/b]",
+                "```\na\n```\n\n```\nb\n```\n\n**d**",
+                id="text-after-a-closing-fence",
+            ),
+            pytest.param(
+                "xenforo",
+                "[headline=1][s][*][code]a\nb[/code]",
+                "\\[headline=1\\]\n\n- ```\n  a\n  b\n  ```",
+                id="list-item-after-text",
+            ),
+            pytest.param(
+                "gazelle",
+                f"[user][youtube][quote][code]{_SCRIPT}[/code][/quote][/user]",
+                f"@\\[youtube\\]> `{_SCRIPT}`",
+                id="quote-after-template-text",
+            ),
+            pytest.param(
+                "xenforo",
+                f"[indent][indent][pre]{_SCRIPT}[/pre][/indent][/indent]",
+                f"    `{_SCRIPT}`",
+                id="fence-indented-four-spaces",
+            ),
+            pytest.param(
+                "xenforo",
+                f"[indent][*][code=html]{_SCRIPT}[/code]",
+                f"  - `{_SCRIPT}`",
+                id="list-item-fence-under-an-indent",
+            ),
+            pytest.param(
+                "ggn",
+                f"[s] [pre]{_SCRIPT}[/pre]",
+                f"```\n {_SCRIPT}\n ```",
+                id="block-after-a-space",
+            ),
+            pytest.param(
+                "xenforo",
+                f"[code]{_SCRIPT}[/code][icode][/icode]",
+                f"`{_SCRIPT}` ``",
+                id="code-spans-apart",
+            ),
+            pytest.param(
+                "xenforo",
+                f"[icode][code]a\nb[/code][plain]{_SCRIPT}[/plain][/icode]",
+                f"`` `a b` {_SCRIPT} ``",
+                id="code-span-on-one-line",
+            ),
+        ],
+    )
+    def test_block_inside_text(self, profile: str, text: str, expected: str) -> None:
+        """Write a block that can't start a line as a code span, never as text."""
+        assert BBCode(profile, "commonmark").convert(text) == expected
+
+    def test_code_inside_an_html_block_is_escaped(self) -> None:
+        """Escape raw content for HTML on a line that an HTML block holds."""
+        out = BBCode("ops", "obsidian").convert("[sub]\n[code]<iframe>[/code]")
+        assert out == "<sub>  \n`&lt;iframe&gt;`</sub>"
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_no_script_survives(self, profile: str, preset: str) -> None:
+        """Render no raw script from a code tag, inside any tag of any profile."""
+        bb = BBCode(profile, preset)
+        blocks = _raw_blocks(profile)
+        renderer = MarkdownIt("commonmark")
+        wrappers = [
+            name
+            for name, tag in load_profile(profile, []).tags.items()
+            if not tag.self_closing and tag.pattern is None
+        ]
+        texts = [
+            text
+            for name in wrappers
+            for text in (
+                f"[{name}]{blocks}[/{name}]",
+                f"[{name}=a]{blocks}",
+                f"a [{name}]{blocks}",
+            )
+        ]
+        live = [t[:40] for t in texts if "<script" in renderer.render(bb.convert(t))]
+        assert live == []
+
+    def test_no_live_html_in_any_nesting(self) -> None:
+        """Render no live HTML from raw content or text, however tags nest.
+
+        Every ``_NESTING_STRIDE``-th nesting of two openers, a raw form and a
+        closer is converted, through each profile and preset in turn, and
+        every third one in reverse order, as text that closes before it opens.
+        """
+        renderer = MarkdownIt("commonmark")
+        converters = itertools.cycle(
+            [BBCode(f, p) for f in ALL_PROFILES for p in ALL_PRESETS]
+        )
+        nestings = itertools.islice(
+            itertools.product(_OPENERS, _OPENERS, _RAW_FORMS, _CLOSERS, _PAYLOADS),
+            0,
+            None,
+            _NESTING_STRIDE,
+        )
+        live = []
+        for index, (first, second, raw, closer, payload) in enumerate(nestings):
+            parts = [first, second, raw.format(p=payload), closer]
+            text = "".join(reversed(parts) if index % 3 == 2 else parts)
+            if _LIVE_HTML_RE.search(renderer.render(next(converters).convert(text))):
+                live.append(text)
+        assert live == []
 
 
 class TestSubclass:

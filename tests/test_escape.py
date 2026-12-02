@@ -30,10 +30,12 @@ from bbcodex.escape import (
     escape_marked_line,
     escape_math,
     html_length_bound,
+    is_blank_line,
     is_unsafe_url,
     mark_text,
     math_length_bound,
     needs_escape,
+    opens_html_block,
     PLACEHOLDER_FILTERS,
     protect,
     PROTECT_CLOSE,
@@ -292,6 +294,41 @@ class TestEncodeRegexUrl:
         assert encode_regex_url(value) == expected
 
 
+class TestHtmlBlockLines:
+    """Find the lines that open a CommonMark HTML block, and the blank ones."""
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            pytest.param("<div>", True, id="block-tag"),
+            pytest.param("> <table>", True, id="block-tag-in-a-quote"),
+            pytest.param("<sub>  ", True, id="lone-tag"),
+            pytest.param('<a href="x">', True, id="lone-tag-with-attribute"),
+            pytest.param("</sub>", True, id="lone-closing-tag"),
+            pytest.param("<sub>text", False, id="tag-with-text"),
+            pytest.param("text", False, id="text"),
+        ],
+    )
+    def test_opens_html_block(self, line: str, *, expected: bool) -> None:
+        """Count a block tag, or a lone tag wherever it is, as opening a block."""
+        assert opens_html_block(line) is expected
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            ("", True),
+            ("  ", True),
+            ("> ", True),
+            (">", True),
+            ("> x", False),
+            ("- ", False),
+        ],
+    )
+    def test_is_blank_line(self, line: str, *, expected: bool) -> None:
+        """Count a line with only quote markers as blank."""
+        assert is_blank_line(line) is expected
+
+
 class TestEscapeMarkdown:
     """Test Markdown escaping of one-line values."""
 
@@ -310,6 +347,8 @@ class TestEscapeMarkdown:
             ("a\\*b", "a\\\\\\*b"),
             ("ends\\", "ends\\\\"),
             ("ends<", "ends&lt;"),
+            ("Wow!", "Wow\\!"),
+            ("a!b ! c", "a!b ! c"),
             ("# not a heading", "# not a heading"),
         ],
     )

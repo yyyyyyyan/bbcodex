@@ -98,6 +98,13 @@ _FLAVOR_RULES: dict[
     ),
 }
 """Each flavor extension's rule: the characters it escapes, and where."""
+_QUOTE_PREFIX_RE = re.compile(r"(?:[ ]{0,3}>[ ]?)*")
+_HTML_TAG_LINE_RE = re.compile(
+    r"[ ]{0,3}(?:<[A-Za-z][A-Za-z0-9-]*"
+    r"(?:\s+[A-Za-z_:][\w.:-]*(?:\s*=\s*(?:[^\s\"'=<>`]+|'[^']*'|\"[^\"]*\"))?)*"
+    r"\s*/?>|</[A-Za-z][A-Za-z0-9-]*\s*>)\s*"
+)
+"""A line of one complete open or closing tag, which can open an HTML block."""
 HTML_BLOCK_RE = re.compile(
     r"[ ]{0,3}<(?:/?(?:address|article|aside|base|basefont|blockquote|body"
     r"|caption|center|col|colgroup|dd|details|dialog|dir|div|dl|dt|fieldset"
@@ -112,7 +119,7 @@ _ESCAPABLE = "\\`[]*_<&" + "".join(_FLAVOR_RULES)
 """Every character that escaping can change, by a CommonMark or a flavor rule."""
 _SPECIAL_RE = re.compile(f"[{re.escape(_ESCAPABLE)}]")
 _SPAN_SPECIAL_RE = re.compile(
-    f"{TEXT_OPEN}[^{SPAN_MARKS}\\n]*[{re.escape(_ESCAPABLE)}|]"
+    f"{TEXT_OPEN}[^{SPAN_MARKS}\\n]*[{re.escape(_ESCAPABLE)}|!]"
 )
 _URL_CHECK_LENGTH = 32
 """Visible characters that ``is_unsafe_url`` reads, more than its longest prefix."""
@@ -317,7 +324,8 @@ def escape_markdown(
     where CommonMark or a flavor extension in ``syntax`` could read it as
     syntax. Constructs that only open a block, such as ``#`` or ``1.``,
     are escaped only at line start. The template text after the value is
-    unknown, so a ``\``, ``*``, ``_`` or ``<`` at its end is escaped.
+    unknown, so a ``\``, ``*``, ``_``, ``<`` or ``!`` at its end is escaped:
+    a ``!`` and a link's ``[`` after it would make an image.
 
     :param value: The value, on one line.
     :param line_start: Whether the value starts a line of the output.
@@ -330,13 +338,16 @@ def escape_markdown(
     positions = [m.start() for m in _CONTEXT_RE.finditer(value)]
     if marker is not None and marker not in positions:
         bisect.insort(positions, marker)
+    final_bang = len(value) - 1 if value.endswith("!") else None
+    if final_bang is not None and final_bang not in positions:
+        positions.append(final_bang)
     out: list[str] = []
     cursor = 0
     for index in positions:
         out.append(_escape_always(value[cursor:index]))
         out.append(
             "\\" + value[index]
-            if index == marker
+            if index in (marker, final_bang)
             else _escape_char(value, index, syntax)
         )
         cursor = index + 1
@@ -623,10 +634,14 @@ def _line_escapes(
     """Map positions in a line's spans to their line-level escapes.
 
     These are an indent that would make code, which becomes three spaces,
-    the marker that would open a block, and the pipes of a table delimiter
-    row. The indent and the marker may run across adjacent spans.
+    the marker that would open a block, the pipes of a table delimiter
+    row, and a ``!`` that ends a span right before the ``[`` of a link that
+    a template wrote, which would make an image. The indent and the marker
+    may run across adjacent spans.
     """
-    escapes: dict[int, str] = {}
+    escapes: dict[int, str] = {
+        end - 1: "\\!" for _, end in spans if line[end - 1 : end + 1] == "!["
+    }
     if is_line_start(line[: spans[0][0]]):
         indent = _leading_indent(line, spans)
         if _is_code_indent("".join(line[i] for i in indent)):
@@ -688,6 +703,32 @@ def needs_escape(line: str) -> bool:
         or "\t" in lead
         or lead.count(" ") > _MAX_BLOCK_INDENT
     )
+
+
+def opens_html_block(line: str) -> bool:
+    """Tell whether a line, without marks, may open a CommonMark HTML block.
+
+    A block tag, or ``pre``, ``script``, ``style`` or ``textarea``, opens one,
+    and so does any other complete tag alone on its line, unless it would
+    interrupt a paragraph. That depends on the line before it, so a lone tag
+    counts here wherever it is. The block runs to the next blank line, and
+    Markdown is not read inside it.
+
+    :param line: The line, without marks.
+    :returns: Whether the line may open an HTML block.
+    """
+    start = _prefix_end(line)
+    return bool(HTML_BLOCK_RE.match(line, start)) or (
+        _HTML_TAG_LINE_RE.fullmatch(line, start) is not None
+    )
+
+
+def is_blank_line(line: str) -> bool:
+    """Tell whether a line, without marks, is blank after its quote markers.
+
+    A list marker is not blank: it starts an item.
+    """
+    return not line[next(_QUOTE_PREFIX_RE.finditer(line)).end() :].strip()
 
 
 def _prefix_end(line: str) -> int:
