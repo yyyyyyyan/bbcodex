@@ -156,4 +156,4 @@ The documentation is at [yyyyyyyan.github.io/bbcodex](https://yyyyyyyan.github.i
 
 ## License
 
-bbcodex is licensed under the GPL-3.0-only license. The full text is in [COPYING](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING).
+bbcodex is licensed under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). The full text is in [COPYING](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING).
