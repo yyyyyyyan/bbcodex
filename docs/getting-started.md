@@ -1,31 +1,56 @@
 # Getting started
 
-bbcodex needs Python 3.12 or later. This tutorial uses the library and the `bbcodex` command, so install bbcodex with the `cli` extra:
+This tutorial takes one forum post from BBCode to Markdown. Each step shows the Python and the command line, so follow the one that you use.
+
+## Install
+
+bbcodex needs Python 3.12 or later. In a virtual environment, install it with the `cli` extra, which gives you both the library and the `bbcodex` command:
 
 ```bash
 pip install "bbcodex[cli]"
 ```
 
+The [home page](index.md#install) lists the other ways to install bbcodex.
+
 ## Convert a post
 
-`BBCode().convert()` takes BBCode and returns Markdown:
+The post quotes another member, links to a guide and hides a sentence in a spoiler.
 
-```python
-from bbcodex import BBCode
+=== "Python"
 
-post = """[quote=alice]Has anyone tried version 2?[/quote]
-Yes. [b]Back up first[/b], then follow the [url=https://example.com/upgrade]upgrade guide[/url].
-[spoiler]It took me ten minutes.[/spoiler]"""
+    `convert()` takes BBCode and returns Markdown:
 
-print(BBCode().convert(post))
-```
+    ```python
+    from bbcodex import BBCode
 
-```text
+    post = """[quote=alice]Has anyone tried version 2?[/quote]
+    Yes. [b]Back up[/b], then read the [url=https://example.com]guide[/url].
+    [spoiler]It took me ten minutes.[/spoiler]"""
+
+    print(BBCode().convert(post))
+    ```
+
+=== "Command line"
+
+    Save the post in a file, then give the file to `bbcodex convert`, which prints Markdown:
+
+    ```bash
+    printf '%s\n' \
+      '[quote=alice]Has anyone tried version 2?[/quote]' \
+      'Yes. [b]Back up[/b], then read the [url=https://example.com]guide[/url].' \
+      '[spoiler]It took me ten minutes.[/spoiler]' \
+      > post.bbcode
+    bbcodex convert post.bbcode
+    ```
+
+Both print the same Markdown:
+
+```markdown
 **alice:**
 
 > Has anyone tried version 2?
 
-Yes. **Back up first**, then follow the [upgrade guide](https://example.com/upgrade).
+Yes. **Back up**, then read the [guide](https://example.com).
 
 <details><summary>Spoiler</summary>
 
@@ -34,81 +59,102 @@ It took me ten minutes.
 </details>
 ```
 
-`BBCode()` reads the tags of the `common` profile and writes the Markdown of the `gfm` preset, GitHub Flavored Markdown. GFM has no syntax for a spoiler, so the `gfm` preset writes an HTML `<details>` element.
-
-## What bbcodex reads
-
-bbcodex reads BBCode as an editor shows it. Many forum databases store a post with its HTML entities encoded, and bbcodex writes them out as text, so `[b]Tom &amp; Jerry[/b]` converts to `**Tom &amp;amp; Jerry**`. If your storage encodes the post, pass it through `html.unescape` before you convert it:
-
-```python
-from html import unescape
-
-from bbcodex import BBCode
-
-stored = "[b]Tom &amp; Jerry[/b]"
-
-print(BBCode().convert(unescape(stored)))
-```
-
-```text
-**Tom & Jerry**
-```
-
-A Gazelle site such as RED stores its posts HTML-escaped once and shows each entity as its character. Don't unescape those posts yourself: the `gazelle` profile, and `red` and `ggn`, which build on it, decode their entities as text, never as BBCode, so `&#91;b&#93;` stays the text `[b]`, as the site shows it. For a profile that leaves it off, pass `html_entities=True` to `BBCode`, or `--html-entities` to the CLI. [ADR 0014](adr/0014-a-profile-can-say-its-text-holds-html-entities.md) gives the rule.
-
-Don't unescape text that was never encoded, because that also decodes an entity that its author typed on purpose. A post that phpBB stores with a suffix on each tag, or as XML, needs more: see [the `phpbb` profile](guide/profiles.md#built-in-profiles).
+When you name no platform and no flavor, bbcodex uses the `common` profile and the `gfm` preset. `gfm` is GitHub Flavored Markdown, which has no syntax for a spoiler, so the preset writes an HTML `<details>` element instead.
 
 ## Choose the platform and the flavor
 
-A profile lists the tags of one platform, and a preset sets the Markdown flavor that bbcodex writes. Convert the same post from a phpBB forum for Reddit:
+A profile lists the tags of one platform, and a preset sets the Markdown flavor that bbcodex writes. Suppose that the post comes from a phpBB forum and is going to Reddit:
 
-```python
-bb = BBCode(profile="phpbb", preset="reddit")
-print(bb.convert(post))
-```
+=== "Python"
 
-```text
+    ```python
+    bb = BBCode(profile="phpbb", preset="reddit")
+    print(bb.convert(post))
+    ```
+
+=== "Command line"
+
+    ```bash
+    bbcodex convert --profile phpbb --preset reddit post.bbcode
+    ```
+
+```markdown
 **alice:**
 
 > Has anyone tried version 2?
 
-Yes. **Back up first**, then follow the [upgrade guide](https://example.com/upgrade).
+Yes. **Back up**, then read the [guide](https://example.com).
 
 >!It took me ten minutes.!<
 ```
 
-The spoiler is now in Reddit's syntax. The [profiles guide](guide/profiles.md) lists the built-in profiles, and the [presets guide](guide/presets.md) lists the presets.
+The spoiler is now in Reddit's own syntax. Every flavor lacks some syntax, and each preset fills the gap in its own way. For underlined text, `gfm` writes `<u>`, and `reddit` writes plain text because Reddit shows no HTML. The [presets guide](guide/presets.md) shows what each preset writes, and the [profiles guide](guide/profiles.md) lists the built-in profiles.
 
 ## Check a post
 
-`validate()` returns the structural issues in a post, such as a tag that is never closed:
+`convert` accepts a post with broken tags: it closes a tag that the author left open, for example. To find out what is wrong with a post, use `validate`, which lists the structural issues:
 
-```python
-for issue in bb.validate("[quote]See [b]this[/b]"):
-    print(issue.position, issue.tag, issue.message)
-```
+=== "Python"
 
-```text
-0 quote Unclosed tag
-```
+    ```python
+    broken = "[quote]See [b]this[/b]"
+    for issue in bb.validate(broken):
+        print(issue.position, issue.tag, issue.message)
+    ```
 
-`position` is the offset of the tag in the text.
+    ```text
+    0 quote Unclosed tag
+    ```
+
+    `position` is the offset of the tag in the text.
+
+=== "Command line"
+
+    ```bash
+    printf '[quote]See [b]this[/b]\n' > broken.bbcode
+    bbcodex validate broken.bbcode
+    ```
+
+    ```text
+    ✗ broken.bbcode:1  Unclosed tag [quote]
+
+    1 issue found
+    ```
+
+    The command exits with status 1 when it finds an issue.
+
+`validate` doesn't check the text that a profile matches with a regular expression. [Regex tags in `validate` and `fix`](limits.md#regex-tags-in-validate-and-fix) says what that leaves out.
 
 ## Fix a post
 
-`fix()` returns the post with its structural issues fixed, still as BBCode:
+`fix` returns the post with its structural issues fixed. The result is still BBCode, so use `fix` when you want to keep the post as BBCode. You don't need it before `convert`.
 
-```python
-print(bb.fix("[quote]See [b]this[/b]"))
-```
+=== "Python"
 
-```text
-[quote]See [b]this[/b][/quote]
-```
+    ```python
+    print(bb.fix(broken))
+    ```
+
+    ```text
+    [quote]See [b]this[/b][/quote]
+    ```
+
+=== "Command line"
+
+    ```bash
+    bbcodex fix broken.bbcode
+    ```
+
+    ```text
+    ✓ Fixed 1 issue
+    [quote]See [b]this[/b][/quote]
+    ```
+
+    The command prints the fixed BBCode and leaves the file as it was. `-o` writes the result to another file, and `--inplace` rewrites the file itself.
 
 ## Add a tag
 
-The `phpbb` profile has no `[kbd]` tag, so bbcodex escapes it and the brackets show as written. `with_tags()` returns a new converter with the tag added, and leaves `bb` as it was:
+The `phpbb` profile has no `[kbd]` tag. bbcodex leaves an unknown tag in the text and escapes its brackets, so that a reader of the Markdown sees `[kbd]C[/kbd]`. `with_tags()` returns a new converter that knows the tag, and leaves `bb` as it was:
 
 ```python
 from bbcodex import TagDef
@@ -118,49 +164,92 @@ print(bb.convert("Press [kbd]C[/kbd]."))
 print(with_kbd.convert("Press [kbd]C[/kbd]."))
 ```
 
-```text
+```markdown
 Press \[kbd\]C\[/kbd\].
 Press <kbd>C</kbd>.
 ```
 
-`BBCode(extra_tags=...)` takes the same mapping of names to tag definitions. The [API reference](api.md#bbcodex.TagDef) lists the fields of `TagDef`.
+`BBCode(extra_tags=...)` takes the same mapping of names to tag definitions, and the [API reference](api.md#bbcodex.TagDef) lists the fields of `TagDef`. The `bbcodex` command takes its tags from a profile: [Custom profiles](guide/profiles.md#custom-profiles) shows how to write one.
 
 ## Handle errors
 
-`convert()` recovers from an unclosed or misnested tag, and `validate()` reports it, so neither raises for one. A name that bbcodex can't find, or an unknown tag with `unknown_tags="error"`, raises a subclass of `BBCodexError` that carries the value:
+A broken post is not an error: `convert` recovers from it, and `validate` reports it. The calls differ in what they raise:
+
+| When you | bbcodex | Read more |
+|---|---|---|
+| Create the converter with `BBCode(...)` | Raises if it can't load the profile or the preset, with `ProfileNotFoundError` for a profile name that it can't find, for example. | [API reference](api.md#bbcodex.BBCode) |
+| Convert with `convert()` | Recovers from an unclosed or misnested tag. Raises `UnknownTagError` for an unknown tag when `unknown_tags` is `"error"`, and `OutputTooLargeError` when the output passes its size limit. | [Unknown tag handling](guide/profiles.md#unknown-tag-handling), [Output size](limits.md#output-size) |
+| Check with `validate()` | Returns each structural issue, and raises for none of them. | [Limits](limits.md) |
+
+Each of these exceptions is a subclass of `BBCodexError`, and carries the value that caused it:
+
+=== "Python"
+
+    ```python
+    from bbcodex import ProfileNotFoundError, UnknownTagError
+
+    try:
+        BBCode(profile="phbb")
+    except ProfileNotFoundError as e:
+        print(e.name)
+
+    strict = BBCode(profile="phpbb", unknown_tags="error")
+    try:
+        strict.convert("Press [kbd]C[/kbd].")
+    except UnknownTagError as e:
+        print(e.tag, e.position)
+    ```
+
+    ```text
+    phbb
+    kbd 6
+    ```
+
+=== "Command line"
+
+    The command prints the message and exits with status 1:
+
+    ```bash
+    bbcodex convert --profile phbb post.bbcode
+    ```
+
+    ```text
+    ✗ Error: Profile not found: phbb
+    ```
+
+## What bbcodex reads
+
+bbcodex reads BBCode as the platform's editor shows it. A post that you take from a database or an export may be stored in another form, with its HTML entities encoded. bbcodex treats an entity as text, so `Tom &amp; Jerry` converts to `Tom &amp;amp; Jerry`, which a Markdown viewer shows as `Tom &amp; Jerry`. Before you convert stored posts, find what you have in this table:
+
+| What you have | What to do |
+|---|---|
+| Text with no encoding, as its author typed it | Convert it as it is. With the `gazelle`, `red` or `ggn` profile, also pass `html_entities=False`, because these profiles expect encoded text. |
+| A post as a Gazelle site stores it, HTML-escaped once | Convert it with the `gazelle`, `red` or `ggn` profile. These profiles decode the entities themselves, after bbcodex has read the tags. Don't unescape the post first. |
+| A post as OPS stores it | Convert it with the `ops` profile. OPS shows an entity as written, so the profile leaves it as text. |
+| An export that escaped the whole post to carry it, as an XML or HTML file does | Undo that one encoding, with the parser for the format or with `html.unescape`. Then find the result in this table. |
+| A post as phpBB stores it | Convert the text of the edit box instead. [The `phpbb` profile](guide/profiles.md#built-in-profiles) says why. |
+
+When the decoding happens matters, because an entity can spell a tag. A Gazelle site shows `&#91;b&#93;` as the text `[b]`, not as bold:
 
 ```python
-from bbcodex import ProfileNotFoundError, UnknownTagError
+from html import unescape
 
-try:
-    BBCode(profile="phbb")
-except ProfileNotFoundError as e:
-    print(e.name)
+from bbcodex import BBCode
 
-try:
-    BBCode(profile="phpbb", unknown_tags="error").convert("Press [kbd]C[/kbd].")
-except UnknownTagError as e:
-    print(e.tag, e.position)
+stored = "Type &#91;b&#93;bold&#91;/b&#93; to get [b]bold[/b]."
+gazelle = BBCode(profile="gazelle")
+
+print(gazelle.convert(stored))
+print(gazelle.convert(unescape(stored)))
 ```
 
-```text
-phbb
-kbd 6
+```markdown
+Type \[b\]bold\[/b\] to get **bold**.
+Type **bold** to get **bold**.
 ```
 
-## Convert from the command line
+The first line is what the site shows. In the second, `html.unescape` ran before bbcodex read the tags, so the brackets that the author meant as text became a tag.
 
-The `bbcodex` command reads a file or stdin and takes the same profile and preset names:
+`gazelle`, `red` and `ggn` decode entities, and no other built-in profile does. To override the profile, pass `html_entities=True` or `html_entities=False` to `BBCode`, or `--html-entities` or `--no-html-entities` to `bbcodex convert`. The option follows Gazelle's rule, which decodes fewer entities than `html.unescape` does. Use it only for a platform that stores its text as Gazelle does. [ADR 0014](adr/0014-a-profile-can-say-its-text-holds-html-entities.md) gives the rule.
 
-```bash
-printf '[b]Back up first[/b]\n[spoiler]It took me ten minutes.[/spoiler]\n' > post.bbcode
-bbcodex convert --profile phpbb --preset reddit post.bbcode
-```
-
-```text
-**Back up first**
-
->!It took me ten minutes.!<
-```
-
-The [CLI reference](cli.md) lists every command and option.
+Don't unescape text that was never encoded, because that also decodes an entity that its author typed on purpose.

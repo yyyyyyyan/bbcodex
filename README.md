@@ -1,61 +1,67 @@
 # bbcodex
 
+<!-- --8<-- [start:intro] -->
+
 [![PyPI](https://img.shields.io/pypi/v/bbcodex?style=flat-square)](https://pypi.org/project/bbcodex/)
 [![Python](https://img.shields.io/pypi/pyversions/bbcodex?style=flat-square)](https://pypi.org/project/bbcodex/)
-[![License](https://img.shields.io/github/license/yyyyyyyan/bbcodex?style=flat-square)](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING)
 [![CI](https://img.shields.io/github/actions/workflow/status/yyyyyyyan/bbcodex/ci.yml?style=flat-square&label=CI)](https://github.com/yyyyyyyan/bbcodex/actions/workflows/ci.yml)
 
-bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It is a Python library with no runtime dependencies, and a command-line tool.
+bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It is a Python library with no runtime dependencies, and it comes with an optional command-line tool.
 
-bbcodex is for moving posts from a forum or tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian. To show BBCode as HTML on a web page, use the [`bbcode`](https://pypi.org/project/bbcode/) package.
+bbcodex is for moving posts from a forum or a tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian.
+
+<!-- --8<-- [end:intro] -->
+
+<!-- docs/index.md has its own Install section, with tabs. Change both. -->
 
 ## Install
 
+bbcodex needs Python 3.12 or later.
+
+To use the library, add it to your project:
+
 ```bash
 pip install bbcodex
-pip install "bbcodex[cli]"
 ```
 
-The first command installs the library. The second also installs the `bbcodex` command, which uses Typer and Rich.
+In a uv project, run `uv add bbcodex` instead.
+
+To use the `bbcodex` command, install it as a tool with the `cli` extra, which adds Typer and Rich:
+
+```bash
+uv tool install "bbcodex[cli]"
+```
+
+That command needs [uv](https://docs.astral.sh/uv/). `pipx install "bbcodex[cli]"` does the same with [pipx](https://pipx.pypa.io/), and so does `pip install "bbcodex[cli]"` in a virtual environment. To run the command once without installing it, use `uvx --from "bbcodex[cli]" bbcodex`.
+
+<!-- --8<-- [start:body] -->
 
 ## Convert BBCode
+
+You give the converter two names: one for the platform that the BBCode comes from, and one for the Markdown flavor that you want.
 
 ```python
 from bbcodex import BBCode
 
-bb = BBCode(profile="phpbb")
-print(bb.convert("[b]Hello[/b] [url=https://example.com]world[/url]"))
+bb = BBCode(profile="gazelle", preset="reddit")
+print(bb.convert("[hide]twist[/hide]"))
 ```
 
-```text
-**Hello** [world](https://example.com)
+```markdown
+>!twist!<
 ```
 
-Text that Markdown would read as syntax is escaped, so it shows as written:
+The `gazelle` profile says that `[hide]` is a spoiler: it gives the tag the `spoiler` role. The `reddit` preset then writes that role in Reddit's spoiler syntax. The `bbcodex` command takes the same two names:
 
-```python
-print(bb.convert("Use 2*3*4, not <b>, and [b]bold[/b]."))
+```bash
+echo '[hide]twist[/hide]' | bbcodex convert --profile gazelle --preset reddit
 ```
 
-```text
-Use 2\*3\*4, not &lt;b>, and **bold**.
+```markdown
+>!twist!<
 ```
 
-Each line break between lines of text becomes a hard break, a backslash at the end of the line, because Markdown would join the lines that a forum shows one under another. A blank line stays a paragraph break. Inside a quote or a list item, the same holds. A line next to a block, such as a heading, a list or a code block, keeps a blank line instead. Code keeps its lines:
-
-```python
-print(bb.convert("Alice Smith\n12 High Street\nLondon\n\nHello"))
-```
-
-```text
-Alice Smith\
-12 High Street\
-London
-
-Hello
-```
-
-The `reddit` and `obsidian` presets end the line with two spaces instead.
+[Getting started][getting-started] converts a whole post step by step, in Python and from the command line. The [API reference][api] describes `BBCode` and everything else that the library exports.
 
 ## Markdown output
 
@@ -72,22 +78,26 @@ A preset sets the Markdown flavor that bbcodex writes. Pass its name as `preset`
 The same note under three presets:
 
 ```python
-notes = [BBCode(preset=p).convert("[note]Back up first.[/note]") for p in ("gfm", "github", "obsidian")]
-print("\n\n".join(notes))
+for preset in ("gfm", "github", "obsidian"):
+    markdown = BBCode(preset=preset).convert("[note]Back up first.[/note]")
+    print(f"{preset}:\n{markdown}\n")
 ```
 
-```text
-> **Note:**
+```markdown
+gfm:
+> **Note:**\
 > Back up first.
 
+github:
 > [!NOTE]
 > Back up first.
 
+obsidian:
 > [!note]
 > Back up first.
 ```
 
-The [presets guide](https://yyyyyyyan.github.io/bbcodex/guide/presets/) shows how each preset renders every tag.
+The [presets guide][presets] lists every role and shows what each preset writes for it.
 
 ## BBCode input
 
@@ -96,7 +106,7 @@ A profile lists the tags of one platform and what each becomes. Pass its name as
 | Profile | Engine |
 |---|---|
 | `common` | Any: the tags that most platforms share |
-| `bbcode_org` | Any: the tags of the bbcode.org reference |
+| `bbcode_org` | Any: the tags of the [bbcode.org reference](https://www.bbcode.org/reference.php) |
 | `phpbb` | phpBB |
 | `xenforo` | XenForo |
 | `vbulletin` | vBulletin |
@@ -106,7 +116,7 @@ A profile lists the tags of one platform and what each becomes. Pass its name as
 | `ggn` | Gazelle |
 | `unit3d` | UNIT3D |
 
-`with_tags()` returns a converter with tags added or replaced:
+When a post uses a tag that the profile lacks, add it with `with_tags()`, which returns a new converter:
 
 ```python
 from bbcodex import BBCode, TagDef
@@ -115,45 +125,100 @@ bb = BBCode().with_tags(kbd=TagDef(template="<kbd>{content}</kbd>"))
 print(bb.convert("Press [kbd]Ctrl[/kbd]+[kbd]C[/kbd]."))
 ```
 
-```text
+```markdown
 Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.
 ```
 
-The [profiles guide](https://yyyyyyyan.github.io/bbcodex/guide/profiles/) shows how to write a profile for a platform in TOML.
+To describe a whole platform, write a profile of your own in TOML and load it from a directory. The [profiles guide][profiles] shows how. You can add a profile but not a preset: the five presets above are built in.
+
+## Plain text and line breaks
+
+bbcodex escapes the text that Markdown would read as syntax, so that a reader sees what the author typed:
+
+```python
+bb = BBCode()
+print(bb.convert("Use 2*3*4, not <b>, and [b]bold[/b]."))
+```
+
+```markdown
+Use 2\*3\*4, not &lt;b>, and **bold**.
+```
+
+A forum shows each line of a post under the one before it, where Markdown would join them into one paragraph. So bbcodex ends each of those lines with a hard break, which is a backslash at the end of the line. A blank line stays a paragraph break:
+
+```python
+print(bb.convert("Alice Smith\n12 High Street\nLondon\n\nHello"))
+```
+
+```markdown
+Alice Smith\
+12 High Street\
+London
+
+Hello
+```
+
+The `reddit` and `obsidian` presets end the line with two spaces instead of a backslash. [Line breaks][line-breaks] in the presets guide covers quotes, lists and code.
 
 ## Command line
 
-```bash
-echo '[b]Hello[/b] [i]world' | bbcodex convert
-```
-
-```text
-**Hello** *world*
-```
-
-`bbcodex validate` reports structural issues, such as a tag that is never closed, and `bbcodex fix` fixes them:
+`bbcodex convert` reads a file or stdin and prints the Markdown:
 
 ```bash
 printf '[quote]See [b]this[/b]\n' > post.bbcode
+bbcodex convert post.bbcode
+```
+
+```markdown
+> See **this**
+```
+
+That post never closes its `[quote]`, and `convert` closes it at the end of the post. `bbcodex validate` reports structural issues such as this one, and it exits with status 1 when it finds any:
+
+```bash
 bbcodex validate post.bbcode
-bbcodex fix post.bbcode --inplace
-cat post.bbcode
 ```
 
 ```text
 ✗ post.bbcode:1  Unclosed tag [quote]
 
 1 issue found
+```
+
+`bbcodex fix` writes the BBCode with those issues fixed. With `-o`, it writes a new file and leaves yours as it was:
+
+```bash
+bbcodex fix post.bbcode -o fixed.bbcode
+cat fixed.bbcode
+```
+
+```text
 ✓ Fixed 1 issue
 [quote]See [b]this[/b][/quote]
 ```
 
-The [CLI reference](https://yyyyyyyan.github.io/bbcodex/cli/) lists every option. A [configuration file](https://yyyyyyyan.github.io/bbcodex/guide/configuration/) sets the defaults that the CLI uses.
+`bbcodex fix --inplace` rewrites the file itself.
+
+The [CLI reference][cli] lists every command and option. A [configuration file][configuration] sets the defaults that the CLI uses.
 
 ## Documentation
 
-The documentation is at [yyyyyyyan.github.io/bbcodex](https://yyyyyyyan.github.io/bbcodex/). [CONTRIBUTING.md](https://github.com/yyyyyyyan/bbcodex/blob/main/CONTRIBUTING.md) says how to set up a development copy and open a pull request. [SECURITY.md](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says what bbcodex defends against when its input is untrusted, and how to report a problem.
+[Getting started][getting-started] is a tutorial that takes one post from BBCode to Markdown. The guides explain [profiles][profiles], [presets][presets] and the [configuration file][configuration]. The [CLI reference][cli] and the [API reference][api] list every command, option, class and method. [Limits][limits] gives the limits that bbcodex puts on a conversion, such as the nesting depth and the size of the output.
+
+[CONTRIBUTING.md][contributing] says how to set up a development copy and open a pull request. [SECURITY.md](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says what bbcodex defends against when its input is untrusted, and how to report a problem.
 
 ## License
 
 bbcodex is licensed under the GNU General Public License, version 3 or (at your option) any later version (GPL-3.0-or-later). The full text is in [COPYING](https://github.com/yyyyyyyan/bbcodex/blob/main/COPYING).
+
+<!-- --8<-- [end:body] -->
+
+[getting-started]: https://yyyyyyyan.github.io/bbcodex/getting-started/
+[profiles]: https://yyyyyyyan.github.io/bbcodex/guide/profiles/
+[presets]: https://yyyyyyyan.github.io/bbcodex/guide/presets/
+[line-breaks]: https://yyyyyyyan.github.io/bbcodex/guide/presets/#line-breaks
+[configuration]: https://yyyyyyyan.github.io/bbcodex/guide/configuration/
+[cli]: https://yyyyyyyan.github.io/bbcodex/cli/
+[api]: https://yyyyyyyan.github.io/bbcodex/api/
+[limits]: https://yyyyyyyan.github.io/bbcodex/limits/
+[contributing]: https://github.com/yyyyyyyan/bbcodex/blob/main/CONTRIBUTING.md

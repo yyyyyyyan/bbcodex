@@ -21,10 +21,14 @@ theme:
         name: Switch to light mode
   features:
     - content.code.copy
+    - content.tabs.link
+    - navigation.indexes
     - navigation.sections
-    - navigation.expand
     - search.highlight
     - search.suggest
+
+extra_css:
+  - stylesheets/extra.css
 
 plugins:
   - search
@@ -59,19 +63,16 @@ nav:
   - Limits: limits.md
   - Contributing:
       - Contributor guide: contributing.md
-      - Release bbcodex: releasing.md
 
 markdown_extensions:
   - admonition
-  - pymdownx.highlight:
-      anchor_linenums: true
+  - pymdownx.highlight
   - pymdownx.snippets
   - pymdownx.superfences:
       custom_fences:
         - name: mermaid
           class: mermaid
           format: !!python/name:pymdownx.superfences.fence_code_format
-  - smarty
   - pymdownx.tabbed:
       alternate_style: true
   - toc:

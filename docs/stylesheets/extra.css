@@ -1,0 +1,10 @@
+/*
+ * Material lets inline code break at any character (word-break: break-word),
+ * so a narrow table column cuts a name like `commonmark` in two. A browser
+ * also breaks a value like `--no-escape` after the hyphen. In a table cell,
+ * keep code on one line instead: the table scrolls sideways when a column
+ * needs more room.
+ */
+.md-typeset table:not([class]) code {
+  white-space: nowrap;
+}
