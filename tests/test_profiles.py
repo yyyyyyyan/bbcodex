@@ -1234,7 +1234,7 @@ class TestPresetRendering:
                 "common",
                 "obsidian",
                 "[spoiler]line1\nline2[/spoiler]",
-                "> [!info]- Spoiler\n> line1\n>\n> line2",
+                "> [!info]- Spoiler\n> line1  \n> line2",
                 id="obsidian-multiline-spoiler",
             ),
             pytest.param(
@@ -1474,6 +1474,71 @@ class TestPresetSyntax:
         )
         monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
         with pytest.raises(ValueError, match=r"unknown syntax 'emoji'"):
+            resolve_preset("odd")
+
+    @pytest.mark.parametrize(
+        ("preset", "expected"),
+        [
+            ("commonmark", "\\"),
+            ("gfm", "\\"),
+            ("github", "\\"),
+            ("reddit", "  "),
+            ("obsidian", "  "),
+        ],
+    )
+    def test_hard_break_comes_from_the_preset_or_its_layers(
+        self, preset: str, expected: str
+    ) -> None:
+        """Take the preset's own ``hard_break``, or else its last layer's."""
+        assert resolve_preset(preset).hard_break == expected
+
+    def test_last_layer_with_a_hard_break_wins(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Take the hard break of the last layer that sets one."""
+        role = '\n[roles.bold]\ntemplate = "**{content}**"\n'
+        _write_toml(tmp_path / "a.toml", 'hard_break = "  "\n' + role)
+        _write_toml(tmp_path / "b.toml", role)
+        _write_toml(tmp_path / "c.toml", 'layers = ["a", "b"]\n' + role)
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
+        assert resolve_preset("c").hard_break == "  "
+
+    def test_no_hard_break_gives_paragraphs(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Give an empty hard break when no layer sets one."""
+        _write_toml(
+            tmp_path / "plain.toml", '[roles.bold]\ntemplate = "**{content}**"\n'
+        )
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
+        assert resolve_preset("plain").hard_break == ""
+
+    def test_invalid_layer_hard_break_raises_under_an_override(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reject a layer's invalid ``hard_break`` that a later value would hide."""
+        role = '\n[roles.bold]\ntemplate = "**{content}**"\n'
+        _write_toml(tmp_path / "bad.toml", 'hard_break = "<br>"\n' + role)
+        _write_toml(tmp_path / "good.toml", 'hard_break = "  "\n' + role)
+        _write_toml(
+            tmp_path / "top.toml",
+            'layers = ["bad", "good"]\nhard_break = "\\\\"\n' + role,
+        )
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
+        with pytest.raises(ValueError, match=r"Preset 'bad' has hard_break"):
+            resolve_preset("top")
+
+    @pytest.mark.parametrize("value", ['"<br>"', '" "', "1"])
+    def test_unknown_hard_break_raises(
+        self, value: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Reject a ``hard_break`` that is not a backslash, two spaces or empty."""
+        _write_toml(
+            tmp_path / "odd.toml",
+            f'hard_break = {value}\n\n[roles.bold]\ntemplate = "**{{content}}**"\n',
+        )
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
+        with pytest.raises(ValueError, match=r"Preset 'odd' has hard_break"):
             resolve_preset("odd")
 
     def test_layer_cycle_raises(

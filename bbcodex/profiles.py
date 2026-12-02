@@ -43,6 +43,9 @@ _SYNTAX_KEY = "syntax"
 _EXCLUDE_KEY = "exclude_tags"
 _PROFILE_FLAGS = {"reopen": True, "html_entities": False}
 """The flags that a profile or a layer may set, with their defaults."""
+_HARD_BREAK_KEY = "hard_break"
+HARD_BREAKS = ("\\", "  ", "")
+"""The values a preset's ``hard_break`` may take: a backslash, two spaces, or none."""
 _TAG_DEF_FIELDS = frozenset(f.name for f in fields(TagDef))
 _REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
 
@@ -124,16 +127,20 @@ class _Flags:
 
 @dataclass(frozen=True, slots=True)
 class ResolvedPreset:
-    """Represent a preset with its layers resolved.
+    r"""Represent a preset with its layers resolved.
 
     :param roles: Role definitions keyed by role name.
     :param syntax: The flavor extensions, from
         ``bbcodex.escape.SYNTAX_EXTENSIONS``, that the preset's Markdown
         reads as syntax.
+    :param hard_break: What ends a line of a paragraph that the next line
+        goes on: ``\`` or two spaces, a Markdown hard break. An empty
+        string puts each line in a paragraph of its own.
     """
 
     roles: dict[str, TagDef]
     syntax: frozenset[str]
+    hard_break: str = ""
 
 
 def load_profile(
@@ -180,10 +187,12 @@ def resolve_preset(name: str) -> ResolvedPreset:
     """Load a markdown preset's role definitions and flavor syntax by name.
 
     The syntax is the union of the preset's ``syntax`` list and those of
-    the presets it layers on, read in the same walk as the roles.
+    the presets it layers on, read in the same walk as the roles. The
+    ``hard_break`` is the preset's own, or else that of its last layer that
+    has one.
 
     :param name: Preset name (e.g. ``gfm``, ``reddit``).
-    :returns: The preset's roles and syntax.
+    :returns: The preset's roles, syntax and hard break.
     :raises InvalidNameError: If ``name`` is not a plain name.
     :raises PresetNotFoundError: If the preset or one of its layers is
         not found.
@@ -193,8 +202,8 @@ def resolve_preset(name: str) -> ResolvedPreset:
     directory = builtin_presets_path()
     if not (directory / f"{name}.toml").is_file():
         raise PresetNotFoundError(name)
-    roles, syntax = _load_builtin_preset(directory, name)
-    return ResolvedPreset(dict(roles), syntax)
+    roles, syntax, hard_break = _load_builtin_preset(directory, name)
+    return ResolvedPreset(dict(roles), syntax, hard_break or "")
 
 
 def _syntax_of(name: str, data: dict[str, Any]) -> set[str]:
@@ -208,6 +217,36 @@ def _syntax_of(name: str, data: dict[str, Any]) -> set[str]:
         )
         raise ValueError(msg)
     return syntax
+
+
+def _hard_break_of(name: str, data: dict[str, Any], directory: Path) -> str | None:
+    """Read a preset's ``hard_break``, or else the one of its last layer that has one.
+
+    Every layer is loaded, so a layer's invalid value raises even when a
+    later layer or the preset sets its own.
+
+    :param name: The preset's name, for an error message.
+    :param data: The preset's parsed TOML.
+    :param directory: The directory of the built-in presets.
+    :returns: The hard break, or ``None`` when neither the preset nor its
+        layers set one.
+    :raises ValueError: If the value is not one of ``HARD_BREAKS``.
+    """
+    found: str | None = None
+    for layer in _validate_string_list(data, "layers"):
+        layer_break = _load_builtin_preset(directory, layer)[2]
+        if layer_break is not None:
+            found = layer_break
+    if _HARD_BREAK_KEY not in data:
+        return found
+    value = data[_HARD_BREAK_KEY]
+    if value not in HARD_BREAKS:
+        msg = (
+            f"Preset '{name}' has hard_break {value!r}; "
+            f"valid values are {quoted_names(HARD_BREAKS)}"
+        )
+        raise ValueError(msg)
+    return str(value)
 
 
 def resolve_profile(
@@ -280,8 +319,8 @@ def _load_builtin_profile(directory: Path, name: str) -> ResolvedProfile:
 @functools.cache
 def _load_builtin_preset(
     directory: Path, name: str
-) -> tuple[MappingProxyType[str, TagDef], frozenset[str]]:
-    """Load a built-in preset's roles and syntax once per directory and name.
+) -> tuple[MappingProxyType[str, TagDef], frozenset[str], str | None]:
+    """Load a built-in preset's roles, syntax and hard break, once per name.
 
     The result is immutable, so every caller can share it. A failure is not
     cached.
@@ -295,7 +334,8 @@ def _load_builtin_preset(
     except ProfileNotFoundError as exc:
         raise PresetNotFoundError(exc.name) from exc
     roles.update(_parse_section(data, _ROLES_SECTION))
-    return MappingProxyType(roles), frozenset(syntax)
+    hard_break = _hard_break_of(name, data, directory)
+    return MappingProxyType(roles), frozenset(syntax), hard_break
 
 
 def find_profile_file(name: str, profile_dirs: list[Path]) -> Path:
@@ -429,7 +469,7 @@ def _validate_layer_keys(
     """Reject a layer or preset file that has a top-level key other than its own."""
     allowed = {"description", "layers", section}
     if section == _ROLES_SECTION:
-        allowed.add(_SYNTAX_KEY)
+        allowed.update((_SYNTAX_KEY, _HARD_BREAK_KEY))
     else:
         allowed.add(_EXCLUDE_KEY)
         allowed |= _PROFILE_FLAGS.keys()

@@ -13,8 +13,7 @@
   1. a.two
 - b
 
-1. x
-
+1. x\
    spans two lines
 
 1. y

@@ -662,9 +662,13 @@ _TEXT_ALPHABETS = {
 
 The second alphabet keeps ``](``, which closes a link.
 """
-_TEXT_TOKENS = frozenset({"paragraph_open", "paragraph_close", "inline", "text"})
+_TEXT_TOKENS = frozenset(
+    {"paragraph_open", "paragraph_close", "inline", "text", "hardbreak"}
+)
+"""What a paragraph of text reads as, with its line breaks as hard breaks."""
 _QUOTE_TOKENS = _TEXT_TOKENS | {"blockquote_open", "blockquote_close", "softbreak"}
 _BOLD_TOKENS = _TEXT_TOKENS | {"strong_open", "strong_close"}
+_BREAKS = frozenset({"softbreak", "hardbreak"})
 
 
 def _read_back(markdown: str, preset: str) -> tuple[frozenset[str], list[str]]:
@@ -677,9 +681,9 @@ def _read_back(markdown: str, preset: str) -> tuple[frozenset[str], list[str]]:
         types.update(child.type for child in children)
         shown.append(
             "".join(
-                "\n" if child.type == "softbreak" else child.content
+                "\n" if child.type in _BREAKS else child.content
                 for child in children
-                if child.type in ("text", "softbreak")
+                if child.type in {"text", *_BREAKS}
             )
         )
     lines = "\n".join(shown).split("\n")

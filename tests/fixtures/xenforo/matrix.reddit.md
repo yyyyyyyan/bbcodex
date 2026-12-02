@@ -1,43 +1,29 @@
-**bold**
-
-~~struck~~
-
-underlined
-
-subscript
-
+**bold**  
+~~struck~~  
+underlined  
+subscript  
 ^(superscript)
 
 >!hidden!<
 
-[image](https://example.com/pic.jpg)
-
-mail
-
+[image](https://example.com/pic.jpg)  
+mail  
 highlighted
 
 | Header |
 | --- |
 | Cell |
 
-> **Note:**
->
+> **Note:**  
 > Take note of this.
 
-**bold**
-
-*italic*
-
-sized
-
-fonted
-
-email me
-
-`inline snippet`
-
-text >!secret!< more
-
+**bold**  
+*italic*  
+sized  
+fonted  
+email me  
+`inline snippet`  
+text >!secret!< more  
 @JohnDoe
 
 - first

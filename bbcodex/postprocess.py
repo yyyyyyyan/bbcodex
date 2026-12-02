@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 import unicodedata
+from dataclasses import dataclass
 
 from bbcodex.escape import encode_url, HTML_BLOCK_RE
 from bbcodex.parser import MAX_NESTING_DEPTH
@@ -24,6 +25,16 @@ _CALLOUT_RE = re.compile(r"\[![A-Za-z]+\]")
 """The type that starts a GitHub alert or an Obsidian callout, on its first line."""
 _PAREN_OR_BACKSLASH_RE = re.compile(r"[\\()]")
 _TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
+_BLOCK_LINE_RE = re.compile(
+    r"#{1,6}(?:[ \t]|$)|>|\$\$|```|~~~|\[![A-Za-z]+\]"
+    r"|(?:[-*_][ \t]*){3,}$|=+[ \t]*$"
+)
+"""Content that is no line of a paragraph: a heading, quote, math, fence,
+callout type, thematic break or setext underline.
+
+A table row is told by the table it belongs to, since a line of text may
+start with ``|`` too.
+"""
 
 # CommonMark allows up to 3 spaces of indentation before a closing fence.
 _MAX_FENCE_INDENT = 3
@@ -73,6 +84,24 @@ _MAX_UNDERSCORE_DOTS = 10
 """More dots than this let a domain's last segments hold ``_``, as in cmark-gfm."""
 
 
+@dataclass(frozen=True, slots=True)
+class _Flavor:
+    """What the Markdown flavor reads, for spacing out its lines.
+
+    :param tables: Whether the flavor has pipe tables.
+    :param autolinks: Whether the flavor links bare URLs, as GFM does.
+    :param guard_text: Whether to keep escapes out of every bare URL, with
+        ``guard_bare_urls``, which reads the Markdown that escaping wrote.
+    :param hard_break: What ends the first of two lines of a paragraph, or
+        ``""`` for a blank line between them.
+    """
+
+    tables: bool = False
+    autolinks: bool = False
+    guard_text: bool = False
+    hard_break: str = ""
+
+
 def _is_list_item(line: str) -> bool:
     """Report whether a line starts a Markdown list item."""
     return bool(_LIST_ITEM_RE.match(line))
@@ -118,14 +147,31 @@ def _ensure_blank_before(
     line: str,
     result: list[str],
     blank_count: int,
+    flavor: _Flavor | None = None,
+    *,
+    item_column: int = 0,
+    table_edge: bool = False,
 ) -> int:
-    """Insert a blank line between consecutive non-blank lines.
+    """Separate a line from the non-blank line before it.
 
-    In BBCode, single newlines are paragraph breaks, so every line
-    transition gets a blank line. Consecutive list items and consecutive
-    blockquote lines stay together, unless a numbered item follows a
-    bullet at the same indentation, or the reverse: the two lists stay
-    apart.
+    Consecutive list items and consecutive blockquote lines stay together,
+    unless a numbered item follows a bullet at the same indentation, or the
+    reverse: the two lists stay apart. Two lines of one paragraph are
+    joined by the flavor's hard break at the end of the first. On a flavor
+    that links bare URLs, a bare URL that a backslash break would end is
+    wrapped first, so GFM doesn't take the backslash into its link. Any
+    other two lines get a blank line between them, and so do two lines of
+    a paragraph when the flavor has no hard break.
+
+    :param line: The line to add.
+    :param result: The lines so far, of which the last may get the break.
+    :param blank_count: How many blank lines end ``result``.
+    :param flavor: What the flavor reads, or ``None`` for a blank line.
+    :param item_column: The content column of the innermost list item that
+        holds the line before, or 0 outside a list.
+    :param table_edge: Whether a table ends before the line or starts at
+        it, where a blank line is needed.
+    :returns: The new blank count.
     """
     if not result or blank_count > 0:
         return blank_count
@@ -143,8 +189,81 @@ def _ensure_blank_before(
     )
     if both_list_items or both_blockquotes:
         return blank_count
+    if (
+        flavor is not None
+        and flavor.hard_break
+        and not table_edge
+        and _continues_paragraph(result[-1], line, item_column)
+    ):
+        if flavor.autolinks and flavor.hard_break == "\\":
+            result[-1] = _guard_url_at_end(result[-1])
+        result[-1] += flavor.hard_break
+        return blank_count
 
     return _append_blank(result, blank_count)
+
+
+def _continues_paragraph(previous: str, line: str, item_column: int) -> bool:
+    """Tell whether a line goes on the paragraph of the line before it.
+
+    Both lines hold text that is no block of its own, and the line starts
+    no list item. Inside a list item, the line must start at or right of
+    the item's content column: a line further left ends the item, and a
+    hard break would pull it in. Outside a list, any indent goes on the
+    paragraph, as Markdown reads it.
+    """
+    lead = _CONTENT_START_RE.match(previous)
+    text = previous[lead.end() :] if lead else previous
+    next_text = line.lstrip(" \t")
+    indent = line[: len(line) - len(next_text)]
+    return bool(
+        text
+        and next_text
+        and _LIST_PREFIX_RE.match(line) is None
+        and _columns(indent) >= item_column
+        and not _is_block_line(text)
+        and not _is_block_line(next_text)
+    )
+
+
+def _is_block_line(text: str) -> bool:
+    """Tell whether the content of a line starts a block other than a paragraph."""
+    return bool(_BLOCK_LINE_RE.match(text) or HTML_BLOCK_RE.match(text))
+
+
+def _starts_table(row: str, following: str) -> bool:
+    """Tell whether a line is the header row of a pipe table, above its delimiter."""
+    return _LIST_PREFIX_RE.sub("", row.lstrip()).startswith("|") and bool(
+        _TABLE_DELIMITER_RE.fullmatch(following.strip())
+    )
+
+
+def _guard_url_at_end(line: str) -> str:
+    """Wrap a bare URL that runs to the end of a line, before a backslash goes after it.
+
+    GFM would take the backslash of a hard break into the URL's link. Only
+    that URL changes, so Markdown that the input wrote, with escaping off,
+    keeps its form.
+    """
+    if "://" not in line and "www." not in line:
+        return line
+    tail = max(line.rfind(" "), line.rfind("\t"), line.rfind("<")) + 1
+    scan = _InlineScan(line)
+    while (start := scan.next_url()) is not None:
+        if start < tail:
+            continue
+        replacement, end = _wrap_url(
+            line + "\\",
+            start,
+            len(line) + 1,
+            www=line.startswith("www.", start),
+            broken=True,
+        )
+        if replacement is None or end > len(line):
+            return line
+        before = "\\" if start and scan.literal_backslash == start - 1 else ""
+        return line[:start] + before + replacement + line[end:]
+    return line
 
 
 def _starts_another_list(line: str, previous: str) -> bool:
@@ -509,16 +628,22 @@ def _process_line(
     result: list[str],
     blank_count: int,
     columns: list[int],
+    flavor: _Flavor,
+    *,
+    table_edge: bool,
 ) -> tuple[int, str, int]:
     """Add one line outside a fence to ``result`` with the spacing it needs.
 
     Return the new blank count, the marker of the fence that the line opens
     (empty when it opens none), and the column where that fence's container
     starts its content. ``columns`` holds the content columns of the open
-    list items, as ``_track_list_items`` keeps them.
+    list items, as ``_track_list_items`` keeps them, ``flavor`` says how
+    two lines of a paragraph are joined, and ``table_edge`` whether a table
+    ends before the line or starts at it.
     """
     if not line:
         return _append_blank(result, blank_count), "", 0
+    item_column = columns[-1] if columns else 0
     column = _track_list_items(line, columns)
     opener = _FENCE_OPENER_RE.match(line)
     if opener and not _is_code_span(opener, line):
@@ -530,7 +655,14 @@ def _process_line(
         result.append(line)
         return 0, str(opener.group("fence")), column
 
-    blank_count = _ensure_blank_before(line, result, blank_count)
+    blank_count = _ensure_blank_before(
+        line,
+        result,
+        blank_count,
+        flavor,
+        item_column=item_column,
+        table_edge=table_edge,
+    )
     result.append(line)
 
     return 0, "", 0
@@ -550,8 +682,7 @@ def _quote_run(
     start: int,
     first: re.Match[str],
     *,
-    tables: bool,
-    autolinks: bool,
+    flavor: _Flavor,
     depth: int,
 ) -> tuple[list[str], int]:
     """Space out the lines of one block quote as the lines outside it.
@@ -568,9 +699,7 @@ def _quote_run(
     :param lines: The lines that hold the quote.
     :param start: The index of the quote's first line.
     :param first: The match of ``_match_quote`` on the first line.
-    :param tables: Whether the flavor has pipe tables.
-    :param autolinks: Whether to keep escapes out of bare URLs, with
-        ``guard_bare_urls``.
+    :param flavor: What the flavor reads.
     :param depth: How many quotes hold this one.
     :returns: The quote's lines, and the index of the line after it.
     """
@@ -588,9 +717,7 @@ def _quote_run(
             break
         content.append(line[quote.end() :])
         end += 1
-    spaced = _space_lines(
-        content, tables=tables, autolinks=autolinks, depth=depth + 1
-    ) or [""]
+    spaced = _space_lines(content, flavor=flavor, depth=depth + 1) or [""]
     indent = " " * width
     quoted = [
         (lead if number == 0 else indent) + ("> " + line if line else ">")
@@ -599,9 +726,7 @@ def _quote_run(
     return quoted, end
 
 
-def _space_lines(
-    lines: list[str], *, tables: bool, autolinks: bool, depth: int
-) -> list[str]:
+def _space_lines(lines: list[str], *, flavor: _Flavor, depth: int) -> list[str]:
     """Space out lines as ``normalize_block_spacing`` describes.
 
     A quote nested deeper than ``MAX_NESTING_DEPTH`` keeps its lines as
@@ -610,13 +735,11 @@ def _space_lines(
     time that grows with its depth times its length.
 
     :param lines: The lines to space out.
-    :param tables: Whether the flavor has pipe tables.
-    :param autolinks: Whether to keep escapes out of bare URLs, with
-        ``guard_bare_urls``.
+    :param flavor: What the flavor reads.
     :param depth: How many quotes hold the lines.
     :returns: The spaced lines, with no blank line at the end.
     """
-    result = _space_blocks(lines, tables=tables, autolinks=autolinks, depth=depth)
+    result = _space_blocks(lines, flavor=flavor, depth=depth)
     while result and result[-1] == "":
         result.pop()
     if (
@@ -630,9 +753,7 @@ def _space_lines(
     return result
 
 
-def _space_blocks(
-    lines: list[str], *, tables: bool, autolinks: bool, depth: int
-) -> list[str]:
+def _space_blocks(lines: list[str], *, flavor: _Flavor, depth: int) -> list[str]:
     """Space out lines as ``_space_lines`` does, before its last touches.
 
     ``_space_lines`` drops the blank lines at the end, and the blank line
@@ -641,9 +762,7 @@ def _space_blocks(
     from.
 
     :param lines: The lines to space out.
-    :param tables: Whether the flavor has pipe tables.
-    :param autolinks: Whether to keep escapes out of bare URLs, with
-        ``guard_bare_urls``.
+    :param flavor: What the flavor reads.
     :param depth: How many quotes hold the lines.
     :returns: The spaced lines.
     """
@@ -652,6 +771,7 @@ def _space_blocks(
     fence_indent = 0
     blank_count = 0
     in_table = False
+    was_table = False
     columns: list[int] = []
 
     index = 0
@@ -660,6 +780,7 @@ def _space_blocks(
         index += 1
         if fence_marker:
             blank_count = 0
+            was_table = False
             result.append(line)
             if _is_closing_fence(line, fence_marker, fence_indent):
                 fence_marker = ""
@@ -672,22 +793,22 @@ def _space_blocks(
 
         row = line.rstrip()
         quote = _match_quote(row)
-        if autolinks and not (quote and depth < MAX_NESTING_DEPTH):
+        if flavor.guard_text and not (quote and depth < MAX_NESTING_DEPTH):
             row = _guard_line(row)
-        in_table = tables and _continues_table(
+        in_table = flavor.tables and _continues_table(
             row, result, blank_count, in_table=in_table
         )
         if in_table:
             result.append(row)
+            was_table = True
             continue
+        table_edge = was_table or (
+            flavor.tables and index < len(lines) and _starts_table(row, lines[index])
+        )
+        was_table = False
         if quote and depth < MAX_NESTING_DEPTH:
             quoted, index = _quote_run(
-                lines,
-                index - 1,
-                quote,
-                tables=tables,
-                autolinks=autolinks,
-                depth=depth,
+                lines, index - 1, quote, flavor=flavor, depth=depth
             )
             _track_list_items(quoted[0], columns)
             _ensure_blank_before(quoted[0], result, blank_count)
@@ -695,7 +816,7 @@ def _space_blocks(
             blank_count = 0
             continue
         blank_count, fence_marker, fence_indent = _process_line(
-            row, result, blank_count, columns
+            row, result, blank_count, columns, flavor, table_edge=table_edge
         )
     return result
 
@@ -706,27 +827,43 @@ def normalize_block_spacing(
     trailing_newline: bool = False,
     tables: bool = False,
     autolinks: bool = False,
+    escaped: bool = True,
+    hard_break: str = "",
 ) -> str:
-    """Normalize blank lines around block-level Markdown elements.
+    r"""Normalize blank lines around block-level Markdown elements.
 
-    Treat every single newline as a paragraph break by inserting blank
-    lines between consecutive non-blank lines. Consecutive list items
-    and consecutive blockquote lines are kept together, and the lines
-    inside a block quote are spaced out by the same rules. Strip trailing
+    Keep every single newline as a line break, which Markdown would join
+    with the next line. Two lines of a paragraph are joined by
+    ``hard_break``, a Markdown hard break, at the end of the first. Any
+    other two non-blank lines, and every two lines when ``hard_break`` is
+    empty, get a blank line between them. Consecutive list items and
+    consecutive blockquote lines are kept together, and the lines inside a
+    block quote are spaced out by the same rules. Strip trailing
     whitespace from lines outside fenced code blocks. Collapse runs of
-    multiple consecutive blank lines to one. With ``autolinks``, keep
-    escapes out of the bare URLs that GFM links, with ``guard_bare_urls``,
-    on every line outside a code block or an HTML block.
+    multiple consecutive blank lines to one. With ``autolinks`` and
+    ``escaped``, keep escapes out of the bare URLs that GFM links, with
+    ``guard_bare_urls``, on every line outside a code block or an HTML
+    block. With ``autolinks`` alone, only a bare URL that a backslash break
+    would end is wrapped.
 
     :param text: The raw Markdown text.
     :param trailing_newline: Whether to preserve a trailing newline.
     :param tables: Whether the flavor has pipe tables, whose rows stay
         together from the header row on.
-    :param autolinks: Whether the flavor links bare URLs, as GFM does,
-        and the text is escaped.
+    :param autolinks: Whether the flavor links bare URLs, as GFM does.
+    :param escaped: Whether the text was escaped, so that every bare URL
+        can be guarded.
+    :param hard_break: What ends the first of two lines of a paragraph:
+        ``\`` or two spaces.
     :returns: The normalized Markdown text.
     """
-    result = _space_lines(text.split("\n"), tables=tables, autolinks=autolinks, depth=0)
+    flavor = _Flavor(
+        tables=tables,
+        autolinks=autolinks,
+        guard_text=autolinks and escaped,
+        hard_break=hard_break,
+    )
+    result = _space_lines(text.split("\n"), flavor=flavor, depth=0)
     if not result:
         return ""
 

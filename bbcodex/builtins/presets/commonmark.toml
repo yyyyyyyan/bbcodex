@@ -1,4 +1,5 @@
 description = "Strict CommonMark"
+hard_break = "\\"
 
 # Inline formatting
 [roles.bold]

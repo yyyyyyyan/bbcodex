@@ -1,6 +1,5 @@
 - Plain item
-- Item over
-
+- Item over\
   two lines
 
 - Item with a nested list:
@@ -9,8 +8,7 @@
      - third level
 - Item with a quote:
 
-  > quoted
-  >
+  > quoted\
   > text
 
   and text after it

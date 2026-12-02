@@ -1,20 +1,14 @@
-**bold**
-
-~~struck~~
-
-<u>underlined</u>
-
-<sub>subscript</sub>
-
+**bold**  
+~~struck~~  
+<u>underlined</u>  
+<sub>subscript</sub>  
 <sup>superscript</sup>
 
 > [!info]- Spoiler
 > hidden
 
-![](https://example.com/pic.jpg)
-
-[mail](mailto:user@example.com)
-
+![](https://example.com/pic.jpg)  
+[mail](mailto:user@example.com)  
 ==highlighted==
 
 | Header |
@@ -24,8 +18,7 @@
 > [!note]
 > Take note of this.
 
-**bold**
-
+**bold**  
 *italic*
 
 ## Heading 2
@@ -40,16 +33,11 @@
 > [!info]- Click me
 > hidden content
 
-sized
-
-colored
-
-\[b\]not bold\[/b\]
-
-not \[b\]parsed\[/b\]
-
-Radiohead
-
+sized  
+colored  
+\[b\]not bold\[/b\]  
+not \[b\]parsed\[/b\]  
+Radiohead  
 @admin
 
 $$E = mc^2$$

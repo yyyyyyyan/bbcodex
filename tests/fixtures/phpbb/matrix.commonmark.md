@@ -1,11 +1,7 @@
-**bold**
-
-<del>struck</del>
-
-<u>underlined</u>
-
-<sub>subscript</sub>
-
+**bold**\
+<del>struck</del>\
+<u>underlined</u>\
+<sub>subscript</sub>\
 <sup>superscript</sup>
 
 <details><summary>Spoiler</summary>
@@ -14,10 +10,8 @@ hidden
 
 </details>
 
-![](https://example.com/pic.jpg)
-
-[mail](mailto:user@example.com)
-
+![](https://example.com/pic.jpg)\
+[mail](mailto:user@example.com)\
 <mark>highlighted</mark>
 
 <table>
@@ -40,22 +34,15 @@ Cell
 
 </table>
 
-> **Note:**
->
+> **Note:**\
 > Take note of this.
 
-**bold**
-
-*italic*
-
-sized
-
-fonted
-
-[email me](mailto:user@example.com)
-
-<sub>subscript</sub>
-
+**bold**\
+*italic*\
+sized\
+fonted\
+[email me](mailto:user@example.com)\
+<sub>subscript</sub>\
 <sup>superscript</sup>
 
 - first

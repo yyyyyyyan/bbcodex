@@ -84,7 +84,7 @@ DEFAULT_MAX_OUTPUT_RATIO = 250
 The golden files stay below 3x. Only deep nesting raises the ratio: the
 built-in presets add at most 11 characters per nesting level to a line
 (``<del>…</del>``, ``<ins>…</ins>``). Around 20,000 short lines, 100
-levels give about 195x for quotes, 200x for ``[b]`` and 540x for ``[s]``
+levels give about 98x for quotes, 200x for ``[b]`` and 540x for ``[s]``
 or ``[u]``. 250 converts every built-in tag nested up to about 45 levels.
 """
 
@@ -110,6 +110,8 @@ class _ResolvedConfig:
         tags added later through ``BBCode.with_tags()``.
     :param max_output_ratio: Output characters allowed per input character.
     :param syntax: The flavor extensions of the active preset.
+    :param hard_break: What the active preset writes between two lines of
+        one paragraph, or ``""`` for a paragraph break.
     :param escape: Whether ``convert`` escapes plain text.
     :param html_entities: Whether ``convert`` decodes the HTML entities of
         the text, after it is parsed.
@@ -132,6 +134,7 @@ class _ResolvedConfig:
     roles: dict[str, TagDef]
     max_output_ratio: float
     syntax: frozenset[str]
+    hard_break: str
     escape: bool
     html_entities: bool = False
     tags: dict[str, TagDef] = dataclasses.field(default_factory=dict)
@@ -328,6 +331,7 @@ class BBCode:
             roles=flavor.roles,
             max_output_ratio=max_output_ratio,
             syntax=flavor.syntax,
+            hard_break=flavor.hard_break,
             escape=escape,
             html_entities=(
                 resolved_profile.html_entities
@@ -443,7 +447,9 @@ class BBCode:
             result,
             trailing_newline=had_trailing_newline,
             tables="tables" in self._config.syntax,
-            autolinks=escape and "autolinks" in self._config.syntax,
+            autolinks="autolinks" in self._config.syntax,
+            escaped=escape,
+            hard_break=self._config.hard_break,
         )
         if len(markdown) > limit:
             raise OutputTooLargeError(limit)

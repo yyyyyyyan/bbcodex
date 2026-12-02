@@ -4,8 +4,7 @@ Run this:
 echo 1;
 ```
 
-then go.
-
+then go.\
 Or type `make` in a shell.
 
 ```

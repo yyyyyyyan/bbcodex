@@ -1,8 +1,7 @@
 1. numbered inside a list
 1. still numbered
 
-- an item over
-
+- an item over\
   two lines inside a list
 
 - next

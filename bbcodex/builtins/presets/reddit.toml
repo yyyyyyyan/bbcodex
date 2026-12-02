@@ -1,5 +1,6 @@
 description = "Reddit Markdown"
 layers = ["commonmark"]
+hard_break = "  "
 syntax = ["strikethrough", "tables", "superscript", "reddit_spoiler"]
 
 # Reddit native strikethrough

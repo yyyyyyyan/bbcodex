@@ -1,17 +1,13 @@
-   starts the post
-
-a
-
-   indented after a line break
-
+   starts the post\
+a\
+   indented after a line break\
    tabbed
 
 >    quoted
 
 >    quoted at the start
 
-- item
-
+- item\
      continued
 
 ```
@@ -19,14 +15,12 @@ a
 	and the tab
 ```
 
-**bold** then
-
+**bold** then\
    *indented before a tag*
 
 - x
 
-     > a
-     >
+     > a\
      > b
 
 - x
@@ -35,8 +29,7 @@ a
      a
      b
      ```
-- a
-
+- a\
      b
 
      ```
@@ -44,16 +37,10 @@ a
      y
      ```
 
-**x**
-
-**y**
-
-<u>x</u>
-
-<u>y</u>
-
-**nonbreaking**
-
-   split indent
-
+**x**\
+**y**\
+<u>x</u>\
+<u>y</u>\
+**nonbreaking**\
+   split indent\
 1\. split marker

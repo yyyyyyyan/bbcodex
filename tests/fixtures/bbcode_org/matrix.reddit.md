@@ -1,35 +1,25 @@
-**bold**
-
-~~struck~~
-
-underlined
-
-subscript
-
+**bold**  
+~~struck~~  
+underlined  
+subscript  
 ^(superscript)
 
 >!hidden!<
 
-[image](https://example.com/pic.jpg)
-
-mail
-
+[image](https://example.com/pic.jpg)  
+mail  
 highlighted
 
 | Header |
 | --- |
 | Cell |
 
-> **Note:**
->
+> **Note:**  
 > Take note of this.
 
-**bold**
-
-*italic*
-
-sized text
-
+**bold**  
+*italic*  
+sized text  
 centered
 
 - first

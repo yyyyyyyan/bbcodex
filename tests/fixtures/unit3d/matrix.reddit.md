@@ -1,27 +1,20 @@
-**bold**
-
-~~struck~~
-
-underlined
-
-subscript
-
+**bold**  
+~~struck~~  
+underlined  
+subscript  
 ^(superscript)
 
 >!hidden!<
 
-[image](https://example.com/pic.jpg)
-
-mail
-
+[image](https://example.com/pic.jpg)  
+mail  
 highlighted
 
 | Header |
 | --- |
 | Cell |
 
-> **Note:**
->
+> **Note:**  
 > Take note of this.
 
 # Title
@@ -30,16 +23,10 @@ highlighted
 
 ### Section
 
-subscript
-
-^(superscript)
-
-small text
-
-Click me: >!hidden!<
-
-<https://www.youtube.com/watch?v=dQw4w9WgXcQ>
-
-<https://www.youtube.com/watch?v=dQw4w9WgXcQ>
-
+subscript  
+^(superscript)  
+small text  
+Click me: >!hidden!<  
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ>  
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ>  
 side by side

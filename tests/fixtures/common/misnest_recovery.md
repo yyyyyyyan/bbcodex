@@ -3,8 +3,7 @@
 > **bold *both*** *italic?*
 >
 > - one
-> - two
->
+> - two\
 >   [link](https://example.com)
 
 \[/spoiler\]

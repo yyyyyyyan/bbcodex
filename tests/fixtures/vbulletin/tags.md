@@ -1,9 +1,6 @@
-**bold**
-
-*italic*
-
-sized
-
+**bold**\
+*italic*\
+sized\
   indented
 
 - first

@@ -1,27 +1,20 @@
-**bold**
-
-~~struck~~
-
-underlined
-
-subscript
-
+**bold**  
+~~struck~~  
+underlined  
+subscript  
 ^(superscript)
 
 >!hidden!<
 
-[image](https://example.com/pic.jpg)
-
-mail
-
+[image](https://example.com/pic.jpg)  
+mail  
 highlighted
 
 | Header |
 | --- |
 | Cell |
 
-> **Note:**
->
+> **Note:**  
 > Take note of this.
 
 `````
@@ -32,28 +25,23 @@ before
 after
 `````
 
-> first quote
->
+> first quote  
 > with a second line
 >
 > and a second paragraph
 
 > a separate quote
 
-> **Note:**
->
-> a multi-line
->
+> **Note:**  
+> a multi-line  
 > callout
 
 > a quote after an alert
 
-> **Warning:**
->
+> **Warning:**  
 > an alert after a quote
 
-span: ``a` **b** `c``
-
+span: ``a` **b** `c``  
 span: `` `edge` ``
 
 ```ab
@@ -87,12 +75,9 @@ line
 
 > quoted
 
-span: ```a``b```
-
-after the span
-
-more text
-
+span: ```a``b```  
+after the span  
+more text  
 span: ``  a`b  ``
 
 - text
@@ -102,8 +87,7 @@ span: ``  a`b  ``
   # INJECT
   ```
 - two
-- > a
-  >
+- > a  
   > b
 
 - two
@@ -137,30 +121,21 @@ block > q
 | b |
 | --- |
 
-| after a table
-
+| after a table  
 --- c
 
-**spaced** x
-
-*spaced* and ~~struck~~
-
- between
-
-**one** **two**
-
-**four spaces**
-
-   only spaces
-
+**spaced** x  
+*spaced* and ~~struck~~  
+ between  
+**one** **two**  
+**four spaces**  
+   only spaces  
  marked text
 
-> **q**
->
+> **q**  
 > **r**
 
-**after**
-
+**after**  
 *a*
 
 ```
@@ -169,8 +144,7 @@ x
 y
 ```
 
-*b*
-
+*b*  
 **T: >!s!<**
 
 > **a**
@@ -182,10 +156,8 @@ y
 >
 > **b**
 
-*>!x!<*
-
-*>!y!<*
-
+*>!x!<*  
+*>!y!<*  
 text
 
 ---
@@ -194,8 +166,7 @@ more
 
 ---
 
-after
-
+after  
 text
 
 ```
@@ -209,23 +180,17 @@ x
 y
 ```
 
-tail
-
+tail  
 text
 
 | c |
 | --- |
 
-more
-
-[first line second line](http://example.com)
-
-[one **two**](http://example.com)
-
-mail
-
-me
-
+more  
+[first line second line](http://example.com)  
+[one **two**](http://example.com)  
+mail  
+me  
 [a
 
 ```
@@ -233,6 +198,7 @@ l1
     l2
 ```b](http://example.com)
 [a
+
 > q
 
 b](http://example.com)

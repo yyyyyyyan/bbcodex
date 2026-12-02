@@ -2043,6 +2043,33 @@ def _drop_trailing_spaces(parts: list[str], budget: _OutputBudget) -> None:
         parts.pop()
 
 
+def _after_text_line(parts: list[str]) -> bool:
+    """Tell whether the parts end with a line break after a line that is not blank.
+
+    Only the last ``_MARKER_SCAN_LIMIT`` characters are read, so a long line
+    of spaces is not read again for every block after it. Such a line counts
+    as text.
+    """
+    seen = 0
+    ended = False
+    for part in reversed(parts):
+        for char in reversed(part[-_MARKER_SCAN_LIMIT:]):
+            if char in SPAN_MARKS:
+                continue
+            if not ended:
+                if char != "\n":
+                    return False
+                ended = True
+            elif char == "\n":
+                return False
+            elif not char.isspace():
+                return True
+            seen += 1
+            if seen > _MARKER_SCAN_LIMIT:
+                return True
+    return False
+
+
 def _follows_text(parts: list[str]) -> bool:
     """Tell whether text, and not only block markers, precedes a tag on its line.
 
@@ -2088,9 +2115,14 @@ def _block_breaks(
 
 
 def _breaks_around_block(parent: _Frame, *, is_inline: bool) -> tuple[str, str]:
-    """Return the blank lines that a block in ``parent`` needs before and after it."""
+    """Return the blank lines that a block in ``parent`` needs before and after it.
+
+    A block at the start of a line that follows a line of text gets a blank
+    line before it too, so that its first line, such as a quote's label,
+    does not go on that text's paragraph.
+    """
     if not is_inline:
-        return "", _BLOCK_SEPARATOR
+        return ("\n" if _after_text_line(parent.parts) else ""), _BLOCK_SEPARATOR
     if parent.inline_only:
         return "", ""
     if _follows_text(parent.parts):

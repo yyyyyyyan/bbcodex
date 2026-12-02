@@ -1,20 +1,14 @@
-**bold**
-
-~~struck~~
-
-<u>underlined</u>
-
-<sub>subscript</sub>
-
+**bold**  
+~~struck~~  
+<u>underlined</u>  
+<sub>subscript</sub>  
 <sup>superscript</sup>
 
 > [!info]- Spoiler
 > hidden
 
-![](https://example.com/pic.jpg)
-
-[mail](mailto:user@example.com)
-
+![](https://example.com/pic.jpg)  
+[mail](mailto:user@example.com)  
 ==highlighted==
 
 | Header |
@@ -32,8 +26,7 @@ before
 after
 `````
 
-> first quote
->
+> first quote  
 > with a second line
 >
 > and a second paragraph
@@ -41,8 +34,7 @@ after
 > a separate quote
 
 > [!note]
-> a multi-line
->
+> a multi-line  
 > callout
 
 > a quote after an alert
@@ -50,8 +42,7 @@ after
 > [!warning]
 > an alert after a quote
 
-span: ``a` **b** `c``
-
+span: ``a` **b** `c``  
 span: `` `edge` ``
 
 ```ab
@@ -85,12 +76,9 @@ line
 
 > quoted
 
-span: ```a``b```
-
-after the span
-
-more text
-
+span: ```a``b```  
+after the span  
+more text  
 span: ``  a`b  ``
 
 - text
@@ -100,8 +88,7 @@ span: ``  a`b  ``
   # INJECT
   ```
 - two
-- > a
-  >
+- > a  
   > b
 
 - two
@@ -204,26 +191,18 @@ c
 
 </table>
 
-**spaced** x
-
-*spaced* and ~~struck~~
-
- between
-
-**one** **two**
-
-**four spaces**
-
-   only spaces
-
+**spaced** x  
+*spaced* and ~~struck~~  
+ between  
+**one** **two**  
+**four spaces**  
+   only spaces  
 ==marked== text
 
-> **q**
->
+> **q**  
 > **r**
 
-**after**
-
+**after**  
 *a*
 
 ```
@@ -235,8 +214,7 @@ y
 *b*
 
 > [!info]- T
-> **s**
->
+> **s**  
 > **a**
 >
 > ```
@@ -248,8 +226,7 @@ y
 >
 > [!info]- Spoiler
 >
-> *x*
->
+> *x*  
 > *y*
 
 text
@@ -260,8 +237,7 @@ more
 
 ---
 
-after
-
+after  
 text
 
 ```
@@ -275,21 +251,16 @@ x
 y
 ```
 
-tail
-
+tail  
 text
 
 | c |
 | --- |
 
-more
-
-[first line second line](http://example.com)
-
-[one **two**](http://example.com)
-
-[mail me](mailto:a@example.com)
-
+more  
+[first line second line](http://example.com)  
+[one **two**](http://example.com)  
+[mail me](mailto:a@example.com)  
 [a
 
 ```
@@ -297,6 +268,7 @@ l1
     l2
 ```b](http://example.com)
 [a
+
 > q
 
 b](http://example.com)

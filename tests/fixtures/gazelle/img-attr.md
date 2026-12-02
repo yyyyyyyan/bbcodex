@@ -1,5 +1,4 @@
-An image ![](https://example.com/a.png) in a line.
-
+An image ![](https://example.com/a.png) in a line.\
 Next line with **bold**.
 
 ![](/uploads/b.png)

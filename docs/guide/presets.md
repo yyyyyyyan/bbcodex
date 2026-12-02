@@ -123,7 +123,7 @@ The `list_ordered` role is a list that is numbered whatever its attribute, as bb
 
 The `list_item` role renders an item that is not directly inside a list, as a bullet of its own.
 
-The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. Each line break between lines of text in the quote becomes a paragraph break, with a `>` line between them, as outside a quote. A callout's first line of content stays right under its type, such as `> [!NOTE]`. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well. So a one-line callout in the middle of a line is bold (`**{content}**`), and a one-line spoiler without a title is an inline `<details>` element. A spoiler with a title keeps its block form. The `reddit` spoiler is `>!{content}!<` in both places.
+The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. Lines of text in the quote are joined by the preset's hard break, as outside a quote ([Line breaks](#line-breaks)). A callout's first line of content stays right under its type, such as `> [!NOTE]`, with no break after the type. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well. So a one-line callout in the middle of a line is bold (`**{content}**`), and a one-line spoiler without a title is an inline `<details>` element. A spoiler with a title keeps its block form. The `reddit` spoiler is `>!{content}!<` in both places.
 
 The other presets change these roles. A role that a preset doesn't list keeps the definition from the preset's layer.
 
@@ -205,7 +205,7 @@ The `gfm`, `github` and `obsidian` templates write HTML. Reddit renders no HTML,
 
 ## Preset files
 
-A preset is a TOML file with a `description`, optional `layers` and `syntax`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds to `syntax`, and changes `strikethrough` and the four table roles. Its `strikethrough`:
+A preset is a TOML file with a `description`, optional `layers`, `syntax` and `hard_break`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds to `syntax`, and changes `strikethrough` and the four table roles. Its `strikethrough`:
 
 ```toml
 # gfm.toml
@@ -219,6 +219,33 @@ distribute = true
 ```
 
 A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `pipe_table`, `single_line` and `skip_blank`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field it still needs. The `github` `note` role sets no `template_inline`, so it doesn't keep the inline form of the `commonmark` `note`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile. Presets are built-in only.
+
+## Line breaks
+
+A forum shows each line break of a post as a line break, and Markdown joins two lines of a paragraph. So `convert` ends the first of two lines of one paragraph with the preset's `hard_break`, a Markdown hard break. A blank line stays a paragraph break.
+
+| Preset | `hard_break` |
+|---|---|
+| `commonmark`, `gfm`, `github` | `"\\"`, a backslash |
+| `reddit`, `obsidian` | `"  "`, two spaces |
+
+A preset that sets no `hard_break` takes the one of its last layer that has one. `""` puts each line in a paragraph of its own. The break goes only between two lines of one paragraph. Two lines of which either is a block, such as a heading, a quote, a list item, a code fence, a table, a rule or an HTML block, keep a blank line between them. A line that starts with `|` is text unless it belongs to a table. In a list item, the next line goes on the item's paragraph only when it starts at or right of the column where the item's text starts. Outside a list, any indent goes on the paragraph. On `gfm` and `github`, a bare URL at the end of a line becomes `<https://…>` before the backslash, or GFM would make the backslash part of the link. That holds with escaping off too, though only for that URL:
+
+```python
+from bbcodex import BBCode
+
+print(BBCode().convert("[list][*]one\nmore\n[*]two[/list]\nsee https://example.com\nend"))
+```
+
+```text
+- one\
+  more
+
+- two
+
+see <https://example.com>\
+end
+```
 
 ## Flavor syntax
 

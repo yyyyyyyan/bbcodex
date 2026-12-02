@@ -99,32 +99,32 @@ class TestGgnSelfClosingEmbeds:
         [
             pytest.param(
                 "[youtube=dQw4w9WgXcQ&t=30]\nNext [b]bold[/b]",
-                "<https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30>\n\nNext **bold**",
+                "<https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30>\\\nNext **bold**",
                 id="youtube-timestamp",
             ),
             pytest.param(
                 "[vimeo=123456/abcdef]\nNext",
-                "https://vimeo.com/123456/abcdef\n\nNext",
+                "<https://vimeo.com/123456/abcdef>\\\nNext",
                 id="vimeo-unlisted",
             ),
             pytest.param(
                 "[twitch=videos/12345]\nNext",
-                "https://www.twitch.tv/videos/12345\n\nNext",
+                "<https://www.twitch.tv/videos/12345>\\\nNext",
                 id="twitch-video",
             ),
             pytest.param(
                 "[vid=//cdn.example.com/x.mp4]\nNext",
-                "//cdn.example.com/x.mp4\n\nNext",
+                "//cdn.example.com/x.mp4\\\nNext",
                 id="vid-without-scheme",
             ),
             pytest.param(
                 "[youtube=x\n# INJECT]\nNext",
-                "<https://www.youtube.com/watch?v=x%0A#%20INJECT>\n\nNext",
+                "<https://www.youtube.com/watch?v=x%0A#%20INJECT>\\\nNext",
                 id="line-break-in-the-id",
             ),
             pytest.param(
                 "[vid=javascript:alert(1)]\nNext",
-                "javascript%3Aalert%281%29\n\nNext",
+                "javascript%3Aalert%281%29\\\nNext",
                 id="javascript-vid",
             ),
         ],
@@ -255,18 +255,18 @@ _DETAILS = "<details><summary>Spoiler</summary>\n\nx\n\n</details>"
 _SAMPLE_BY_PRESET = {
     "commonmark": (
         "**bold** <del>strike</del> <u>under</u> <sup>2</sup> <mark>hl</mark>"
-        f"\n\n{_DETAILS}\n\n> **Note:**\n>\n> heads up"
+        f"\n\n{_DETAILS}\n\n> **Note:**\\\n> heads up"
     ),
     "gfm": (
         "**bold** ~~strike~~ <u>under</u> <sup>2</sup> <mark>hl</mark>"
-        f"\n\n{_DETAILS}\n\n> **Note:**\n>\n> heads up"
+        f"\n\n{_DETAILS}\n\n> **Note:**\\\n> heads up"
     ),
     "github": (
         "**bold** ~~strike~~ <ins>under</ins> <sup>2</sup> <mark>hl</mark>"
         f"\n\n{_DETAILS}\n\n> [!NOTE]\n> heads up"
     ),
     "reddit": (
-        "**bold** ~~strike~~ under ^(2) hl\n\n>!x!<\n\n> **Note:**\n>\n> heads up"
+        "**bold** ~~strike~~ under ^(2) hl\n\n>!x!<\n\n> **Note:**  \n> heads up"
     ),
     "obsidian": (
         "**bold** ~~strike~~ <u>under</u> <sup>2</sup> ==hl=="
@@ -559,7 +559,7 @@ class TestUnclosedRawTag:
         bb = BBCode(
             extra_tags={"br": TagDef(template="\n", self_closing=True, raw=True)}
         )
-        assert bb.convert("a[br]b [b]c[/b]") == "a\n\nb **c**"
+        assert bb.convert("a[br]b [b]c[/b]") == "a\\\nb **c**"
         assert bb.validate("a[br]b [b]c[/b]") == []
 
 
@@ -956,7 +956,7 @@ class TestRegexTagsLeakIntoRawTags:
         result = BBCode(profile="gazelle").convert(
             "\ue0000\ue000 [headline=1]a[/headline] [code]b[/code]"
         )
-        assert result == "\ue0000\ue000 # a\n\n `b`"
+        assert result == "\ue0000\ue000 # a\\\n `b`"
 
     @pytest.mark.parametrize(
         ("profile", "source", "expected"),

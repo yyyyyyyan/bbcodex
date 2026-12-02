@@ -1,31 +1,23 @@
-**bold**
-
-~~struck~~
-
-underlined
-
-subscript
-
+**bold**  
+~~struck~~  
+underlined  
+subscript  
 ^(superscript)
 
 >!hidden!<
 
-[image](https://example.com/pic.jpg)
-
-mail
-
+[image](https://example.com/pic.jpg)  
+mail  
 highlighted
 
 | Header |
 | --- |
 | Cell |
 
-> **Note:**
->
+> **Note:**  
 > Take note of this.
 
-**bold**
-
+**bold**  
 *italic*
 
 ## Heading 2
@@ -36,18 +28,12 @@ highlighted
 
 >!hidden content!<
 
-Click me: >!hidden content!<
-
-sized
-
-colored
-
-\[b\]not bold\[/b\]
-
-not \[b\]parsed\[/b\]
-
-Radiohead
-
+Click me: >!hidden content!<  
+sized  
+colored  
+\[b\]not bold\[/b\]  
+not \[b\]parsed\[/b\]  
+Radiohead  
 @admin
 
 $$E = mc\^2$$

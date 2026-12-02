@@ -306,7 +306,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `self_closing` | bool | The tag has no closing tag, as `[hr]` has none |
 | `raw` | bool | The content is not parsed as BBCode, as for `[code]`. [Raw tags](#raw-tags) says how an unclosed one ends |
 | `content_prefix` | string | A prefix for each line of the content, such as `"> "` for a block quote |
-| `distribute` | bool | Apply the template to each line of the content separately, since every line becomes its own paragraph in the output. [Distributed tags](#distributed-tags) says what happens to whitespace |
+| `distribute` | bool | Apply the template to each line of the content separately, since a line of the content can end at a block or a paragraph break in the output. [Distributed tags](#distributed-tags) says what happens to whitespace |
 | `skip_blank` | bool | Render the content alone, without the template, when it is empty or only whitespace. Bold, italic, underline, strikethrough, subscript, superscript and highlight set it in every built-in preset, so `[b][/b]` renders nothing, not `****`, which is a thematic break |
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
 | `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
@@ -380,6 +380,7 @@ from bbcodex import BBCode
 
 source = """[list]
 [*]First line
+
 second paragraph
 [*]Nested:[list=1][*]one[*]two[/list]
 [*][quote]A quote[/quote]

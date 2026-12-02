@@ -4,6 +4,7 @@
 
 description = "Obsidian Markdown"
 layers = ["commonmark"]
+hard_break = "  "
 syntax = [
     "strikethrough",
     "tables",

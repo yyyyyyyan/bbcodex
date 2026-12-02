@@ -1,9 +1,6 @@
-**bold**
-
-*italic*
-
-sized text
-
+**bold**\
+*italic*\
+sized text\
 centered
 
 - first

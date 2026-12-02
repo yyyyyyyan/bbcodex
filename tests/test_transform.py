@@ -1591,14 +1591,14 @@ class TestAttrWithoutValue:
                 "A:{attr.0} C:{content}",
                 "{attr}|{content}",
                 "[x k=v]a\nb[/x]",
-                "k=v|a\n\nb",
+                "k=v|a\\\nb",
                 id="block-reads-the-whole-attribute",
             ),
             pytest.param(
                 "{attr}|{content}",
                 "A:{attr.0} C:{content}",
                 "[x k=v]a\nb[/x]",
-                "A: C:a\n\nb",
+                "A: C:a\\\nb",
                 id="block-reads-only-the-first-value",
             ),
             pytest.param(
@@ -1821,7 +1821,7 @@ class TestTemplateInline:
                     TextNode("line\n", 0),
                     TagNode("note", None, (TextNode("detail", 15),), position=5),
                 ),
-                "line\n> **Note:**\n> detail\n\n",
+                "line\n\n> **Note:**\n> detail\n\n",
                 id="block-after-a-newline",
             ),
             pytest.param(
@@ -3749,7 +3749,7 @@ class TestBlockTemplates:
             pytest.param("a ", " b", "a\n\n---\n\nb", id="between-text"),
             pytest.param("", "text", "---\n\ntext", id="before-text"),
             pytest.param("text", "", "text\n\n---", id="after-text"),
-            pytest.param("a\n", "\nb", "a\n---\nb", id="on-its-own-lines"),
+            pytest.param("a\n", "\nb", "a\n\n---\nb", id="on-its-own-lines"),
         ],
     )
     def test_rule(self, before: str, after: str, expected: str) -> None:

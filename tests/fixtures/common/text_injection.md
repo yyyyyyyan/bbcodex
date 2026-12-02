@@ -1,45 +1,28 @@
-see \[docs\](http://evil.example) here
-
-\[foo\]bar\[/foo\](http://evil.example)
-
-!\[@pic\](http://evil.example/x.png) \[@1\]: http://evil.example
-
-a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>
-
+see \[docs\](http://evil.example) here\
+\[foo\]bar\[/foo\](<http://evil.example>)\
+!\[@pic\](http://evil.example/x.png) \[@1\]: <http://evil.example>\
+a &lt;img src=x onerror=alert(1)> b &lt;script>alert(1)&lt;/script>\
 &lt;!-- comment --> &lt;<http://auto.example>> &lt;me@evil.example> &amp;copy; &amp;#65;
 
-> \>x
->
+> \>x\
 > y
 
 \> x
 
 > y
 
-\# heading
-
-1\. item
-
-2\) item
-
-\- item
-
-\+ item
-
-\---
-
-\===
-
-\`\`\`fence
-
-\~\~\~fence
-
-   indented code
-
-   tabbed code
-
-**x\\** *\*really\** snake_case \_em\_ 2\*3\*4 C:\path a\\
-
+\# heading\
+1\. item\
+2\) item\
+\- item\
+\+ item\
+\---\
+\===\
+\`\`\`fence\
+\~\~\~fence\
+   indented code\
+   tabbed code\
+**x\\** *\*really\** snake_case \_em\_ 2\*3\*4 C:\path a\\\
 \`code\`
 
 - \- nested
@@ -102,6 +85,5 @@ x
 
 </details>
 
-\*y\* `<b>x</b>`
-
+\*y\* `<b>x</b>`\
 **x\\** y

@@ -1,5 +1,4 @@
-Run `make` first.
-
+Run `make` first.\
 `make install`
 
 ```bash

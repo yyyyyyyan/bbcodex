@@ -1,11 +1,7 @@
-**bold**
-
-~~struck~~
-
-<u>underlined</u>
-
-<sub>subscript</sub>
-
+**bold**\
+~~struck~~\
+<u>underlined</u>\
+<sub>subscript</sub>\
 <sup>superscript</sup>
 
 <details><summary>Spoiler</summary>
@@ -14,42 +10,28 @@ hidden
 
 </details>
 
-![](https://example.com/pic.jpg)
-
-[mail](mailto:user@example.com)
-
+![](https://example.com/pic.jpg)\
+[mail](mailto:user@example.com)\
 <mark>highlighted</mark>
 
 | Header |
 | --- |
 | Cell |
 
-> **Note:**
->
+> **Note:**\
 > Take note of this.
 
-**bold text**
-
-*italic text*
-
-<u>underlined</u>
-
-~~struck through~~
-
-[click here](https://example.com)
-
-<https://example.com>
-
-![](https://example.com/pic.jpg)
-
+**bold text**\
+*italic text*\
+<u>underlined</u>\
+~~struck through~~\
+[click here](https://example.com)\
+<https://example.com>\
+![](https://example.com/pic.jpg)\
 colored text
 
-Flavor syntax: \~\~struck\~\~ x^2 >!hidden!< ==marked== %%comment%% #tag $5 ^block
-
-a | b
-
---- \| ---
-
-^block
-
+Flavor syntax: \~\~struck\~\~ x^2 >!hidden!< ==marked== %%comment%% #tag $5 ^block\
+a | b\
+--- \| ---\
+^block\
 a #1984y b #über #1984

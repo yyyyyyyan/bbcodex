@@ -1,5 +1,4 @@
-**bold**
-
+**bold**\
 *italic*
 
 ## Heading 2
@@ -20,16 +19,11 @@ hidden content
 
 </details>
 
-sized
-
-colored
-
-\[b\]not bold\[/b\]
-
-not \[b\]parsed\[/b\]
-
-Radiohead
-
+sized\
+colored\
+\[b\]not bold\[/b\]\
+not \[b\]parsed\[/b\]\
+Radiohead\
 @admin
 
 $$E = mc^2$$

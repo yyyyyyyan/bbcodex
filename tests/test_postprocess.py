@@ -583,3 +583,100 @@ class TestGuardBareUrls:
         assert_scales_linearly(
             lambda n: unit * n + "\\[", guard_bare_urls, small=2_000, large=16_000
         )
+
+
+class TestHardBreaks:
+    """Join two lines of one paragraph with the preset's hard break."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("a\nb", "a\\\nb", id="two-lines"),
+            pytest.param("a\nb\n\nc", "a\\\nb\n\nc", id="paragraph-break-stays"),
+            pytest.param("a\n\n\nb", "a\n\nb", id="blank-lines-collapse"),
+            pytest.param("a\nb\n", "a\\\nb", id="no-break-at-the-end"),
+            pytest.param("# h\na", "# h\n\na", id="after-a-heading"),
+            pytest.param("a\n# h", "a\n\n# h", id="before-a-heading"),
+            pytest.param("a\n---", "a\n\n---", id="before-a-rule"),
+            pytest.param("a\n===", "a\n\n===", id="before-a-setext-line"),
+            pytest.param(
+                "a\n```\nx\ny\n```\nb", "a\n\n```\nx\ny\n```\n\nb", id="fence"
+            ),
+            pytest.param("> a\n> b", "> a\\\n> b", id="in-a-quote"),
+            pytest.param("a\n> b", "a\n\n> b", id="before-a-quote"),
+            pytest.param("> a\nb", "> a\n\nb", id="after-a-quote"),
+            pytest.param(
+                "> [!NOTE]\n> a\n> b", "> [!NOTE]\n> a\\\n> b", id="callout-type"
+            ),
+            pytest.param("- a\n  b", "- a\\\n  b", id="in-a-list-item"),
+            pytest.param("- a\nb", "- a\n\nb", id="after-a-list-item"),
+            pytest.param("- a\n- b", "- a\n- b", id="list-items"),
+            pytest.param("1. a\n   b", "1. a\\\n   b", id="in-a-numbered-item"),
+            pytest.param("- a\n    b", "- a\\\n    b", id="deeper-indent"),
+            pytest.param(
+                "- a\n  - b\n  c", "- a\n  - b\n\n  c", id="leaves-a-nested-item"
+            ),
+            pytest.param("a\n  b", "a\\\n  b", id="indented-text"),
+            pytest.param("  a\nb", "  a\\\nb", id="text-after-an-indent"),
+            pytest.param("<details>\na", "<details>\n\na", id="html-block"),
+            pytest.param("$$x$$\na", "$$x$$\n\na", id="math-block"),
+            pytest.param("a\n| literal\nb", "a\\\n| literal\\\nb", id="pipe-text"),
+        ],
+    )
+    def test_breaks_only_inside_a_paragraph(self, text: str, expected: str) -> None:
+        """Write a hard break between two lines of text, and a blank line elsewhere."""
+        assert normalize_block_spacing(text, hard_break="\\") == expected
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param("a\n| literal\nb", "a\\\n| literal\\\nb", id="pipe-text"),
+            pytest.param(
+                "text\n| a |\n| --- |\n| 1 |\nafter",
+                "text\n\n| a |\n| --- |\n| 1 |\n\nafter",
+                id="table",
+            ),
+        ],
+    )
+    def test_a_table_keeps_its_blank_lines(self, text: str, expected: str) -> None:
+        """Break around a ``|`` line of text, and keep blank lines around a table."""
+        assert normalize_block_spacing(text, tables=True, hard_break="\\") == expected
+
+    def test_two_spaces(self) -> None:
+        """End the line with two spaces when the preset says so."""
+        assert normalize_block_spacing("a\nb\n> c\n> d", hard_break="  ") == (
+            "a  \nb\n\n> c  \n> d"
+        )
+
+    def test_empty_hard_break_keeps_paragraphs(self) -> None:
+        """Put each line in a paragraph of its own without a hard break."""
+        assert normalize_block_spacing("a\nb") == "a\n\nb"
+
+    def test_url_before_a_break_unescaped(self) -> None:
+        """Wrap only the URL that a break ends, in Markdown that was not escaped."""
+        text = "see https://e.com&amp;x *y* https://f.com\nnext"
+        assert normalize_block_spacing(
+            text, autolinks=True, escaped=False, hard_break="\\"
+        ) == ("see https://e.com&amp;x *y* <https://f.com>\\\nnext")
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "see https://e.com\nnext", "see <https://e.com>\\\nnext", id="url"
+            ),
+            pytest.param(
+                "see www.e.com\nnext",
+                "see [www.e.com](http://www.e.com)\\\nnext",
+                id="www",
+            ),
+            pytest.param(
+                "[a](https://e.com)\nnext", "[a](https://e.com)\\\nnext", id="link"
+            ),
+        ],
+    )
+    def test_url_before_a_break(self, text: str, expected: str) -> None:
+        """Keep the backslash of a break out of a bare URL that GFM links."""
+        assert (
+            normalize_block_spacing(text, hard_break="\\", autolinks=True) == expected
+        )

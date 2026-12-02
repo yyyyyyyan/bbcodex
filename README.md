@@ -41,19 +41,21 @@ print(bb.convert("Use 2*3*4, not <b>, and [b]bold[/b]."))
 Use 2\*3\*4, not &lt;b>, and **bold**.
 ```
 
-Each line break between lines of text becomes a paragraph break, because Markdown would join the lines that a forum shows one under another. Inside a quote, the same holds, and the blank line between keeps the quote's `>`. Code keeps its lines:
+Each line break between lines of text becomes a hard break, a backslash at the end of the line, because Markdown would join the lines that a forum shows one under another. A blank line stays a paragraph break. Inside a quote or a list item, the same holds. A line next to a block, such as a heading, a list or a code block, keeps a blank line instead. Code keeps its lines:
 
 ```python
-print(bb.convert("Alice Smith\n12 High Street\nLondon"))
+print(bb.convert("Alice Smith\n12 High Street\nLondon\n\nHello"))
 ```
 
 ```text
-Alice Smith
-
-12 High Street
-
+Alice Smith\
+12 High Street\
 London
+
+Hello
 ```
+
+The `reddit` and `obsidian` presets end the line with two spaces instead.
 
 ## Markdown output
 

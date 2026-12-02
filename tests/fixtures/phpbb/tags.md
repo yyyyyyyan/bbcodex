@@ -1,15 +1,9 @@
-**bold**
-
-*italic*
-
-sized
-
-fonted
-
-[email me](mailto:user@example.com)
-
-<sub>subscript</sub>
-
+**bold**\
+*italic*\
+sized\
+fonted\
+[email me](mailto:user@example.com)\
+<sub>subscript</sub>\
 <sup>superscript</sup>
 
 - first

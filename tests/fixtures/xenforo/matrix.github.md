@@ -1,11 +1,7 @@
-**bold**
-
-~~struck~~
-
-<ins>underlined</ins>
-
-<sub>subscript</sub>
-
+**bold**\
+~~struck~~\
+<ins>underlined</ins>\
+<sub>subscript</sub>\
 <sup>superscript</sup>
 
 <details><summary>Spoiler</summary>
@@ -14,10 +10,8 @@ hidden
 
 </details>
 
-![](https://example.com/pic.jpg)
-
-[mail](mailto:user@example.com)
-
+![](https://example.com/pic.jpg)\
+[mail](mailto:user@example.com)\
 <mark>highlighted</mark>
 
 | Header |
@@ -27,20 +21,13 @@ hidden
 > [!NOTE]
 > Take note of this.
 
-**bold**
-
-*italic*
-
-sized
-
-fonted
-
-[email me](mailto:user@example.com)
-
-`inline snippet`
-
-text <details><summary>Spoiler</summary>secret</details> more
-
+**bold**\
+*italic*\
+sized\
+fonted\
+[email me](mailto:user@example.com)\
+`inline snippet`\
+text <details><summary>Spoiler</summary>secret</details> more\
 @JohnDoe
 
 - first

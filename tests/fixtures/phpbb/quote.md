@@ -1,11 +1,8 @@
 **Alice:**
 
-> Please send the parcel to my office:
->
-> Alice Smith
->
-> 12 High Street
->
+> Please send the parcel to my office:\
+> Alice Smith\
+> 12 High Street\
 > London
 
 **Bob:**

@@ -34,6 +34,7 @@ from bbcodex import (
     ValidationIssue,
 )
 from bbcodex.parser import MAX_NESTING_DEPTH
+from bbcodex.profiles import resolve_preset
 from tests.conftest import (
     ALL_PRESETS,
     ALL_PROFILES,
@@ -541,6 +542,49 @@ class TestPresetOverride:
         assert result == "<details><summary>Spoiler</summary>\n\ntext\n\n</details>"
 
 
+class TestLineBreaks:
+    """Write a line break between two lines of text as the preset's hard break."""
+
+    @pytest.mark.parametrize(
+        ("preset", "expected"),
+        [
+            ("gfm", "one\\\ntwo\n\nthree"),
+            ("commonmark", "one\\\ntwo\n\nthree"),
+            ("reddit", "one  \ntwo\n\nthree"),
+            ("obsidian", "one  \ntwo\n\nthree"),
+        ],
+    )
+    def test_each_preset_has_its_break(self, preset: str, expected: str) -> None:
+        """Join the lines of a paragraph and keep a blank line as a paragraph break."""
+        assert BBCode(preset=preset).convert("one\ntwo\n\nthree") == expected
+
+    def test_url_before_a_break_without_escaping(self) -> None:
+        """Keep the break's backslash out of a bare URL when escaping is off."""
+        result = BBCode(preset="gfm", escape=False).convert("see https://e.com\nnext")
+        assert result == "see <https://e.com>\\\nnext"
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "text\n[quote=Bob]q[/quote]",
+                "text\n\n**Bob:**\n\n> q",
+                id="quote-label",
+            ),
+            pytest.param(
+                "[list][*]text\n[quote=Bob]q[/quote][/list]",
+                "- text\n\n  **Bob:**\n\n  > q",
+                id="quote-label-in-an-item",
+            ),
+        ],
+    )
+    def test_a_block_after_a_line_starts_a_paragraph(
+        self, source: str, expected: str
+    ) -> None:
+        """Keep a block's first line, such as a quote's label, off the text above."""
+        assert BBCode().convert(source) == expected
+
+
 class TestRedditPreset:
     """Test reddit preset converts unsupported features gracefully."""
 
@@ -584,7 +628,7 @@ class TestRedditPreset:
             pytest.param(
                 "[spoiler=Plot]twist[/spoiler]", "Plot: >!twist!<", id="titled-spoiler"
             ),
-            pytest.param("[b]one\ntwo[/b]", "**one**\n\n**two**", id="multiline-bold"),
+            pytest.param("[b]one\ntwo[/b]", "**one**  \n**two**", id="multiline-bold"),
         ],
     )
     def test_converts(self, bb: BBCode, source: str, expected: str) -> None:
@@ -980,7 +1024,7 @@ class TestGazelleNestedNumberedItem:
             ),
             pytest.param(
                 "[list][#]a\nmore[#]b[/list]",
-                "1. a\n\n   more\n\n1. b",
+                "1. a\\\n   more\n\n1. b",
                 id="numbered-item-in-a-list-spans-lines",
             ),
             pytest.param(
@@ -1038,7 +1082,7 @@ class TestGazelleImageWithUrl:
         [
             pytest.param(
                 "a [img=https://e.com/x.png] b\nnext [b]line[/b]",
-                "a ![](https://e.com/x.png) b\n\nnext **line**",
+                "a ![](https://e.com/x.png) b\\\nnext **line**",
                 id="url-then-text",
             ),
             pytest.param("[img=/up/x.png]", "![](/up/x.png)", id="site-path"),
@@ -1360,13 +1404,18 @@ class TestBlankInlineRoles:
     @pytest.mark.parametrize("tag", ["b", "i", "u", "s", "sub", "sup", "highlight"])
     @pytest.mark.parametrize(
         ("content", "expected"),
-        [("", ""), ("\n", "\n\n"), ("  ", "  ")],
+        [("", ""), ("\n", None), ("  ", "  ")],
         ids=["empty", "newline", "spaces"],
     )
     def test_blank_content_renders_without_markup(
-        self, preset: str, tag: str, content: str, expected: str
+        self, preset: str, tag: str, content: str, expected: str | None
     ) -> None:
-        """Render the blank content alone, in every inline role of every preset."""
+        """Render the blank content alone, in every inline role of every preset.
+
+        A line break between two lines of text is the preset's hard break.
+        """
+        if expected is None:
+            expected = resolve_preset(preset).hard_break + "\n"
         bb = BBCode(preset=preset)
         assert bb.convert(f"a[{tag}]{content}[/{tag}]b") == f"a{expected}b"
 
@@ -1563,9 +1612,9 @@ class TestRoles:
     @pytest.mark.parametrize(
         ("preset", "expected"),
         [
-            ("commonmark", "> **Warning:**\n>\n> Danger"),
-            ("gfm", "> **Warning:**\n>\n> Danger"),
-            ("reddit", "> **Warning:**\n>\n> Danger"),
+            ("commonmark", "> **Warning:**\\\n> Danger"),
+            ("gfm", "> **Warning:**\\\n> Danger"),
+            ("reddit", "> **Warning:**  \n> Danger"),
             ("github", "> [!WARNING]\n> Danger"),
             ("obsidian", "> [!warning]\n> Danger"),
         ],
@@ -2029,16 +2078,16 @@ class TestOutputLimit:
         newline after the text. Block spacing then adds a blank line between
         them, one character past the limit.
         """
-        source = "a" * (MIN_OUTPUT_LIMIT - len("\n\n\\# h") + 1) + "\n# h"
+        source = "a" * (MIN_OUTPUT_LIMIT - len("\\\n\\# h") + 1) + "\n# h"
         with pytest.raises(OutputTooLargeError) as info:
             BBCode(max_output_ratio=0.5).convert(source)
         assert info.value.limit == MIN_OUTPUT_LIMIT
 
     def test_block_spacing_may_reach_the_limit(self) -> None:
         """Convert output that block spacing brings exactly to the limit."""
-        text = "a" * (MIN_OUTPUT_LIMIT - len("\n\n\\# h"))
+        text = "a" * (MIN_OUTPUT_LIMIT - len("\\\n\\# h"))
         result = BBCode(max_output_ratio=0.5).convert(text + "\n# h")
-        assert result == text + "\n\n\\# h"
+        assert result == text + "\\\n\\# h"
 
     @pytest.mark.parametrize(
         "source",
@@ -2143,7 +2192,7 @@ class TestEscaping:
             "[table][tr][td]a\n[x](javascript:y)[/td][/tr][/table]"
         )
         assert result == (
-            "<table>\n\n<tr>\n\n<td>\n\na\n\n\\[x\\](javascript:y)\n\n</td></tr>\n\n</table>"
+            "<table>\n\n<tr>\n\n<td>\n\na\\\n\\[x\\](javascript:y)\n\n</td></tr>\n\n</table>"
         )
 
 
@@ -2536,7 +2585,7 @@ class TestPipeTables:
         source = (
             "[table]\n[tr][td]a\nb[/td][td]c[/td][/tr]\n[tr][td]d[/td][/tr]\n[/table]"
         )
-        assert BBCode(preset="reddit").convert(source) == "a\n\nb c\n\nd"
+        assert BBCode(preset="reddit").convert(source) == "a  \nb c  \nd"
 
 
 class TestLinkAroundAnAutolink:

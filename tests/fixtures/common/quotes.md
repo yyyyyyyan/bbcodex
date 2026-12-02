@@ -2,8 +2,7 @@
 
 > quote two
 
-> **Note:**
->
+> **Note:**\
 > alert after a quote
 
 **Bob:**
