@@ -29,6 +29,7 @@ from bbcodex.escape import (
     escape_marked_html,
     escape_marked_line,
     escape_math,
+    guard_raw_content,
     html_length_bound,
     is_blank_line,
     is_unsafe_url,
@@ -292,6 +293,178 @@ class TestEncodeRegexUrl:
     ) -> None:
         """Encode a group, and encode an unsafe one's ``:`` and ``&`` as well."""
         assert encode_regex_url(value) == expected
+
+
+def _raw(text: str) -> str:
+    """Mark text as raw content, as a code tag's lines are."""
+    return f"{VERBATIM_OPEN}{text}{VERBATIM_CLOSE}"
+
+
+def _text(text: str) -> str:
+    """Mark text as the input's text, which is escaped."""
+    return f"{TEXT_OPEN}{text}{TEXT_CLOSE}"
+
+
+class TestGuardRawContent:
+    """Keep raw content as written only where a code block or a code span holds it."""
+
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            pytest.param(["```", _raw("<b>"), "```"], id="fence"),
+            pytest.param(
+                ["   ```html", _raw("<b>"), "   ```"], id="fence-three-spaces"
+            ),
+            pytest.param(["> ```", f"> {_raw('<b>')}", "> ```"], id="fence-in-a-quote"),
+            pytest.param(
+                ["- a", "", "  ```", f"  {_raw('<b>')}", "  ```"], id="fence-in-an-item"
+            ),
+            pytest.param(
+                ["- ```", f"  {_raw('<b>')}", "  ```"], id="fence-opens-an-item"
+            ),
+            pytest.param(
+                ["1. a", "2. ```", f"   {_raw('<b>')}", "   ```"],
+                id="fence-opens-a-later-item",
+            ),
+            pytest.param(
+                ["- 1. a", "  2. ```", f"     {_raw('<b>')}", "     ```"],
+                id="fence-opens-a-later-item-in-an-item",
+            ),
+            pytest.param(
+                ["- > ```", f"  > {_raw('<b>')}", "  > ```"],
+                id="fence-in-a-quote-in-an-item",
+            ),
+            pytest.param(
+                ["> - ```", f">   {_raw('<b>')}", ">   ```"],
+                id="fence-in-an-item-in-a-quote",
+            ),
+            pytest.param(
+                ["    1. a", "2. ```", f"   {_raw('<b>')}", "   ```"],
+                id="fence-opens-an-item-after-indented-code",
+            ),
+            pytest.param(
+                ["<div>", "", "```", _raw("<b>"), "```"],
+                id="fence-after-an-html-block",
+            ),
+            pytest.param([f"a `{_raw('<b>')}` b"], id="code-span"),
+            pytest.param([f"``{_raw('a`b')}``"], id="code-span-around-a-backtick"),
+        ],
+    )
+    def test_keeps_protected_raw_content(self, lines: list[str]) -> None:
+        """Leave raw content that a real code block or code span holds as it is."""
+        assert guard_raw_content(lines) == lines
+
+    @pytest.mark.parametrize(
+        "lines",
+        [
+            pytest.param(["\t```", _raw("<b>"), "```"], id="tab"),
+            pytest.param(["\u00a0```", _raw("<b>"), "```"], id="no-break-space"),
+            pytest.param(["    ```", _raw("<b>"), "    ```"], id="four-spaces"),
+            pytest.param(["## ```", _raw("<b>"), "```"], id="heading"),
+            pytest.param(["| ```", _raw("<b>"), "```"], id="table-cell"),
+            pytest.param([f"{_text('a')}```", _raw("<b>"), "```"], id="after-text"),
+            pytest.param(["@```", _raw("<b>"), "```"], id="after-template-text"),
+            pytest.param(["```a`b", _raw("<b>"), "```"], id="backtick-in-info"),
+            pytest.param(
+                ["- - -", "    ```", f"    {_raw('<b>')}", "    ```"],
+                id="four-spaces-after-a-thematic-break",
+            ),
+            pytest.param(
+                ["-     ```", f"      {_raw('<b>')}", "      ```"],
+                id="five-spaces-after-a-list-marker",
+            ),
+            pytest.param(
+                ["<!--", "", "```", _raw("<b>"), "```"], id="in-an-html-comment"
+            ),
+            pytest.param(
+                ["<pre>", "", "```", _raw("<b>"), "```"], id="in-an-html-pre-block"
+            ),
+        ],
+    )
+    def test_degrades_a_fence_that_opens_nothing(self, lines: list[str]) -> None:
+        """Mark the raw content of a broken fence as text, and its fences too."""
+        guarded = guard_raw_content(lines)
+        unmarked = [
+            re.sub(f"{TEXT_OPEN}[^{TEXT_CLOSE}]*{TEXT_CLOSE}", "", x) for x in guarded
+        ]
+        assert VERBATIM_OPEN not in "".join(guarded)
+        assert not any("```" in line for line in unmarked)
+
+    @pytest.mark.parametrize(
+        ("lines", "expected"),
+        [
+            pytest.param(
+                ["> ```", f"> {_raw('a')}", _raw("<b>")],
+                ["> ```", f"> {_raw('a')}", _text("<b>")],
+                id="quote-ends-before-the-line",
+            ),
+            pytest.param(
+                ["- ```", f"  {_raw('a')}", _raw("<b>")],
+                ["- ```", f"  {_raw('a')}", _text("<b>")],
+                id="item-ends-before-the-line",
+            ),
+            pytest.param([_raw("<b>")], [_text("<b>")], id="no-code-span"),
+            pytest.param(
+                [f"`{_raw('<b>')}``"], [f"`{_text('<b>')}``"], id="unclosed-code-span"
+            ),
+            pytest.param(
+                [f"`{_raw('a`<b>')}`"],
+                [f"`{_text('a`<b>')}`"],
+                id="raw-backtick-closes-the-span-early",
+            ),
+            pytest.param(
+                ["a", "2. ```", _raw("<b>"), "```"],
+                ["a", f"2. {_text('```')}", _text("<b>"), _text("```")],
+                id="ordered-two-after-a-paragraph-line",
+            ),
+            pytest.param(
+                ["<div>", "```", _raw("<b>"), "```"],
+                ["<div>", "", "```", _raw("<b>"), "```"],
+                id="blank-line-ends-an-html-block-before-a-fence",
+            ),
+            pytest.param(
+                ["<div>", ">", "```", _raw("<b>"), "```"],
+                ["<div>", "", ">", "```", _raw("<b>"), "```"],
+                id="blank-line-ends-an-html-block-before-a-quote",
+            ),
+            pytest.param(
+                ["> <div>", "> ```", f"> {_raw('<b>')}", "> ```"],
+                ["> <div>", ">", "> ```", f"> {_raw('<b>')}", "> ```"],
+                id="blank-line-ends-an-html-block-in-a-quote",
+            ),
+            pytest.param(
+                ["<b>a</b>", "2. ```", f"   {_raw('<b>')}", "   ```"],
+                ["<b>a</b>", "", "2. ```", f"   {_raw('<b>')}", "   ```"],
+                id="blank-line-ends-an-html-block-before-an-item",
+            ),
+            pytest.param(
+                ["<div>", "a", ""], ["<div>", "a", ""], id="text-stays-in-an-html-block"
+            ),
+            pytest.param(
+                [f"{_text('  ')}```", _raw("<b>"), "```"],
+                ["  ```", _raw("<b>"), "```"],
+                id="input-spaces-before-a-fence-kept",
+            ),
+            pytest.param(
+                [f"{_text('      ')}```", f"      {_raw('<b>')}", "```"],
+                ["   ```", f"      {_raw('<b>')}", "```"],
+                id="input-spaces-before-a-fence-cut-to-three",
+            ),
+            pytest.param(
+                [f"{_text('      ')}```", f"  {_raw('<b>')}", "```"],
+                ["  ```", f"  {_raw('<b>')}", "```"],
+                id="input-spaces-before-a-fence-cut-to-the-next-line",
+            ),
+            pytest.param(
+                ["- a", f"  {_text('    ')}```", f"     {_raw('<b>')}", "  ```"],
+                ["- a", "     ```", f"     {_raw('<b>')}", "  ```"],
+                id="input-spaces-before-a-fence-in-an-item-cut-to-three",
+            ),
+        ],
+    )
+    def test_guards_raw_content(self, lines: list[str], expected: list[str]) -> None:
+        """Mark raw content as text where its block or span ended or never began."""
+        assert guard_raw_content(lines) == expected
 
 
 class TestHtmlBlockLines:

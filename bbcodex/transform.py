@@ -29,6 +29,7 @@ from bbcodex.escape import (
     escape_math,
     escape_verbatim_html,
     GROUP_FILTERS,
+    guard_raw_content,
     HTML_BLOCK_RE,
     html_length_bound,
     is_blank_line,
@@ -1665,11 +1666,11 @@ class _Walk:
         """
         if not self.escape:
             return content
-        lines = strip_markers(content).split("\n")
-        grown = 0
+        lines = guard_raw_content(content.split("\n"))
+        grown = len(strip_markers("\n".join(lines))) - len(strip_markers(content))
         in_html = False
-        for index, line in enumerate(content.split("\n")):
-            plain = lines[index]
+        for index, line in enumerate(lines):
+            plain = strip_markers(line)
             in_html = in_html and not is_blank_line(plain)
             marked = escape_verbatim_html(line) if in_html else line
             if needs_escape(marked):

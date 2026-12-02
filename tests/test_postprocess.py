@@ -407,6 +407,54 @@ class TestFenceInListItem:
         assert normalize_block_spacing(text) == expected
 
 
+class TestBlockOpenerIndent:
+    """Keep a fence or a quote from turning into indented code."""
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                "    ```\n  x\n  ```", "```\n  x\n  ```", id="fence-four-spaces-in"
+            ),
+            pytest.param(
+                "a\n    ```\n  x\n  ```",
+                "a\n\n```\n  x\n  ```",
+                id="fence-after-a-paragraph-line",
+            ),
+            pytest.param(
+                "- a\n\n      ```\n  x\n  ```",
+                "- a\n\n  ```\n  x\n  ```",
+                id="fence-four-past-the-item",
+            ),
+            pytest.param(
+                "- a\n\n     ```\n     x\n     ```",
+                "- a\n\n     ```\n     x\n     ```",
+                id="fence-three-past-the-item",
+            ),
+            pytest.param(
+                "    > ```\n> x\n> ```", "> ```\n> x\n> ```", id="quote-four-spaces-in"
+            ),
+            pytest.param(
+                "    > `a b`",
+                "    > `a b`",
+                id="quote-without-a-fence-keeps-its-indent",
+            ),
+            pytest.param(
+                "      - ```\n  x\n  ```",
+                "- ```\n  x\n  ```",
+                id="item-with-a-fence-six-spaces-in",
+            ),
+            pytest.param("    text", "    text", id="text-keeps-its-indent"),
+            pytest.param(
+                "    ```a``b```", "    ```a``b```", id="code-span-keeps-its-indent"
+            ),
+        ],
+    )
+    def test_normalizes(self, text: str, expected: str) -> None:
+        """Give a block opener at most three spaces past its container."""
+        assert normalize_block_spacing(text) == expected
+
+
 class TestListMarkersStayLinear:
     """Read a line of many list markers in time linear in its length."""
 

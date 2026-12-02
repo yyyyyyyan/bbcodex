@@ -56,6 +56,14 @@ _ASCII_PUNCTUATION = frozenset("!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~")
 _PROTECT_SPLIT_RE = re.compile(f"([{PROTECT_OPEN}{PROTECT_CLOSE}])")
 _TEXT_SPAN_RE = re.compile(f"{TEXT_OPEN}([^{SPAN_MARKS}\n]*){TEXT_CLOSE}")
 _VERBATIM_SPAN_RE = re.compile(f"{VERBATIM_OPEN}([^{SPAN_MARKS}\n]*){VERBATIM_CLOSE}")
+_MARKED_SPACES_ONLY_RE = re.compile(f"{TEXT_OPEN}[ \t]*{TEXT_CLOSE}")
+_RAW_START_RE = re.compile(f"[ \t>]*{VERBATIM_OPEN}")
+_SPAN_SPLIT_RE = re.compile(
+    f"([{TEXT_OPEN}{VERBATIM_OPEN}][^{SPAN_MARKS}\n]*[{TEXT_CLOSE}{VERBATIM_CLOSE}])"
+)
+_SPAN_PIECE_RE = re.compile(
+    f"[{TEXT_OPEN}{VERBATIM_OPEN}][^{SPAN_MARKS}\n]*[{TEXT_CLOSE}{VERBATIM_CLOSE}]|[^{SPAN_MARKS}]+"
+)
 _ANY_SPAN_RE = re.compile(
     f"[{TEXT_OPEN}{VERBATIM_OPEN}]([^{SPAN_MARKS}\n]*)[{TEXT_CLOSE}{VERBATIM_CLOSE}]"
 )
@@ -729,6 +737,452 @@ def is_blank_line(line: str) -> bool:
     A list marker is not blank: it starts an item.
     """
     return not line[next(_QUOTE_PREFIX_RE.finditer(line)).end() :].strip()
+
+
+_QUOTE_START_RE = re.compile(r"[ ]{0,3}>[ ]?")
+_ITEM_MARKER_RE = re.compile(
+    r"(?P<lead>[ ]{0,3})(?P<marker>[-*+]|[0-9]{1,9}[.)])(?P<gap>[ ]+)"
+)
+_FENCE_LINE_RE = re.compile(r"[ ]{0,3}(?P<fence>`{3,}|~{3,})(?P<info>[^\n]*)")
+_THEMATIC_BREAK_RE = re.compile(
+    r"[ ]{0,3}(?:(?:-[ ]*){3,}|(?:\*[ ]*){3,}|(?:_[ ]*){3,})$"
+)
+_HEADING_RE = re.compile(r"[ ]{0,3}#{1,6}(?:[ \t]|$)")
+_HTML_START_RE = re.compile(r"[ ]{0,3}<[A-Za-z/!?]")
+_HTML_ENDS = (
+    (
+        re.compile(
+            r"[ ]{0,3}<(?:script|pre|style|textarea)(?=[ \t>]|$)", re.IGNORECASE
+        ),
+        ("</script>", "</pre>", "</style>", "</textarea>"),
+    ),
+    (re.compile(r"[ ]{0,3}<!--"), ("-->",)),
+    (re.compile(r"[ ]{0,3}<\?"), ("?>",)),
+    (re.compile(r"[ ]{0,3}<!\[CDATA\["), ("]]>",)),
+    (re.compile(r"[ ]{0,3}<![A-Za-z]"), (">",)),
+)
+_INDENTED_CODE_RE = re.compile(r"[ ]{4}")
+_FENCE_RUN_ANY_RE = re.compile(r"`{3,}|~{3,}")
+_BACKTICK_RUN_RE = re.compile(r"`+")
+_LEADING_MARKED_SPACES_RE = re.compile(f"(?:[ >]|{TEXT_OPEN}[ \\t]*{TEXT_CLOSE})+")
+_LEADING_BLOCK_SPACE_RE = re.compile(r"[ >]*")
+_MAX_BLOCK_INDENT_STRICT = 3
+_MAX_ITEM_GAP = 4
+_INTERRUPTING_MARKERS = frozenset(("-", "*", "+", "1.", "1)"))
+
+
+def guard_raw_content(lines: list[str]) -> list[str]:
+    """Keep raw content as written only where a code block or a code span holds it.
+
+    The raw content of a code tag is not escaped: it is safe only inside a
+    code fence that really opens, or a code span that really closes. Each
+    fence is checked as CommonMark reads it: inside the quotes and list
+    items open around it, in their order, at most three ASCII spaces in,
+    then the fence, with nothing else before it on the line, such as a tab,
+    a no-break space, a heading marker or text. Raw content anywhere else
+    is marked as text, so it is escaped, and the fences of such a block are
+    escaped too, so neither opens a block that swallows what follows. So
+    whatever puts a block where Markdown can't read it, its raw content
+    never renders as Markdown or HTML.
+
+    :param lines: The lines of a render, with their text and raw content
+        marked.
+    :returns: The lines, with each unprotected stretch of raw content marked
+        as text, and a blank line wherever a block opens right under a line
+        that may open an HTML block that a blank line ends.
+    """
+    guard = _RawGuard()
+    out: list[str] = []
+    for index, line in enumerate(lines):
+        following = lines[index + 1] if index + 1 < len(lines) else ""
+        out.extend(guard.line(line, following))
+    return out
+
+
+class _RawGuard:
+    """Follow the containers and code fences of a render, a line at a time.
+
+    The containers are the open quotes and list items, outermost first: a
+    quote is ``None``, and a list item is the width of its marker and the
+    spaces after it, which each line inside it starts with.
+    """
+
+    __slots__ = ("containers", "degraded", "fence", "html", "html_ends", "paragraph")
+
+    def __init__(self) -> None:
+        self.containers: list[int | None] = []
+        self.fence: tuple[str, int] | None = None
+        self.degraded: tuple[str, int] | None = None
+        self.html = False
+        self.html_ends: tuple[str, ...] = ()
+        self.paragraph = False
+
+    def line(self, line: str, following: str) -> list[str]:
+        """Return a line with its unprotected raw content marked as text.
+
+        A blank line comes before it when it opens a block right under an
+        HTML block that a blank line ends, so the HTML block ends there.
+
+        Spaces that the input wrote at the start of the line are kept when a
+        fence there opens with them. When it opens only without them, enough
+        are kept to line it up with the line after it, as far as it still
+        opens: they mean nothing to a block that starts there.
+        """
+        cleaned = _unmark_leading_spaces(line)
+        if self.fence is None and not self._would_open(cleaned):
+            dropped = _drop_leading_marked_spaces(line)
+            if dropped != cleaned and self._would_open(dropped):
+                cleaned = self._fit(dropped, len(cleaned) - len(dropped), following)
+        matched, position = self._match(cleaned)
+        if self.fence is not None:
+            if matched == len(self.containers):
+                self._close_fence(cleaned, position)
+                return [line]
+            self.fence = None
+        return self._outside(line, cleaned, matched, position, following)
+
+    def _match(self, text: str) -> tuple[int, int]:
+        """Match a line against the open containers, in order.
+
+        :param text: The line, with the input's leading spaces settled.
+        :returns: How many containers the line continues, and where its
+            content starts after them.
+        """
+        position = 0
+        matched = 0
+        for container in self.containers:
+            if container is None:
+                quote = _QUOTE_START_RE.match(text, position)
+                if quote is None:
+                    break
+                position = quote.end()
+            elif not _is_blank_text(text[position:]):
+                if not text.startswith(" " * container, position):
+                    break
+                position += container
+            matched += 1
+        return matched, position
+
+    def _starts(
+        self, text: str, position: int, *, interrupts: bool
+    ) -> tuple[list[int | None], int]:
+        """Read the quotes and list items that a line opens, in order.
+
+        A list item counts only if it has content. While it would end a
+        paragraph, only a bullet or the number 1 starts one, as in
+        CommonMark; a later number of a list that is already open is not
+        held back.
+
+        :param text: The line, with the input's leading spaces settled.
+        :param position: Where the line's open containers end.
+        :param interrupts: Whether a list item there would end a paragraph.
+        :returns: The new containers, and where the line's content starts.
+        """
+        opened: list[int | None] = []
+        while _THEMATIC_BREAK_RE.match(text, position) is None:
+            quote = _QUOTE_START_RE.match(text, position)
+            if quote is not None:
+                opened.append(None)
+                position = quote.end()
+                continue
+            item = _ITEM_MARKER_RE.match(text, position)
+            if item is None or _is_blank_text(text[item.end() :]):
+                break
+            if (
+                interrupts
+                and not opened
+                and item["marker"] not in _INTERRUPTING_MARKERS
+            ):
+                break
+            end = item.end()
+            if len(item["gap"]) > _MAX_ITEM_GAP:
+                end = item.start("gap") + 1
+            opened.append(end - position)
+            position = end
+        return opened, position
+
+    def _opener(
+        self, text: str, matched: int, position: int
+    ) -> tuple[list[int | None], int, re.Match[str] | None]:
+        """Read the containers a line opens, and the fence after them, if any."""
+        interrupts = self.paragraph and matched == len(self.containers)
+        opened, start = self._starts(text, position, interrupts=interrupts)
+        fence = _FENCE_LINE_RE.fullmatch(text, start)
+        if fence is not None and (
+            (self.html and bool(self.html_ends))
+            or (fence["fence"][0] == "`" and "`" in strip_markers(fence["info"]))
+        ):
+            fence = None
+        return opened, start, fence
+
+    def _close_fence(self, text: str, position: int) -> None:
+        """Close the open fence if a line inside it is its closing fence."""
+        char, length = self.fence or ("", 0)
+        closer = re.fullmatch(
+            rf"[ ]{{0,{_MAX_BLOCK_INDENT_STRICT}}}{re.escape(char)}{{{length},}}[ \t]*",
+            text[position:],
+        )
+        if closer is not None:
+            self.fence = None
+
+    def _outside(
+        self, line: str, cleaned: str, matched: int, position: int, following: str
+    ) -> list[str]:
+        """Check the fence a line outside fences opens, or guard its raw content."""
+        before, (opened, start, fence) = self._opener_in_html(
+            cleaned, matched, position
+        )
+        content = cleaned[start:]
+        blank = _is_blank_text(content)
+        starts_block = (
+            fence is not None
+            or _HEADING_RE.match(content) is not None
+            or _THEMATIC_BREAK_RE.match(content) is not None
+            or _HTML_START_RE.match(content) is not None
+        )
+        lazy = self.paragraph and not opened and not blank and not starts_block
+        if not lazy:
+            self.containers = [*self.containers[:matched], *opened]
+        self._follow_html(content, blank=blank, starts_block=starts_block)
+        self.paragraph = (
+            not blank
+            and not self.html
+            and (
+                lazy or (not starts_block and _INDENTED_CODE_RE.match(content) is None)
+            )
+        )
+        return [*before, self._guard(line, cleaned, fence, following)]
+
+    def _opener_in_html(
+        self, text: str, matched: int, position: int
+    ) -> tuple[list[str], tuple[list[int | None], int, re.Match[str] | None]]:
+        """Read what a line opens, where an HTML block may be open above it.
+
+        A line inside an HTML block opens no container: a ``>`` there is
+        the block's text, and doesn't make the line blank. An HTML block
+        ends where its containers do. One that a blank line ends gets one
+        before a line that opens a fence or a container, which a blank line
+        would have to end it anyway.
+
+        :param text: The line, with the input's leading spaces settled.
+        :param matched: How many open containers the line continues.
+        :param position: Where those containers end on the line.
+        :returns: The blank line to write before the line, if any, and what
+            the line opens, as ``_opener`` reads it.
+        """
+        if self.html and matched < len(self.containers):
+            self.html = False
+        if self.html and self.html_ends:
+            return [], ([], position, None)
+        opener = self._opener(text, matched, position)
+        if not self.html:
+            return [], opener
+        if opener[2] is None and not opener[0]:
+            return [], ([], position, None)
+        self.html = False
+        return [text[:position].rstrip()], opener
+
+    def _guard(
+        self, line: str, cleaned: str, fence: re.Match[str] | None, following: str
+    ) -> str:
+        """Keep the fence that a line opens, or guard the line's raw content."""
+        if self.degraded is not None and _closes_degraded(line, self.degraded):
+            self.degraded = None
+            return _mark_fence_run(line)
+        if fence is not None:
+            self.fence = (fence["fence"][0], len(fence["fence"]))
+            self.degraded = None
+            return cleaned
+        raw_next = _starts_raw(following)
+        if VERBATIM_OPEN not in line and not raw_next:
+            return line
+        if raw_next:
+            run = _first_template_fence_run(line)
+            if run is not None:
+                self.degraded = (run[0], len(run))
+                return _unprotected_as_text(_mark_fence_run(line))
+        return _unprotected_as_text(line)
+
+    def _follow_html(self, content: str, *, blank: bool, starts_block: bool) -> None:
+        """Follow the HTML blocks that a line may open or close.
+
+        Any line that starts with a tag may open one, as fences can't open
+        inside it. Most end at a blank line; a few end where their end
+        marker is, on the same line or a later one.
+        """
+        plain = strip_markers(content).lower()
+        if self.html:
+            ends = self.html_ends
+            if (blank and not ends) or any(end in plain for end in ends):
+                self.html = False
+            return
+        if not starts_block or _HTML_START_RE.match(content) is None:
+            return
+        self.html = True
+        self.html_ends = ()
+        for start, ends in _HTML_ENDS:
+            opener = start.match(content)
+            if opener is not None:
+                rest = strip_markers(content[opener.end() :]).lower()
+                self.html = not any(end in rest for end in ends)
+                self.html_ends = ends
+                return
+
+    def _would_open(self, cleaned: str) -> bool:
+        """Tell whether a line outside fences opens one, without moving on."""
+        matched, position = self._match(cleaned)
+        return self._opener(cleaned, matched, position)[2] is not None
+
+    def _fit(self, dropped: str, spaces: int, following: str) -> str:
+        """Give a line that opens a fence back spaces, up to the next line's indent."""
+        at = next(_LEADING_BLOCK_SPACE_RE.finditer(dropped)).end()
+        below = next(_LEADING_BLOCK_SPACE_RE.finditer(following)).end()
+        for extra in range(min(spaces, _MAX_BLOCK_INDENT_STRICT, below - at), 0, -1):
+            fitted = f"{dropped[:at]}{' ' * extra}{dropped[at:]}"
+            if self._would_open(fitted):
+                return fitted
+        return dropped
+
+
+def _is_blank_text(text: str) -> bool:
+    """Tell whether the rest of a marked line holds nothing but whitespace."""
+    return not strip_markers(text).strip()
+
+
+def _unmark_leading_spaces(line: str) -> str:
+    """Drop the text marks around the spaces that start a line, keeping the spaces."""
+    if TEXT_OPEN not in line:
+        return line
+    prefix = _LEADING_MARKED_SPACES_RE.match(line)
+    if prefix is None:
+        return line
+    head = _MARKED_SPACES_ONLY_RE.sub(
+        lambda m: strip_markers(m.group()), prefix.group()
+    )
+    return head + line[prefix.end() :]
+
+
+def _drop_leading_marked_spaces(line: str) -> str:
+    """Drop the text marks around the spaces that start a line, and those spaces.
+
+    Spaces that the input wrote at the start of a line mean nothing to a
+    block that starts there, and their marks would hide the block.
+    """
+    if TEXT_OPEN not in line:
+        return line
+    prefix = _LEADING_MARKED_SPACES_RE.match(line)
+    if prefix is None:
+        return line
+    head = _MARKED_SPACES_ONLY_RE.sub("", prefix.group())
+    return head + line[prefix.end() :]
+
+
+def _starts_raw(line: str) -> bool:
+    """Tell whether a line starts with raw content, as a code block's lines do."""
+    return _RAW_START_RE.match(line) is not None
+
+
+def _first_template_fence_run(line: str) -> str | None:
+    """Return the first run of three backticks or tildes that a template wrote."""
+    for piece in _SPAN_SPLIT_RE.split(line):
+        if piece and piece[0] not in SPAN_MARKS:
+            run = _FENCE_RUN_ANY_RE.search(piece)
+            if run is not None:
+                return run.group()
+    return None
+
+
+def _mark_fence_run(line: str) -> str:
+    """Mark the first fence run that a template wrote as text, so it is escaped."""
+    pieces = _SPAN_SPLIT_RE.split(line)
+    for index, piece in enumerate(pieces):
+        if piece and piece[0] not in SPAN_MARKS:
+            run = _FENCE_RUN_ANY_RE.search(piece)
+            if run is not None:
+                pieces[index] = (
+                    f"{piece[: run.start()]}{TEXT_OPEN}{run.group()}{TEXT_CLOSE}"
+                    f"{piece[run.end() :]}"
+                )
+                break
+    return "".join(pieces)
+
+
+def _closes_degraded(line: str, fence: tuple[str, int]) -> bool:
+    """Tell whether a line is the closing fence of a block that was degraded."""
+    plain = strip_markers(line).strip(" \t>")
+    char, length = fence
+    return len(plain) >= length and plain == char * len(plain)
+
+
+def _unprotected_as_text(line: str) -> str:
+    """Mark as text each stretch of raw content that no code span on the line holds.
+
+    Raw content marked as text loses its backticks, which are escaped, and
+    a backtick run that took part in pairing the spans would then pair them
+    differently. So when a stretch with a backtick is marked, every stretch
+    of raw content on the line is marked, as no pairing can be trusted.
+    """
+    if VERBATIM_OPEN not in line:
+        return line
+    spans = list(_VERBATIM_SPAN_RE.finditer(line))
+    covered = _code_span_ranges(line)
+    inside: list[bool] = []
+    index = 0
+    for span in spans:
+        while index < len(covered) and covered[index][1] < span.end():
+            index += 1
+        inside.append(
+            index < len(covered)
+            and covered[index][0] <= span.start()
+            and span.end() <= covered[index][1]
+        )
+    if any(
+        "`" in span.group(1)
+        for span, kept in zip(spans, inside, strict=True)
+        if not kept
+    ):
+        inside = [False] * len(spans)
+    out: list[str] = []
+    cursor = 0
+    for span, kept in zip(spans, inside, strict=True):
+        out.append(line[cursor : span.start()])
+        out.append(span.group() if kept else f"{TEXT_OPEN}{span.group(1)}{TEXT_CLOSE}")
+        cursor = span.end()
+    out.append(line[cursor:])
+    return "".join(out)
+
+
+def _code_span_ranges(line: str) -> list[tuple[int, int]]:
+    """Find the code spans of a marked line, as positions in the line.
+
+    Backticks of the input's text are escaped, so only those that a
+    template or raw content wrote make runs. A run opens a span that the
+    next run of the same length closes; a run that nothing closes is text.
+    """
+    runs: list[tuple[int, int]] = []
+    for piece in _SPAN_PIECE_RE.finditer(line):
+        if piece.group().startswith(TEXT_OPEN):
+            continue
+        runs.extend(
+            (piece.start() + m.start(), piece.start() + m.end())
+            for m in _BACKTICK_RUN_RE.finditer(piece.group())
+        )
+    following: list[int | None] = [None] * len(runs)
+    last: dict[int, int] = {}
+    for index in range(len(runs) - 1, -1, -1):
+        width = runs[index][1] - runs[index][0]
+        following[index] = last.get(width)
+        last[width] = index
+    ranges: list[tuple[int, int]] = []
+    index = 0
+    while index < len(runs):
+        closer = following[index]
+        if closer is None:
+            index += 1
+            continue
+        ranges.append((runs[index][1], runs[closer][0]))
+        index = closer + 1
+    return ranges
 
 
 def _prefix_end(line: str) -> int:

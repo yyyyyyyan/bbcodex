@@ -20,6 +20,7 @@ _LIST_MARKER_RE = re.compile(LIST_MARKER_PATTERN)
 _BLOCKQUOTE_RE = re.compile(r"^>( |$)")
 _QUOTE_LINE_RE = re.compile(rf"^(?P<lead>(?:(?>{LIST_MARKER_PATTERN}))*+[ ]*+)>(?: |$)")
 """A line of a block quote, after the indentation and list markers it starts with."""
+_QUOTE_MARKERS_RE = re.compile(rf"(?:(?>{LIST_MARKER_PATTERN}))*+(?:[ ]*+>[ ]?)+")
 _LIST_ITEM_RE = re.compile(r"^(?:- |\d+\. )")
 _CALLOUT_RE = re.compile(r"\[![A-Za-z]+\]")
 """The type that starts a GitHub alert or an Obsidian callout, on its first line."""
@@ -668,6 +669,38 @@ def _process_line(
     return 0, "", 0
 
 
+def _outdent_block_opener(line: str, columns: list[int]) -> str:
+    """Cut the spaces that would turn a code fence or a quote into indented code.
+
+    A block may start at most three spaces right of the content of the list
+    item around it, or of the line start outside a list. With four, a code
+    fence, or a quote or list item that opens with one, is indented code,
+    or text of the paragraph above, and the code under it is read as
+    Markdown. However the spaces got there, from the input, a template or
+    the indent of a container, such a line gets the item's indent instead.
+    Escaped text never starts with a fence or ``>``, so only a block that a
+    template wrote is moved.
+
+    :param line: A line outside a code fence.
+    :param columns: The content columns of the open list items, as
+        ``_track_list_items`` keeps them before the line.
+    :returns: The line, with no more than three spaces before its block.
+    """
+    spaces = len(line) - len(line.lstrip(" "))
+    if spaces <= _MAX_FENCE_INDENT:
+        return line
+    rest = line[spaces:]
+    quote = _QUOTE_MARKERS_RE.match(rest)
+    inner = rest[quote.end() :] if quote is not None else rest
+    fence = _FENCE_OPENER_RE.match(inner)
+    if fence is None or _is_code_span(fence, inner):
+        return line
+    parent = max((column for column in columns if column <= spaces), default=0)
+    if spaces - parent <= _MAX_FENCE_INDENT:
+        return line
+    return " " * parent + rest
+
+
 def _match_quote(line: str) -> re.Match[str] | None:
     """Match the start of a block quote line, ignoring the spaces that end it.
 
@@ -766,6 +799,7 @@ def _space_blocks(lines: list[str], *, flavor: _Flavor, depth: int) -> list[str]
     :param depth: How many quotes hold the lines.
     :returns: The spaced lines.
     """
+    lines = list(lines)
     result: list[str] = []
     fence_marker = ""
     fence_indent = 0
@@ -791,7 +825,9 @@ def _space_blocks(lines: list[str], *, flavor: _Flavor, depth: int) -> list[str]
                     blank_count = _append_blank(result, blank_count)
             continue
 
-        row = line.rstrip()
+        row = _outdent_block_opener(line.rstrip(), columns)
+        if len(row) != len(line.rstrip()):
+            lines[index - 1] = row
         quote = _match_quote(row)
         if flavor.guard_text and not (quote and depth < MAX_NESTING_DEPTH):
             row = _guard_line(row)
@@ -840,7 +876,9 @@ def normalize_block_spacing(
     consecutive blockquote lines are kept together, and the lines inside a
     block quote are spaced out by the same rules. Strip trailing
     whitespace from lines outside fenced code blocks. Collapse runs of
-    multiple consecutive blank lines to one. With ``autolinks`` and
+    multiple consecutive blank lines to one. Give a code fence or a quote
+    at most three spaces past the list item around it, so it never becomes
+    indented code that leaves the code under it as Markdown. With ``autolinks`` and
     ``escaped``, keep escapes out of the bare URLs that GFM links, with
     ``guard_bare_urls``, on every line outside a code block or an HTML
     block. With ``autolinks`` alone, only a bare URL that a backslash break

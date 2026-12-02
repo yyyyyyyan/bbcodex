@@ -504,7 +504,15 @@ _OPENERS = (
     "[note]",
     "x ",
     " ",
+    "  ",
+    "    ",
+    "\t",
+    " \t",
+    "\u00a0\u00a0",
+    "[h2]",
+    "[heading=2]",
     "[indent]",
+    "[INDENT=2]",
 )
 _RAW_FORMS = (
     "[code]{p}[/code]",
@@ -537,6 +545,19 @@ _CLOSERS = (
 )
 _NESTING_STRIDE = 53
 """Every how many nestings of two openers, a raw form and a closer to convert."""
+_CONTAINERS = (
+    ("[list][*]", "[/list]"),
+    ("[list=1][*]", "[/list]"),
+    ("[list=1][*]a[*]", "[/list]"),
+    ("[quote]", "[/quote]"),
+    ("[indent]", "[/indent]"),
+)
+_CODE_BLOCKS = (
+    "[code]a[/code]",
+    "[code]a\nb[/code]",
+    "[pre]a[/pre]",
+    "[pre]a\nb[/pre]",
+)
 
 
 def _raw_blocks(profile: str) -> str:
@@ -610,6 +631,18 @@ class TestRawContentStaysCode:
                 id="list-item-fence-under-an-indent",
             ),
             pytest.param(
+                "xenforo",
+                f"  [INDENT=2][pre]{_SCRIPT}[/pre]",
+                f"  ```\n  {_SCRIPT}\n  ```",
+                id="input-spaces-and-an-indent-before-a-fence",
+            ),
+            pytest.param(
+                "common",
+                f"[url=https://e.com] \t[pre]{_SCRIPT}[/pre][/url]",
+                "[ \t\\`\\`\\`\\\n   x&lt;script>alert(1)&lt;/script>\\\n   ](https://e.com)",
+                id="fence-after-a-tab-in-link-text",
+            ),
+            pytest.param(
                 "ggn",
                 f"[s] [pre]{_SCRIPT}[/pre]",
                 f"```\n {_SCRIPT}\n ```",
@@ -662,6 +695,28 @@ class TestRawContentStaysCode:
         live = [t[:40] for t in texts if "<script" in renderer.render(bb.convert(t))]
         assert live == []
 
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_no_live_html_under_indents(self, preset: str) -> None:
+        """Render no live HTML when spaces and indent tags push a block right.
+
+        Every mix of the input's own leading spaces, an indent tag (one or two
+        levels) and an opener, around each raw form, under ``xenforo``, which
+        has the indent tags.
+        """
+        bb = BBCode("xenforo", preset)
+        renderer = MarkdownIt("commonmark")
+        texts = [
+            f"{lead}{indent}{opener}{raw.format(p=_PAYLOADS[0])}"
+            for lead in ("", "  ", "\t", " \t", "\u00a0\u00a0")
+            for indent in ("[indent]", "[INDENT=2]", "[indent][indent]")
+            for opener in _OPENERS
+            for raw in _RAW_FORMS
+        ]
+        live = [
+            t for t in texts if _LIVE_HTML_RE.search(renderer.render(bb.convert(t)))
+        ]
+        assert live == []
+
     def test_no_live_html_in_any_nesting(self) -> None:
         """Render no live HTML from raw content or text, however tags nest.
 
@@ -686,6 +741,31 @@ class TestRawContentStaysCode:
             if _LIVE_HTML_RE.search(renderer.render(next(converters).convert(text))):
                 live.append(text)
         assert live == []
+
+    @pytest.mark.parametrize("preset", ["commonmark", "gfm"])
+    def test_well_nested_code_stays_a_block(self, preset: str) -> None:
+        """Render a code block as one, however well-nested containers hold it.
+
+        Every nesting of one to three containers (a bulleted list, a numbered
+        list at its first item or a later one, a quote and an indent) around
+        a code block of one or two lines, under ``xenforo``, which has the
+        indent tag. The indent tag writes its spaces as inline text, so a
+        block it holds is a code span instead.
+        """
+        bb = BBCode("xenforo", preset)
+        renderer = MarkdownIt("commonmark")
+        lost = []
+        for depth in range(1, 4):
+            for nesting in itertools.product(_CONTAINERS, repeat=depth):
+                for code in _CODE_BLOCKS:
+                    text = code
+                    for opener, closer in reversed(nesting):
+                        text = f"{opener}{text}{closer}"
+                    html = renderer.render(bb.convert(text))
+                    shape = "<code>" if "[indent]" in text else "<pre>"
+                    if shape not in html:
+                        lost.append(text)
+        assert lost == []
 
 
 class TestSubclass:
