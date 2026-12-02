@@ -119,8 +119,10 @@ class _ResolvedConfig:
     :param self_closing_tags: Names of the self-closing tags.
     :param raw_tags: Names of the tags whose content is not parsed as BBCode.
     :param ends: Where a tag that its own closing tag doesn't end stops:
-        the ``single_line`` tags at a blank line, and the tags that set
-        ``reopen = False`` at the misnest that ends them.
+        the ``single_line`` tags at a blank line, the tags that set
+        ``reopen = False`` at the misnest that ends them, and a raw tag at
+        the closing tag of a tag around it when the profile sets
+        ``raw_ends_at_parent``.
     :param known_tags: The names of the tags that structure the text, or
         ``None`` if every tag does. Set only when ``unknown_tags`` is
         ``passthrough``, where any other tag is text, written as it is. A
@@ -152,7 +154,8 @@ class _ResolvedConfig:
             tags=tags,
             self_closing_tags={name for name, tag in defs if tag.self_closing},
             raw_tags={name for name, tag in defs if tag.raw},
-            ends=TagEnds(
+            ends=dataclasses.replace(
+                self.ends,
                 paragraph=frozenset(name for name, tag in defs if tag.single_line),
                 no_reopen=frozenset(name for name, tag in defs if not tag.reopen),
             ),
@@ -338,6 +341,7 @@ class BBCode:
                 if html_entities is None
                 else html_entities
             ),
+            ends=TagEnds(raw_ends_at_parent=resolved_profile.raw_ends_at_parent),
         )
         self._config = config.with_tags(
             _bind_roles(
@@ -420,6 +424,8 @@ class BBCode:
             protect_output=protect_output,
             written=written,
             html_entities=html_entities,
+            ends=self._config.ends,
+            known_tags=self._config.known_tags,
         )
         if len(text) > limit:
             raise OutputTooLargeError(limit)
@@ -530,6 +536,8 @@ class BBCode:
             self._config.tags,
             self._config.raw_tags,
             self._config.self_closing_tags,
+            ends=self._config.ends,
+            known_tags=self._config.known_tags,
         )
 
     @property

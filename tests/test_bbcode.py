@@ -2365,7 +2365,7 @@ _FIX_CASES = [
     pytest.param(
         "gazelle",
         "[headline=1][code]x[/headline] tail [b]t",
-        "[headline=1][code]x[/headline] tail [b]t",
+        "[headline=1][code]x[/headline] tail [b]t[/b]",
         id="raw-tag-opens-inside-a-headline",
     ),
 ]

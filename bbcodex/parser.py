@@ -13,7 +13,7 @@ from bisect import bisect_left, bisect_right
 from collections import Counter, deque
 from dataclasses import dataclass, field, replace
 from enum import auto, Enum, Flag
-from typing import Literal, TYPE_CHECKING
+from typing import Literal, NamedTuple, TYPE_CHECKING
 
 from bbcodex.ast import Node, TagNode, TextNode
 
@@ -481,11 +481,16 @@ class TagEnds:
         a link, whose target would spread to text that was never in it. The
         late closing tag of such a tag is dropped. Containers, items and raw
         tags aren't opened again either.
+    :param raw_ends_at_parent: Whether the content of a raw tag also ends at
+        the closing tag of a tag open around it, when that comes before its
+        own closing tag, as on a platform that parses the content of each
+        tag on its own. The raw tag is then unclosed.
     """
 
     paragraph: frozenset[str] = frozenset()
     regex_spans: tuple[tuple[int, int], ...] = ()
     no_reopen: frozenset[str] = frozenset()
+    raw_ends_at_parent: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -826,6 +831,9 @@ class _TagState:
     :param items: How each item tag ends, as for the parser.
     :param no_reopen: The tags that the parser never opens again, as for
         the parser. Containers aren't opened again either.
+    :param raw_ends_at_parent: Whether the content of a raw tag ends at the
+        closing tag of a tag open around it even when its own closing tag
+        comes later (see ``TagEnds``).
     """
 
     __slots__ = (
@@ -835,6 +843,7 @@ class _TagState:
         "_reopens",
         "_unknown",
         "known_tags",
+        "raw_ends_at_parent",
         "raw_tags",
         "reopen_budget",
         "self_closing_tags",
@@ -848,10 +857,13 @@ class _TagState:
         known_tags: set[str] | None,
         items: Mapping[str, ItemRule] | None = None,
         no_reopen: frozenset[str] = frozenset(),
+        *,
+        raw_ends_at_parent: bool = False,
     ) -> None:
         self._open = _NameStack(items)
         self._no_reopen = no_reopen | self._open.scopes.containers
         self._reopens = reopen_budget > 0
+        self.raw_ends_at_parent = raw_ends_at_parent
         self._unknown: Counter[str] = Counter()
         self._missing_close: dict[str, int] = {}
         self.reopen_budget = reopen_budget
@@ -872,12 +884,27 @@ class _TagState:
     def ends_raw(self, name: str) -> bool:
         """Tell whether a closing tag ``name`` ends the content of an unclosed raw tag.
 
-        It does when it closes a tag open around the raw tag, and not when
-        a tag that stays closed takes it.
+        It does when a tag of that name is open around the raw tag. A tag
+        that stays closed and takes the closing tag keeps it from ending the
+        content, unless ``raw_ends_at_parent`` is set: then the content ends
+        there whatever takes the closing tag, so that ``fix``, which closes
+        that tag where it ended, gives text that parses the same.
         """
-        return name in self and not self._open.ended.waits(
-            name, self._open.innermost(name)
-        )
+        if name not in self:
+            return False
+        return self.raw_ends_at_parent or not self._taken_by_ended(name)
+
+    def closes_open_tag(self, name: str) -> bool:
+        """Tell whether the parser's closing tag ``name`` closes a tag that is open.
+
+        It doesn't when the tag is unknown, so that its closing tag stays
+        text, or when a tag that stays closed takes it.
+        """
+        return self.encloses(name) and not self._taken_by_ended(name)
+
+    def _taken_by_ended(self, name: str) -> bool:
+        """Tell whether a tag that stays closed takes a closing tag ``name`` now."""
+        return self._open.ended.waits(name, self._open.innermost(name))
 
     def note_unknown(self, name: str, *, closing: bool) -> None:
         """Record an unknown tag, which stays text but still ends a raw tag.
@@ -941,6 +968,39 @@ def _find_raw_close(text: str, name: str, start: int) -> int:
     return m.start() if m is not None else -1
 
 
+def _find_parent_close(
+    text: str, start: int, state: _TagState
+) -> tuple[int, str | None]:
+    """Find the first closing tag that ends a tag open around a raw tag.
+
+    Return where it starts and its name, or the end of the text and ``None``.
+    """
+    for m in _CLOSE_RE.finditer(text, start):
+        closer = str(m.group("name")).lower()
+        if state.ends_raw(closer):
+            return m.start(), closer
+    return len(text), None
+
+
+def _find_raw_end(
+    text: str, name: str, start: int, state: _TagState
+) -> tuple[int, int, str | None]:
+    """Find the first closing tag of a raw tag or of a tag open around it.
+
+    Return the position of the raw tag's own closing tag, or ``-1`` when
+    another tag's comes first or there is none, and then where the content
+    ends and the name of the closing tag that ends it, as
+    ``_find_parent_close`` does.
+    """
+    for m in _CLOSE_RE.finditer(text, start):
+        closer = str(m.group("name")).lower()
+        if closer == name:
+            return m.start(), m.start(), None
+        if state.ends_raw(closer):
+            return -1, m.start(), closer
+    return -1, len(text), None
+
+
 def _emit_raw_content(
     tokens: list[Token],
     text: str,
@@ -955,22 +1015,24 @@ def _emit_raw_content(
     of the first tag that is open around it, or to the end of the text, as
     an unclosed Markdown code fence ends where its enclosing block quote
     ends. When that tag is unknown, so that its closing tag stays text, an
-    END token ends the raw tag instead.
+    END token ends the raw tag instead, as it does when a tag that stays
+    closed takes the closing tag. With ``state.raw_ends_at_parent``,
+    the closing tag of a tag open around it ends the content even when the
+    raw tag's own closing tag comes later, and the raw tag is unclosed.
     """
-    close_pos = state.find_raw_close(text, name, content_start)
+    if state.raw_ends_at_parent:
+        close_pos, end, closer = _find_raw_end(text, name, content_start, state)
+    else:
+        close_pos = state.find_raw_close(text, name, content_start)
+        end, closer = len(text), None
+        if close_pos == -1:
+            end, closer = _find_parent_close(text, content_start, state)
     if close_pos == -1:
-        end = len(text)
-        closer = None
-        for m in _CLOSE_RE.finditer(text, content_start):
-            if state.ends_raw(m.group("name").lower()):
-                end = m.start()
-                closer = m.group("name").lower()
-                break
         if content_start < end:
             tokens.append(
                 Token(TokenKind.LITERAL, text[content_start:end], None, content_start)
             )
-        if closer is not None and not state.encloses(closer):
+        if closer is not None and not state.closes_open_tag(closer):
             tokens.append(Token(TokenKind.END, name, None, end))
         return end
     raw_content = text[content_start:close_pos]
@@ -1023,6 +1085,8 @@ def _tokenize(
     known_tags: set[str] | None = None,
     items: Mapping[str, ItemRule] | None = None,
     no_reopen: frozenset[str] = frozenset(),
+    *,
+    raw_ends_at_parent: bool = False,
 ) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
@@ -1034,7 +1098,8 @@ def _tokenize(
     never raw. A tag that is not in ``known_tags`` is kept as text, and
     ``reopen_budget``, ``items`` and ``no_reopen`` are the parser's, so that
     the tags it opens again count as open here too, and the items it ends
-    do not.
+    do not. With ``raw_ends_at_parent``, the closing tag of a tag open
+    around a raw tag ends its content even before its own closing tag.
     """
     if raw_tags is None:
         raw_tags = set()
@@ -1043,7 +1108,13 @@ def _tokenize(
 
     tokens: list[Token] = []
     state = _TagState(
-        reopen_budget, raw_tags, self_closing_tags, known_tags, items, no_reopen
+        reopen_budget,
+        raw_tags,
+        self_closing_tags,
+        known_tags,
+        items,
+        no_reopen,
+        raw_ends_at_parent=raw_ends_at_parent,
     )
     last_end = 0
     scanner = _TagScanner(text)
@@ -1062,21 +1133,46 @@ def _tokenize(
     return tokens
 
 
-def raw_content_spans(
+class RawContent(NamedTuple):
+    """Locate the content of one raw tag, as ``parse`` keeps it.
+
+    :param start: Where the content starts in the text.
+    :param end: Where the content ends in the text.
+    :param name: The raw tag's name, in lowercase.
+    :param end_kind: What ends the content: ``own`` for the raw tag's own
+        closing tag, ``parent`` for the closing tag of a tag open around
+        it, and ``text`` for the end of the text.
+    """
+
+    start: int
+    end: int
+    name: str
+    end_kind: Literal["own", "parent", "text"]
+
+
+def raw_contents(
     text: str,
     raw_tags: set[str],
     self_closing_tags: set[str] | None = None,
     items: Mapping[str, ItemRule] | None = None,
-) -> list[tuple[int, int]]:
-    """Return the source spans of raw-tag contents, in order.
+    known_tags: set[str] | None = None,
+    ends: TagEnds | None = None,
+) -> list[RawContent]:
+    """Return the content of each raw tag, in order, as ``parse`` finds it.
 
-    The spans are the regions that ``parse`` keeps as literal text: the
-    content of each raw tag, which for a raw tag that is never closed runs
-    to the closing tag of a tag open around it, or to the end of the text.
+    The text is tokenized as ``parse`` tokenizes it with
+    ``Repair.REOPEN``, which ``convert``, ``validate`` and ``fix`` all use,
+    so a raw tag ends where the parser ends it. A raw tag that is never
+    closed runs to the closing tag of a tag open around it, or to the end
+    of the text, and with ``ends.raw_ends_at_parent`` that closing tag ends
+    it even before its own.
 
     The whole text is tokenized only when it must be: when an attribute
-    holds a ``[``, or when a raw tag is never closed. Otherwise each raw
-    tag is found by its name and ended by its closing tag.
+    holds a ``[``, when a raw tag is never closed, or, with
+    ``raw_ends_at_parent``, when a raw content holds a closing tag.
+    Otherwise each raw tag is found by its name and ended by its closing
+    tag. A raw tag with empty content that its own closing tag ends is
+    left out.
 
     :param text: The BBCode source text.
     :param raw_tags: Tag names whose content is not parsed as BBCode. None
@@ -1085,29 +1181,90 @@ def raw_content_spans(
         to ``parse``. They are never open around a raw tag.
     :param items: How each item tag ends, as passed to ``parse``. An item
         that has ended is not open around a raw tag.
-    :returns: ``(start, end)`` offsets of each non-empty raw content.
+    :param known_tags: The tags that structure the text, as passed to
+        ``parse``.
+    :param ends: Where tags end, as passed to ``parse``.
+    :returns: The content of each raw tag.
     """
     names = "|".join(re.escape(name) for name in sorted(raw_tags))
     opener_re = re.compile(rf"\[(?:{names})[\]= ]", re.IGNORECASE)
     if opener_re.search(text) is None:
         return []
     if _BRACKET_IN_ATTR_RE.search(text) is None:
-        spans = _closed_raw_spans(text, opener_re)
-        if spans is not None:
-            return spans
-    tokens = _tokenize(text, raw_tags, self_closing_tags, items=items)
+        contents = _closed_raw_contents(text, opener_re)
+        if contents is not None and not (
+            ends is not None
+            and ends.raw_ends_at_parent
+            and any(_CLOSE_RE.search(text, c.start, c.end) for c in contents)
+        ):
+            return contents
+    tokens = _tokenize_for_parse(
+        text,
+        raw_tags,
+        {tag.lower() for tag in self_closing_tags or ()},
+        len(text) + _REOPEN_ALLOWANCE,
+        known_tags,
+        items,
+        ends,
+    )
+    return _raw_contents_of(tokens, raw_tags)
+
+
+def raw_content_spans(
+    text: str,
+    raw_tags: set[str],
+    self_closing_tags: set[str] | None = None,
+    items: Mapping[str, ItemRule] | None = None,
+    *,
+    ends: TagEnds | None = None,
+) -> list[tuple[int, int]]:
+    """Return the source spans of the non-empty raw-tag contents, in order.
+
+    The spans are the regions that ``parse`` keeps as literal text, as
+    ``raw_contents`` finds them.
+
+    :param text: The BBCode source text.
+    :param raw_tags: Tag names whose content is not parsed as BBCode.
+    :param self_closing_tags: Tag names that have no closing tag.
+    :param items: How each item tag ends, as passed to ``parse``.
+    :param ends: Where tags end, as passed to ``parse``.
+    :returns: ``(start, end)`` offsets of each non-empty raw content.
+    """
     return [
-        (content.position, content.position + len(content.name))
-        for opening, content in itertools.pairwise(tokens)
-        if opening.kind is TokenKind.OPEN
-        and opening.name in raw_tags
-        and content.kind is TokenKind.LITERAL
+        (content.start, content.end)
+        for content in raw_contents(text, raw_tags, self_closing_tags, items, ends=ends)
+        if content.end > content.start
     ]
 
 
-def _closed_raw_spans(
+def _raw_contents_of(tokens: list[Token], raw_tags: set[str]) -> list[RawContent]:
+    """Read the content of each raw tag, and what ends it, from the tokens."""
+    contents: list[RawContent] = []
+    for index, opening in enumerate(tokens):
+        if opening.kind is not TokenKind.OPEN or opening.name not in raw_tags:
+            continue
+        after = tokens[index + 1] if index + 1 < len(tokens) else None
+        if after is not None and after.kind is TokenKind.LITERAL:
+            start, end = after.position, after.position + len(after.name)
+            after = tokens[index + 2] if index + 2 < len(tokens) else None
+        elif after is None:
+            continue
+        else:
+            start = end = after.position
+        if after is None:
+            kind: Literal["own", "parent", "text"] = "text"
+        elif after.kind is TokenKind.CLOSE and after.name == opening.name:
+            kind = "own"
+        else:
+            kind = "parent"
+        if end > start or kind == "parent":
+            contents.append(RawContent(start, end, opening.name, kind))
+    return contents
+
+
+def _closed_raw_contents(
     text: str, opener_re: re.Pattern[str]
-) -> list[tuple[int, int]] | None:
+) -> list[RawContent] | None:
     """Find raw contents from the raw tags alone, or ``None`` if one is never closed.
 
     The result matches the tokenizer's only when no attribute holds a
@@ -1116,7 +1273,7 @@ def _closed_raw_spans(
     ``opener_re`` outside the content of an earlier raw tag.
     """
     scanner = _TagScanner(text)
-    spans: list[tuple[int, int]] = []
+    contents: list[RawContent] = []
     pos = 0
     while (candidate := opener_re.search(text, pos)) is not None:
         tag = scanner.match(candidate.start())
@@ -1128,9 +1285,31 @@ def _closed_raw_spans(
         if close == -1:
             return None
         if close > tag.end:
-            spans.append((tag.end, close))
+            contents.append(RawContent(tag.end, close, name, "own"))
         pos = close + len(name) + _CLOSING_TAG_OVERHEAD
-    return spans
+    return contents
+
+
+def _tokenize_for_parse(
+    text: str,
+    raw_tags: set[str] | None,
+    self_closing_tags: set[str],
+    reopen_budget: int,
+    known_tags: set[str] | None,
+    items: Mapping[str, ItemRule] | None,
+    ends: TagEnds | None,
+) -> list[Token]:
+    """Tokenize the text with the settings that ``parse`` gives the parser."""
+    return _tokenize(
+        text,
+        raw_tags,
+        self_closing_tags,
+        reopen_budget,
+        known_tags,
+        items,
+        frozenset(tag.lower() for tag in ends.no_reopen) if ends else frozenset(),
+        raw_ends_at_parent=ends is not None and ends.raw_ends_at_parent,
+    )
 
 
 def _close_top(
@@ -1628,11 +1807,8 @@ def parse(
     self_closing_tags = {tag.lower() for tag in self_closing_tags or ()}
     reopens = Repair.REOPEN in repair
     reopen_budget = len(text) + _REOPEN_ALLOWANCE if reopens else 0
-    kept_closed = (
-        frozenset(tag.lower() for tag in ends.no_reopen) if ends else frozenset()
-    )
-    tokens = _tokenize(
-        text, raw_tags, self_closing_tags, reopen_budget, known_tags, items, kept_closed
+    tokens = _tokenize_for_parse(
+        text, raw_tags, self_closing_tags, reopen_budget, known_tags, items, ends
     )
     trailing = _split_trailing_whitespace(tokens, raw_tags, self_closing_tags)
 

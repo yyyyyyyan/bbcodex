@@ -38,7 +38,7 @@ def _layer_error(key: str) -> str:
     return (
         f"\u2717 Error: Layer 'bad_layer' contains unsupported top-level keys: "
         f"'{key}'. Layers only support 'description', 'exclude_tags', "
-        "'html_entities', 'layers', 'reopen', 'tags'."
+        "'html_entities', 'layers', 'raw_ends_at_parent', 'reopen', 'tags'."
     )
 
 

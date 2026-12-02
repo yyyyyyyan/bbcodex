@@ -463,6 +463,110 @@ class TestUnclosedRawTag:
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
+    @pytest.mark.parametrize("profile", _GAZELLE_PROFILES)
+    def test_gazelle_ends_it_before_its_own_closing_tag(self, profile: str) -> None:
+        """End the raw content at the parent's closing tag, as Gazelle does.
+
+        ``gazelle/raw_ends_at_parent`` holds the Markdown of such a case.
+        """
+        bb = BBCode(profile=profile)
+        source = "[hide=t][code]a[/hide]\nb\n[code]c[/code]"
+        assert [(issue.tag, issue.message) for issue in bb.validate(source)] == [
+            ("code", "Unclosed tag")
+        ]
+        fixed = bb.fix(source)
+        assert fixed == "[hide=t][code]a[/code][/hide]\nb\n[code]c[/code]"
+        assert bb.validate(fixed) == []
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == bb.convert(source)
+
+    def test_gazelle_raw_tag_after_a_misnest_keeps_its_content(self) -> None:
+        """Keep ``[u]`` closed after a misnest, so its closing tag stays raw content.
+
+        ``gazelle/raw_ends_at_parent`` holds the Markdown of this case.
+        """
+        bb = BBCode(profile="gazelle")
+        source = "[b][u]x[/b] [plain][u]y[/u][/plain]"
+        fixed = bb.fix(source)
+        assert fixed == "[b][u]x[/u][/b] [plain][u]y[/u][/plain]"
+        assert bb.validate(fixed) == []
+
+    @pytest.mark.parametrize(
+        ("profile", "source", "expected"),
+        [
+            pytest.param(
+                "gazelle",
+                "[u][b][u]x[/b][plain]a[/u]\n==Next==\n[/plain][/u]",
+                "[u][b][u]x[/u][/b][plain]a[/plain]\n==Next==\n[/plain][/u]",
+                id="closing-tag-of-a-kept-closed-tag",
+            ),
+            pytest.param(
+                "gazelle",
+                "[headline=1][code]a[/headline] b [code]c[/code]",
+                "[headline=1][code]a[/headline] b [code]c[/code]",
+                id="regex-parent",
+            ),
+            pytest.param(
+                "gazelle",
+                "[headline=1][code][/headline] b [code]c[/code]",
+                "[headline=1][code][/headline] b [code]c[/code]",
+                id="regex-parent-empty-content",
+            ),
+            pytest.param(
+                "xenforo",
+                "[b][i]x[/b][code]y[/i] [heading=1]H[/heading]",
+                "[b][i]x[/i][/b][i][code]y[/code][/i] [heading=1]H[/heading]",
+                id="reopened-parent-then-regex-tag",
+            ),
+            pytest.param(
+                "xenforo",
+                "[heading=1][code]a[/heading] b",
+                "[heading=1][code]a[/heading] b",
+                id="regex-parent-no-own-closing-tag",
+            ),
+            pytest.param(
+                "gazelle",
+                "[img=https://e.com/a.png] [plain][img]https://e.com/b.png[/img][/plain]",
+                "[img=https://e.com/a.png] [plain][img]https://e.com/b.png[/img][/plain]",
+                id="regex-tag-that-looks-open",
+            ),
+        ],
+    )
+    def test_fix_keeps_where_the_parent_ends_it(
+        self, profile: str, source: str, expected: str
+    ) -> None:
+        """Keep the raw content's end where the parser puts it, through ``fix``.
+
+        The regex pre-pass finds the raw content as the parser does, and
+        keeps the boundary when a regex tag rewrites the parent. The
+        ``raw_ends_at_parent`` and ``raw_tag_in_reopened_tag`` golden pairs
+        hold the Markdown of these cases.
+        """
+        bb = BBCode(profile=profile)
+        fixed = bb.fix(source)
+        assert fixed == expected
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == bb.convert(source)
+        assert {issue.message for issue in bb.validate(fixed)} <= _NOT_FIXABLE
+
+    def test_gazelle_validate_sees_a_regex_tag_after_the_parent_ends_it(
+        self,
+    ) -> None:
+        """Report only the raw tag when a heading follows the parent's closing tag."""
+        bb = BBCode(profile="gazelle")
+        source = "[hide][code]a[/hide]\n==Next==\n[code]c[/code]"
+        assert [(issue.tag, issue.message) for issue in bb.validate(source)] == [
+            ("code", "Unclosed tag")
+        ]
+
+    def test_common_keeps_the_raw_tag_open_to_its_own_closing_tag(self) -> None:
+        """Keep a later ``[/code]`` as the end on a phpBB-like platform.
+
+        ``common/raw_tag_past_parent`` holds the Markdown of this case.
+        """
+        bb = BBCode(profile="common")
+        assert bb.validate("[quote][code]x [/quote] y[/code][/quote]") == []
+
     def test_the_closing_tag_of_a_distant_enclosing_tag_ends_it(self) -> None:
         """End the raw content at an enclosing tag, past other tags that closed."""
         bb = BBCode(profile="common")
@@ -509,7 +613,9 @@ class TestUnclosedRawTag:
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize(
+        "profile", [p for p in ALL_PROFILES if p not in _GAZELLE_PROFILES]
+    )
     def test_a_closed_raw_tag_after_the_enclosing_close_still_closes_it(
         self, profile: str
     ) -> None:
@@ -517,7 +623,8 @@ class TestUnclosedRawTag:
 
         Documentation of BBCode inside a code block depends on this, so the
         raw content of ``[quote][code]x[/quote] [code]y[/code]`` runs to the
-        last ``[/code]`` and the quote is never closed.
+        last ``[/code]`` and the quote is never closed. The Gazelle profiles
+        set ``raw_ends_at_parent`` and end it at ``[/quote]`` instead.
         """
         bb = BBCode(profile=profile)
         assert bb.convert("[quote][code]x[/quote] [code]y[/code]") == (

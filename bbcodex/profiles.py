@@ -41,7 +41,7 @@ _TAGS_SECTION = "tags"
 _ROLES_SECTION = "roles"
 _SYNTAX_KEY = "syntax"
 _EXCLUDE_KEY = "exclude_tags"
-_PROFILE_FLAGS = {"reopen": True, "html_entities": False}
+_PROFILE_FLAGS = {"html_entities": False, "raw_ends_at_parent": False, "reopen": True}
 """The flags that a profile or a layer may set, with their defaults."""
 _HARD_BREAK_KEY = "hard_break"
 HARD_BREAKS = ("\\", "  ", "")
@@ -62,12 +62,17 @@ class ResolvedProfile:
     :param html_entities: Whether the profile's text is HTML-escaped once,
         so that ``convert`` decodes its entities (the ``html_entities``
         key).
+    :param raw_ends_at_parent: Whether the content of a raw tag ends at
+        the closing tag of a tag open around it, before its own closing
+        tag (the ``raw_ends_at_parent`` key).
     """
 
     tags: MappingProxyType[str, TagDef]
     unknown_tags: UnknownTagStrategy
     default_preset: str | None = None
     html_entities: bool = False
+
+    raw_ends_at_parent: bool = False
 
 
 @dataclass(slots=True)
@@ -302,6 +307,7 @@ def resolve_profile(
         unknown_tags=unknown_tags,
         default_preset=default_preset,
         html_entities=flags.get("html_entities"),
+        raw_ends_at_parent=flags.get("raw_ends_at_parent"),
     )
 
 

@@ -15,7 +15,7 @@ from bbcodex import BBCode
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN, TEXT_CLOSE, TEXT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
-from bbcodex.parser import ItemRule, parse
+from bbcodex.parser import ItemRule, parse, TagEnds
 from bbcodex.profiles import load_profile
 from bbcodex.transform import (
     _literal_head,
@@ -1011,11 +1011,45 @@ class TestMaskRegexTags:
         assert saved == ["[*] a ==H==\n"]
         assert masked.endswith("[b]x")
 
-    def test_a_stretch_that_opens_an_unclosed_raw_tag_runs_to_the_end(self) -> None:
+    def test_a_stretch_that_opens_a_raw_tag_open_to_the_end_runs_to_the_end(
+        self,
+    ) -> None:
         """Hide the rest of the text, which the raw content runs on into."""
+        tags = {"star": TagDef(pattern=r"\[\*\]\[code\]", replace="")}
+        _, saved, _ = mask_regex_tags("a [*][code]x [b]t", tags, {"code"}, set())
+        assert saved == ["[*][code]x [b]t"]
+
+    def test_a_stretch_whose_raw_tag_a_parent_ends_keeps_its_end(self) -> None:
+        """Stop at the stretch's end, since the rewrite closes the raw tag there."""
         text = "a [list][*][code]x[/list] tail [b]t"
         _, saved, _ = mask_regex_tags(text, _MASK_TAGS, {"code"}, set())
-        assert saved == ["[list][*][code]x[/list] tail [b]t"]
+        assert saved == ["[list][*][code]x[/list]"]
+
+    def test_rewrite_keeps_the_end_of_a_raw_tag_that_its_parent_ends(
+        self,
+    ) -> None:
+        """Write the raw tag's closing tag back where the regex tag's one was."""
+        tags = {
+            "h": TagDef(pattern=r"\[h\](.*?)\[/h\]", replace="# {1}"),
+            "code": TagDef(template="`{content}`", raw=True),
+        }
+        result = apply_regex_tags(
+            "[h][code]a[/h] b [code]c[/code]",
+            tags,
+            ends=TagEnds(raw_ends_at_parent=True),
+        )
+        assert result == "# [code]a[/code] b [code]c[/code]"
+
+    def test_rewrite_leaves_a_parent_closing_tag_it_did_not_touch(
+        self,
+    ) -> None:
+        """Write nothing back when the parent's closing tag is still there."""
+        tags = {
+            "h": TagDef(pattern=r"\[h\](.*?)\[/h\]", replace="# {1}"),
+            "code": TagDef(template="`{content}`", raw=True),
+        }
+        result = apply_regex_tags("[q][code]a[/q] [h]x[/h]", tags)
+        assert result == "[q][code]a[/q] # x"
 
     def test_a_stretch_with_a_closed_raw_tag_ends_where_it_did(self) -> None:
         """Leave the text after a stretch alone when its raw tags are closed."""

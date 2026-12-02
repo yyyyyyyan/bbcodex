@@ -55,7 +55,9 @@ from bbcodex.parser import (
     AttrReader,
     ItemRule,
     QUOTES,
-    raw_content_spans,
+    raw_contents,
+    RawContent,
+    TagEnds,
 )
 
 if TYPE_CHECKING:
@@ -943,6 +945,7 @@ _FILLER_START = ord(_SLOT)
 _FILLER_END = sys.maxunicode + 1
 _SLOT_RE = re.compile(f"{_SLOT}(\\d+){_SLOT}")
 _ESCAPED_SLOT = f"{_SLOT}0{_SLOT}"
+_CLOSING_TAG_RE = re.compile(r"\[/[a-zA-Z0-9*#]+\]")
 
 
 def apply_regex_tags(
@@ -952,6 +955,8 @@ def apply_regex_tags(
     protect_output: bool = False,
     written: list[tuple[int, int]] | None = None,
     html_entities: bool = False,
+    ends: TagEnds | None = None,
+    known_tags: set[str] | None = None,
 ) -> str:
     """Apply all regex-mode tag substitutions to raw text.
 
@@ -962,7 +967,10 @@ def apply_regex_tags(
     The content of raw tags (``raw = true``) is hidden from the passes:
     it is swapped for placeholders first and restored afterwards, so it
     reaches the output as written. A ``{N|url}`` group that holds raw
-    content is encoded with that content in place. An ``&`` that starts an
+    content is encoded with that content in place. A raw tag that the
+    closing tag of a tag around it ends gets its own closing tag back, so
+    that a replacement which removes that closing tag doesn't let the raw
+    content run on. An ``&`` that starts an
     entity in a URL that lands in a link destination is written as ``&amp;``,
     so that Markdown links to the URL as written.
 
@@ -982,6 +990,10 @@ def apply_regex_tags(
         again. In text, each ``&`` of the URL is written as ``&amp;``, so the
         later decoding gives it back. Other groups stay as written, so an
         entity is never syntax here. Use it with ``protect_output``.
+    :param ends: Where tags end, as ``parse`` is told, so that raw content
+        is found where the parser finds it.
+    :param known_tags: The tags that structure the text, as ``parse`` is
+        told.
     :returns: The text after all regex substitutions.
     """
     regex_defs = _regex_defs(tags)
@@ -995,12 +1007,18 @@ def apply_regex_tags(
     }
     self_closing_tags = {name for name, tag_def in tags.items() if tag_def.self_closing}
     saved: list[str] = []
+    boundaries: dict[int, tuple[str, str]] = {}
     if raw_tags:
-        text, saved = _mask_raw_content(
-            text, raw_tags, self_closing_tags, item_rules(tags)
+        text, saved, boundaries = _mask_raw_content(
+            text,
+            raw_tags,
+            self_closing_tags,
+            item_rules(tags),
+            ends,
+            known_tags,
         )
 
-    unmask = partial(_saved_content, saved)
+    unmask = partial(_restored_content, saved, boundaries)
     encode_url = _group_url_encoder(saved, html_entities=html_entities)
     encode_query_run = _group_query_encoder(saved, html_entities=html_entities)
     wrap = protect if protect_output else str
@@ -1088,6 +1106,24 @@ def _group_query_encoder(
 def _saved_content(saved: list[str], slot: re.Match[str]) -> str:
     """Return the raw content that a placeholder stands for."""
     return saved[int(slot.group(1))]
+
+
+def _restored_content(
+    saved: list[str], boundaries: dict[int, tuple[str, str]], slot: re.Match[str]
+) -> str:
+    """Return the raw content of a placeholder, closed if a rewrite removed its end.
+
+    ``boundaries`` maps a placeholder whose raw content the closing tag of a
+    tag around it ends to that closing tag and the raw tag's own. When the
+    text no longer goes on with the parent's closing tag, a replacement
+    took it, so the raw tag's closing tag follows the content instead.
+    """
+    index = int(slot.group(1))
+    content = saved[index]
+    boundary = boundaries.get(index)
+    if boundary is None or slot.string.startswith(boundary[0], slot.end()):
+        return content
+    return content + boundary[1]
 
 
 def _substituter(
@@ -1187,6 +1223,9 @@ def mask_regex_tags(
     tags: dict[str, TagDef],
     raw_tags: set[str],
     self_closing_tags: set[str],
+    *,
+    ends: TagEnds | None = None,
+    known_tags: set[str] | None = None,
 ) -> tuple[str, list[str], tuple[str, str]]:
     """Hide every stretch that a regex tag matches, keeping its length.
 
@@ -1199,9 +1238,10 @@ def mask_regex_tags(
     that a tag has matched is not matched again by a later one, except that
     its line breaks stay, since a later pattern may end at one.
 
-    A stretch that holds the opening tag of a raw tag with no closing tag
-    runs to the end of the text, since the rewrite leaves that raw content
-    open past the stretch.
+    A stretch that holds the opening tag of a raw tag that runs to the end
+    of the text runs to the end of the text too, since the rewrite leaves
+    that raw content open past the stretch. A raw tag that a closing tag
+    ends is closed by the rewrite, so it doesn't extend the stretch.
 
     Two fillers alternate from one run to the next, so each run in the
     masked text, and in a fixed text that holds it, is one stretch.
@@ -1210,6 +1250,10 @@ def mask_regex_tags(
     :param tags: Tag definitions (only regex-mode tags are masked).
     :param raw_tags: Tag names whose content is not parsed.
     :param self_closing_tags: Tag names that have no closing tag.
+    :param ends: Where tags end, as ``parse`` is told, so that raw content
+        is found where the parser finds it.
+    :param known_tags: The tags that structure the text, as ``parse`` is
+        told.
     :returns: The masked text, the stretches in order, and the two fillers,
         for ``restore_regex_tags``.
     """
@@ -1218,11 +1262,12 @@ def mask_regex_tags(
         return text, [], ("", "")
     fillers = _unused_fillers(text)
     working = text
-    raw_spans: list[tuple[int, int]] = []
+    contents: list[RawContent] = []
     if raw_tags:
-        raw_spans = raw_content_spans(
-            text, raw_tags, self_closing_tags, item_rules(tags)
+        contents = raw_contents(
+            text, raw_tags, self_closing_tags, item_rules(tags), known_tags, ends
         )
+        raw_spans = [(c.start, c.end) for c in contents if c.end > c.start]
         working = _fill_spans(text, raw_spans, [fillers[0]] * len(raw_spans))
     spans: list[tuple[int, int]] = []
 
@@ -1240,31 +1285,25 @@ def mask_regex_tags(
         working = re.compile(pattern, _REGEX_FLAGS).sub(hide, working)
         if len(spans) > matched:
             present.clear()
-    stretches = _extend_over_unclosed_raw(
-        text, _merge_spans(spans), raw_spans, raw_tags
-    )
+    stretches = _extend_over_unclosed_raw(len(text), _merge_spans(spans), contents)
     runs = [fillers[index % 2] for index in range(len(stretches))]
     masked = _fill_spans(text, stretches, runs)
     return masked, [text[start:end] for start, end in stretches], fillers
 
 
 def _extend_over_unclosed_raw(
-    text: str,
+    length: int,
     stretches: list[tuple[int, int]],
-    raw_spans: list[tuple[int, int]],
-    raw_tags: set[str],
+    contents: list[RawContent],
 ) -> list[tuple[int, int]]:
-    """Run the first stretch that opens an unclosed raw tag to the end of the text."""
-    if not raw_spans:
+    """Run the first stretch that opens a raw tag left open to the end of the text."""
+    unclosed = [c.start for c in contents if c.end_kind == "text"]
+    if not unclosed:
         return stretches
-    closing = re.compile(
-        f"\\[/(?:{'|'.join(map(re.escape, raw_tags))})\\]", re.IGNORECASE
-    )
-    unclosed = [start for start, end in raw_spans if not closing.match(text, end)]
     for index, (start, end) in enumerate(stretches):
         after = bisect.bisect_right(unclosed, start)
         if after < len(unclosed) and unclosed[after] <= end:
-            return [*stretches[:index], (start, len(text))]
+            return [*stretches[:index], (start, length)]
     return stretches
 
 
@@ -1382,21 +1421,32 @@ def _mask_raw_content(
     raw_tags: set[str],
     self_closing_tags: set[str],
     items: dict[str, ItemRule],
-) -> tuple[str, list[str]]:
-    """Swap raw content and every U+E000 for numbered placeholders, kept in the list."""
-    spans = raw_content_spans(text, raw_tags, self_closing_tags, items)
-    if not spans:
-        return text, []
+    ends: TagEnds | None,
+    known_tags: set[str] | None,
+) -> tuple[str, list[str], dict[int, tuple[str, str]]]:
+    """Swap raw content and every U+E000 for numbered placeholders, kept in the list.
+
+    For each raw content that the closing tag of a tag around it ends, the
+    third value maps its placeholder to that closing tag, as written, and
+    to the raw tag's own closing tag, for ``_restored_content``.
+    """
+    contents = raw_contents(text, raw_tags, self_closing_tags, items, known_tags, ends)
+    if not contents:
+        return text, [], {}
     pieces: list[str] = []
     saved = [_SLOT]
+    boundaries: dict[int, tuple[str, str]] = {}
     last = 0
-    for start, end in spans:
+    for start, end, name, end_kind in contents:
         pieces.append(text[last:start].replace(_SLOT, _ESCAPED_SLOT))
         pieces.append(f"{_SLOT}{len(saved)}{_SLOT}")
+        parent = _CLOSING_TAG_RE.match(text, end) if end_kind == "parent" else None
+        if parent is not None:
+            boundaries[len(saved)] = (parent.group(), f"[/{name}]")
         saved.append(text[start:end])
         last = end
     pieces.append(text[last:].replace(_SLOT, _ESCAPED_SLOT))
-    return "".join(pieces), saved
+    return "".join(pieces), saved, boundaries
 
 
 def transform(

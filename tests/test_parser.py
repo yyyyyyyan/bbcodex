@@ -13,6 +13,8 @@ from bbcodex.parser import (
     MAX_NESTING_DEPTH,
     parse,
     raw_content_spans,
+    raw_contents,
+    RawContent,
     RecoveryInfo,
     Repair,
     TagEnds,
@@ -339,6 +341,21 @@ class TestTokenizerStaysLinear:
     ) -> None:
         """Take about as many times as long as the input is longer, not its square."""
         assert_scales_linearly(build, _tokenize, small=small, large=large)
+
+    @pytest.mark.parametrize(
+        "unit",
+        [
+            pytest.param("[quote][code]x[/b][/quote]", id="ended-by-parent"),
+            pytest.param("[quote][code]x[/b]", id="never-ended"),
+        ],
+    )
+    def test_raw_ends_at_parent_grows_linearly(self, unit: str) -> None:
+        """Scan the text past each raw tag once when a parent can end it."""
+
+        def tokenize(text: str) -> list[Token]:
+            return _tokenize(text, raw_tags={"code"}, raw_ends_at_parent=True)
+
+        assert_scales_linearly(lambda n: unit * n, tokenize, small=10_000, large=80_000)
 
 
 class TestParseTags:
@@ -1115,6 +1132,52 @@ class TestTokenizerRawTags:
                 ],
                 id="text-after",
             ),
+            pytest.param(
+                "[quote][code]x[/quote]y[/code]",
+                {"raw_tags": {"code"}},
+                [
+                    Token(TokenKind.OPEN, "quote", None, 0),
+                    Token(TokenKind.OPEN, "code", None, 7),
+                    Token(TokenKind.LITERAL, "x[/quote]y", None, 13),
+                    Token(TokenKind.CLOSE, "code", None, 23),
+                ],
+                id="own-closing-tag-past-the-parents",
+            ),
+            pytest.param(
+                "[quote][code]x[/quote]y[/code]",
+                {"raw_tags": {"code"}, "raw_ends_at_parent": True},
+                [
+                    Token(TokenKind.OPEN, "quote", None, 0),
+                    Token(TokenKind.OPEN, "code", None, 7),
+                    Token(TokenKind.LITERAL, "x", None, 13),
+                    Token(TokenKind.CLOSE, "quote", None, 14),
+                    Token(TokenKind.TEXT, "y", None, 22),
+                    Token(TokenKind.CLOSE, "code", None, 23),
+                ],
+                id="ends-at-parent",
+            ),
+            pytest.param(
+                "[code]x[/quote]y[/code]",
+                {"raw_tags": {"code"}, "raw_ends_at_parent": True},
+                [
+                    Token(TokenKind.OPEN, "code", None, 0),
+                    Token(TokenKind.LITERAL, "x[/quote]y", None, 6),
+                    Token(TokenKind.CLOSE, "code", None, 16),
+                ],
+                id="ends-at-parent-not-at-a-tag-that-is-not-open",
+            ),
+            pytest.param(
+                "[quote][code]x[/CODE][/quote]",
+                {"raw_tags": {"code"}, "raw_ends_at_parent": True},
+                [
+                    Token(TokenKind.OPEN, "quote", None, 0),
+                    Token(TokenKind.OPEN, "code", None, 7),
+                    Token(TokenKind.LITERAL, "x", None, 13),
+                    Token(TokenKind.CLOSE, "code", None, 14),
+                    Token(TokenKind.CLOSE, "quote", None, 21),
+                ],
+                id="ends-at-parent-own-closing-tag-first",
+            ),
         ],
     )
     def test_tokens(
@@ -1192,6 +1255,85 @@ class TestRawContentSpans:
     def test_self_closing_tag_is_not_open_around_raw_tag(self) -> None:
         """Run an unclosed raw tag past the closing tag of a self-closing tag."""
         assert raw_content_spans("[hr][code][/hr]x", {"code"}, {"hr"}) == [(10, 16)]
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[code]x[/code]", [RawContent(6, 7, "code", "own")], id="own"),
+            pytest.param(
+                "[quote][code]x[/quote]",
+                [RawContent(13, 14, "code", "parent")],
+                id="parent",
+            ),
+            pytest.param(
+                "[quote][code][/quote]",
+                [RawContent(13, 13, "code", "parent")],
+                id="parent-empty",
+            ),
+            pytest.param("[code]x", [RawContent(6, 7, "code", "text")], id="text"),
+            pytest.param("[code][/code]", [], id="own-empty"),
+        ],
+    )
+    def test_raw_contents_say_what_ends_them(
+        self, source: str, expected: list[RawContent]
+    ) -> None:
+        """Report each raw content with its tag and what ends it."""
+        assert raw_contents(source, {"code"}) == expected
+
+    def test_a_reopened_tag_is_open_around_a_raw_tag(self) -> None:
+        """End the content at the closing tag of a tag the parser opens again."""
+        assert raw_content_spans("[b][i]x[/b][code]y[/i]z", {"code"}) == [(17, 18)]
+
+    @pytest.mark.parametrize(
+        ("raw_ends_at_parent", "expected"),
+        [
+            pytest.param(False, [(21, 27)], id="taken-by-the-kept-closed-tag"),
+            pytest.param(True, [(21, 22)], id="ends-at-the-open-tag"),
+        ],
+    )
+    def test_a_kept_closed_tag_and_an_open_tag_of_one_name(
+        self, *, raw_ends_at_parent: bool, expected: list[tuple[int, int]]
+    ) -> None:
+        """Let ``raw_ends_at_parent`` end the content at the open tag's name."""
+        ends = TagEnds(
+            no_reopen=frozenset({"u", "b"}), raw_ends_at_parent=raw_ends_at_parent
+        )
+        source = "[u][b][u]x[/b][plain]a[/u]b[/plain][/u]"
+        assert raw_content_spans(source, {"plain"}, ends=ends) == expected
+
+    def test_raw_tag_ends_before_a_closing_tag_a_kept_closed_tag_takes(
+        self,
+    ) -> None:
+        """End the raw tag with an END token, since its parent stays open."""
+        tokens = _tokenize(
+            "[u][b][u]x[/b][plain]a[/u]b",
+            raw_tags={"plain"},
+            reopen_budget=100,
+            no_reopen=frozenset({"u", "b"}),
+            raw_ends_at_parent=True,
+        )
+        assert tokens[-3:] == [
+            Token(TokenKind.END, "plain", None, 22),
+            Token(TokenKind.CLOSE, "u", None, 22),
+            Token(TokenKind.TEXT, "b", None, 26),
+        ]
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[quote][code]x[/quote]y[/code]", [(13, 14)], id="parent"),
+            pytest.param("[code]x[/quote]y[/code]", [(6, 16)], id="no-parent"),
+            pytest.param("[quote][code]x[/code]y", [(13, 14)], id="own"),
+        ],
+    )
+    def test_raw_content_ends_at_parent(
+        self, source: str, expected: list[tuple[int, int]]
+    ) -> None:
+        """End the content at the closing tag of a tag around it, as tokens do."""
+        spans = raw_content_spans(
+            source, {"code"}, ends=TagEnds(raw_ends_at_parent=True)
+        )
+        assert spans == expected
 
 
 class TestNestingCap:

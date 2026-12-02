@@ -670,6 +670,66 @@ class TestProfileReopen:
             load_profile("mine", [tmp_path])
 
 
+class TestRawEndsAtParent:
+    """Test the ``raw_ends_at_parent`` key and how layers pass it on."""
+
+    @pytest.mark.parametrize(
+        ("profile", "expected"),
+        [
+            ("gazelle", True),
+            ("ggn", True),
+            ("ops", True),
+            ("red", True),
+            ("common", False),
+            ("phpbb", False),
+        ],
+    )
+    def test_builtin_profiles(self, profile: str, *, expected: bool) -> None:
+        """Turn it on in ``gazelle`` and in the profiles that build on it."""
+        assert load_profile(profile, []).raw_ends_at_parent is expected
+
+    def test_user_profile_takes_it_from_its_layer(self, tmp_path: Path) -> None:
+        """Pass the layer's value on to a profile that doesn't set it."""
+        _write_toml(tmp_path / "mine.toml", 'layers = ["gazelle"]\n')
+        assert load_profile("mine", [tmp_path]).raw_ends_at_parent
+
+    def test_profile_overrides_its_layer(self, tmp_path: Path) -> None:
+        """Let a profile turn off what its layer turns on."""
+        _write_toml(
+            tmp_path / "mine.toml", 'layers = ["gazelle"]\nraw_ends_at_parent = false\n'
+        )
+        assert not load_profile("mine", [tmp_path]).raw_ends_at_parent
+
+    def test_later_layer_overrides_an_earlier_one(self, tmp_path: Path) -> None:
+        """Take the value of the last layer that sets it."""
+        _write_toml(tmp_path / "off.toml", "raw_ends_at_parent = false\n")
+        _write_toml(tmp_path / "mine.toml", 'layers = ["gazelle", "off"]\n')
+        assert not load_profile("mine", [tmp_path]).raw_ends_at_parent
+
+    def test_layer_that_does_not_set_it_keeps_the_earlier_value(
+        self, tmp_path: Path
+    ) -> None:
+        """Leave the value alone when a later layer doesn't set it."""
+        _write_toml(tmp_path / "extra.toml", '[tags.x]\ntemplate = "X"\n')
+        _write_toml(tmp_path / "mine.toml", 'layers = ["gazelle", "extra"]\n')
+        assert load_profile("mine", [tmp_path]).raw_ends_at_parent
+
+    @pytest.mark.parametrize("where", ["profile", "layer"])
+    def test_rejects_a_value_that_is_not_a_boolean(
+        self, tmp_path: Path, where: str
+    ) -> None:
+        """Raise ``TypeError`` for a string, in a profile or in a layer."""
+        if where == "layer":
+            _write_toml(tmp_path / "base.toml", 'raw_ends_at_parent = "yes"\n')
+            _write_toml(tmp_path / "mine.toml", 'layers = ["base"]\n')
+        else:
+            _write_toml(tmp_path / "mine.toml", 'raw_ends_at_parent = "yes"\n')
+        with pytest.raises(
+            TypeError, match="'raw_ends_at_parent' must be a boolean, got str: 'yes'"
+        ):
+            load_profile("mine", [tmp_path])
+
+
 class TestPresetLayersInline:
     """Test resolution order: layers -> inline, with no preset tags."""
 

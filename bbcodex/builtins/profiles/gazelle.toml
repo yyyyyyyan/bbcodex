@@ -4,6 +4,10 @@ layers = ["common"]
 # character (display_str in classes/util.php). See ADR 0014.
 html_entities = true
 
+# Gazelle parses the content of a tag on its own, so a raw tag left open
+# inside a tag ends at that tag's closing tag.
+raw_ends_at_parent = true
+
 # Gazelle parses the content of a tag on its own, so a closing tag ends the
 # tags opened inside it for good.
 reopen = false
