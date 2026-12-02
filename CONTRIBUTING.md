@@ -1,5 +1,6 @@
 # Contributing to bbcodex
 
+<!-- --8<-- [start:body] -->
 bbcodex takes changes as pull requests against `main`. Run `make check` before you open one. CI runs the same checks, and it also builds and lints the documentation and builds and checks the packages.
 
 ## Development setup
@@ -86,8 +87,8 @@ docs: update CLI reference
 
 Most changes to a profile add one tag to a built-in profile, or fix one.
 
-1. Add or change the tag definition in `bbcodex/builtins/profiles/<profile>.toml`. Map the tag to a [role](https://yyyyyyyan.github.io/bbcodex/guide/presets/#roles) when one describes it, and give it a `template` only when none does.
-2. Add `tests/fixtures/<profile>/<name>.bbcode`, with the smallest post that shows the tag. Step 5 writes the `.md` file that goes with it.
+1. Add or change the tag definition in `bbcodex/builtins/profiles/<profile>.toml`. Map the tag to a [role][roles] when one describes it, and give it a `template` only when none does.
+2. Add `tests/fixtures/<profile>/<name>.bbcode`, with the smallest post that shows the tag. Step 5 writes the `.md` file that goes with it. Write the post yourself, or use a public example that you may redistribute. Keep members-only posts, screenshots, account names and private URLs out of fixtures and issue reports.
 3. For a new tag, add a line that uses it to `tests/fixtures/<profile>/matrix.bbcode`, so that every preset renders it.
 4. For a tag with `raw = true`, add the Markdown of `[<tag>][b]x` to `_UNCLOSED_RAW_MARKDOWN` in `tests/test_e2e.py`. Without that entry, the tests fail with a `KeyError` that names the tag.
 5. Run `UPDATE_GOLDENS=1 uv run pytest tests/test_e2e.py -k <profile>`. It writes the new `.md` files, rewrites the ones whose output changed, and fails once for each file it writes. Read each file before you commit it, then run the tests again without the flag. A change to a profile that others build on, such as `common` or `gazelle`, changes them too, so leave out `-k` for it.
@@ -95,10 +96,10 @@ Most changes to a profile add one tag to a built-in profile, or fix one.
 
 ## Adding a profile
 
-Profiles are TOML files in `bbcodex/builtins/profiles/`. A profile says which tags a platform has, how they parse, and which role each tag renders as. The [profiles guide](https://yyyyyyyan.github.io/bbcodex/guide/profiles/) describes every field.
+Profiles are TOML files in `bbcodex/builtins/profiles/`. A profile says which tags a platform has, how they parse, and which role each tag renders as. The [profiles guide][profiles-guide] describes every field.
 
 1. Create `bbcodex/builtins/profiles/yourprofile.toml` with a `description` and `layers = ["common"]`.
-2. Map each tag that has a [role](https://yyyyyyyan.github.io/bbcodex/guide/presets/#roles) to that role, including platform aliases such as Gazelle's `[hide]`. Give a tag a `template` only when no role describes it.
+2. Map each tag that has a [role][roles] to that role, including platform aliases such as Gazelle's `[hide]`. Give a tag a `template` only when no role describes it.
 3. Add test fixtures in `tests/fixtures/yourprofile/`, as `.bbcode` input files and `.md` expected output files. The tests find every fixture in that directory and render it with the `gfm` preset. A `.bbcode` file without its `.md` fails.
 4. Add `tests/fixtures/yourprofile/matrix.bbcode`: the contents of `tests/fixtures/presets/input.bbcode`, followed by the tags your profile adds. Every profile renders its matrix sample under every preset, and each result is a golden file, `matrix.<preset>.md`.
 5. Generate the `.md` files that steps 3 and 4 need with `UPDATE_GOLDENS=1 uv run pytest tests/test_e2e.py -k yourprofile`. The run fails once for each file it writes, and names the file. Read each file before you commit it, because the command writes whatever the code produces, right or wrong. Then run the tests again without the flag.
@@ -122,7 +123,7 @@ template = "{content}"
 
 ## Adding a preset
 
-Presets are TOML files in `bbcodex/builtins/presets/`. A preset says how each role renders in one Markdown flavor. The [presets guide](https://yyyyyyyan.github.io/bbcodex/guide/presets/) describes every field.
+Presets are TOML files in `bbcodex/builtins/presets/`, and bbcodex loads presets only from there, so a preset for another Markdown flavor is added to bbcodex in a pull request. A preset says how each role renders in one Markdown flavor. The [presets guide][presets-guide] describes every field.
 
 1. Create `bbcodex/builtins/presets/yourpreset.toml` with a `description` and the preset it builds on in `layers`.
 2. Add a `[roles.<name>]` table for each role whose Markdown differs from the layer. A role table replaces the layer's whole definition, so repeat every field that the role still needs. Cite the flavor's specification for each one in the pull request.
@@ -131,7 +132,9 @@ Presets are TOML files in `bbcodex/builtins/presets/`. A preset says how each ro
 5. Add a row for the preset to the built-in preset tables in `docs/guide/presets.md` and `README.md`.
 6. Run `make check`.
 
-Tests check that every preset defines all the built-in roles. They also fail when two presets give the same output. They compare the outputs on the golden-file input, on the shared sample and on every profile's matrix sample.
+Tests check that every preset defines exactly the built-in roles, in its own tables or through its layers. The roles are listed in `_ROLE_VOCABULARY` in `tests/test_profiles.py`. The tests also fail when two presets give the same output. They compare the outputs on the golden-file input, on the shared sample and on every profile's matrix sample.
+
+To add a role, add its name to `_ROLE_VOCABULARY` and define it in `commonmark`, which every built-in preset builds on. Define it again in another preset only where its Markdown differs.
 
 ### Preset format
 
@@ -142,4 +145,11 @@ layers = ["commonmark"]
 [roles.strikethrough]
 template = "~~{content}~~"
 distribute = true
+skip_blank = true
 ```
+
+<!-- --8<-- [end:body] -->
+
+[roles]: https://yyyyyyyan.github.io/bbcodex/guide/presets/#roles
+[profiles-guide]: https://yyyyyyyan.github.io/bbcodex/guide/profiles/
+[presets-guide]: https://yyyyyyyan.github.io/bbcodex/guide/presets/

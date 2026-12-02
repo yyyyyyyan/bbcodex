@@ -1,6 +1,6 @@
 # Presets
 
-A preset defines how each role renders in one Markdown flavor. A role is a construct such as strikethrough, a spoiler or a callout. Profiles map their tags to roles, so the preset decides the Markdown for every role-mapped tag on every profile.
+A preset defines how each role renders in one Markdown flavor. A role is a construct such as strikethrough, a spoiler or a callout. Profiles map their tags to roles, so the preset decides the Markdown for every tag that has a role, in every profile.
 
 ## Built-in presets
 
@@ -12,6 +12,8 @@ A preset defines how each role renders in one Markdown flavor. A role is a const
 | `reddit` | `commonmark` | Reddit Markdown. Its roles write no HTML, though a profile's own template can |
 | `obsidian` | `commonmark` | Obsidian Markdown, with callouts and highlights |
 
+These five are the presets that bbcodex can use. You can load a [profile](profiles.md#custom-profiles) of your own from a TOML file, but not a preset: a preset for another flavor is added to bbcodex itself, as [Adding a preset](../contributing.md#adding-a-preset) describes.
+
 Pass a preset to the library:
 
 ```python
@@ -20,7 +22,7 @@ from bbcodex import BBCode
 print(BBCode(preset="reddit").convert("[s]old[/s] [spoiler]twist[/spoiler]"))
 ```
 
-```text
+```markdown
 ~~old~~ >!twist!<
 ```
 
@@ -30,7 +32,7 @@ Or to the CLI:
 printf '[s]old[/s] [spoiler]twist[/spoiler]\n' | bbcodex convert --preset reddit
 ```
 
-```text
+```markdown
 ~~old~~ >!twist!<
 ```
 
@@ -68,7 +70,7 @@ The CLI uses the first of these that is set:
 
 ## Roles
 
-Every built-in preset defines these 28 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` previews only each role's main template.
+Every built-in preset defines these 28 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` shows only the main template of each role.
 
 | Role | Tags in `common` | `commonmark` template |
 |---|---|---|
@@ -79,9 +81,9 @@ Every built-in preset defines these 28 roles. The table shows the tags of the `c
 | `superscript` | `[sup]` | `<sup>{content}</sup>` |
 | `subscript` | `[sub]` | `<sub>{content}</sub>` |
 | `highlight` | `[highlight]` | `<mark>{content}</mark>` |
-| `link` | `[url]` | `[{content}]({attr|url})` |
-| `email` | `[email]` | `[{content}](mailto:{attr|url})` |
-| `image` | `[img]` | `![{attr.alt}]({text|image})` |
+| `link` | `[url]` | A Markdown link, in the block after this table |
+| `email` | `[email]` | A `mailto:` link, in the block after this table |
+| `image` | `[img]` | A Markdown image, in the block after this table |
 | `quote` | `[quote]` | `{content}` |
 | `code` | `[code]` | `` `{content}` ``, with a code block as `template_block` |
 | `inline_code` | (none) | `` `{content}` `` |
@@ -101,31 +103,55 @@ Every built-in preset defines these 28 roles. The table shows the tags of the `c
 | `list_ordered` | (none) | `{content}`, with `template_item = "{n}. {content}"` |
 | `list_item` | `[*]` | `- {content}` |
 
-A table cell and a table header have a blank line before and after their content. An HTML block ends at a blank line, and Markdown inside a cell, such as `**bold**` or a link, is read only after one.
+The `link`, `email` and `image` templates hold a `|`, which would end a cell of the table on some renderers, so here are their whole definitions in `commonmark`:
 
-The `list` role renders `[list]` and the `[*]` items directly inside it. Its `template_item` renders each item, and `{n}` in it is the item's number. Its `variants` pick the style from the attribute: `[list]` is a bullet list, and `[list=1]` is a numbered list. Markdown has no lettered or roman lists, so `[list=a]`, `[list=A]`, `[list=i]` and `[list=I]` are HTML `<ol>` lists with a `type`, in every preset but `reddit`, which numbers them. Any other attribute gives a bullet list. The lines of an item after its first are indented to its text, so a nested list, a quote or a code block stays in the item:
+```toml
+[roles.link]
+template = "[{content}]({attr.0|url})"
+template_no_attr = "<{text|url}>"
+single_line = true
+
+[roles.email]
+template = "[{content}](mailto:{attr.0|url})"
+template_no_attr = "[{content}](mailto:{text|url})"
+single_line = true
+
+[roles.image]
+template = "![{attr.alt}]({text|image})"
+```
+
+A table cell and a table header have a blank line before and after their content. An HTML block ends at a blank line, so a renderer reads the Markdown inside a cell, such as `**bold**` or a link, only after one.
+
+The `list` role renders `[list]` and the `[*]` items directly inside it. Its `template_item` renders each item, and `{n}` in it is the item's number. Its `variants` pick the style from the attribute: `[list]` is a bullet list, and `[list=1]` is a numbered list. Markdown has no lettered or roman lists, so `[list=a]`, `[list=A]`, `[list=i]` and `[list=I]` are HTML `<ol>` lists with a `type`, in every preset but `reddit`, which numbers them. Any other attribute gives a bullet list. The lines of an item after the first are indented to line up with its text, so a nested list, a quote or a code block stays in the item:
 
 ```python
 from bbcodex import BBCode
 
-source = "[list=1][*]Install[list][*]with pip[*]with uv[/list][*]Run [code]bbcodex[/code][/list]"
+source = (
+    "[list=1][*]Install[list][*]with pip[*]with uv[/list]"
+    "[*]Run [code]bbcodex[/code][/list]"
+)
 print(BBCode().convert(source))
 ```
 
-```text
+```markdown
 1. Install
    - with pip
    - with uv
 2. Run `bbcodex`
 ```
 
-The `list_ordered` role is a list that is numbered whatever its attribute, as bbcode.org's `[ol]` is.
+The `list_ordered` role is a list that is always numbered, whatever its attribute, as `[ol]` is in the [bbcode.org reference][bbcode-org].
+
+[bbcode-org]: https://www.bbcode.org/reference.php
 
 The `list_item` role renders an item that is not directly inside a list, as a bullet of its own.
 
-The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. Lines of text in the quote are joined by the preset's hard break, as outside a quote ([Line breaks](#line-breaks)). A callout's first line of content stays right under its type, such as `> [!NOTE]`, with no break after the type. In the middle of a line, a quote starts a paragraph of its own. The callouts and the spoiler set `template_inline` as well. So a one-line callout in the middle of a line is bold (`**{content}**`), and a one-line spoiler without a title is an inline `<details>` element. A spoiler with a title keeps its block form. The `reddit` spoiler is `>!{content}!<` in both places.
+The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. Lines of text in the quote are joined by the preset's hard break, as they are outside a quote: see [Line breaks](#line-breaks). A callout's first line of content stays right under its type, such as `> [!NOTE]`, with no break after the type. In the middle of a line, a quote starts a paragraph of its own.
 
-The other presets change these roles. A role that a preset doesn't list keeps the definition from the preset's layer.
+A role with a `template_inline` has an inline form for a tag in the middle of a line, and a role without one has none. Every built-in preset gives the five callouts `template_inline = "**{content}**"`, so a one-line callout in the middle of a line is bold. The `commonmark`, `gfm`, `github` and `obsidian` spoilers set one too: a one-line spoiler without a title is an inline `<details>` element, and a spoiler with a title keeps its block form. The `reddit` spoiler sets none, because its `>!{content}!<` already fits in a line.
+
+The other presets change the roles in the next table. A role that a preset doesn't list keeps the definition from the preset's layer.
 
 | Preset | Role | Template |
 |---|---|---|
@@ -142,7 +168,7 @@ The other presets change these roles. A role that a preset doesn't list keeps th
 | `reddit` | `subscript` | `{content}` |
 | `reddit` | `highlight` | `{content}` |
 | `reddit` | `email` | `{content}` |
-| `reddit` | `image` | `[image]({text|url})` |
+| `reddit` | `image` | A link with the text `image`, in the block after this table |
 | `reddit` | `spoiler` | `>!{content}!<` |
 | `reddit` | `table` | `{content}` |
 | `reddit` | `table_row` | `{content}\n` |
@@ -158,7 +184,14 @@ The other presets change these roles. A role that a preset doesn't list keeps th
 | `obsidian` | `warning` | `> [!warning]\n{content}` |
 | `obsidian` | `caution` | `> [!caution]\n{content}` |
 
-A platform profile can map its own tags to these roles. The `gazelle` profile maps `[hide]` to `spoiler`, so it follows the preset like `[spoiler]` does:
+The `reddit` preset has no inline image, so its `image` role writes a link:
+
+```toml
+[roles.image]
+template = "[image]({text|url})"
+```
+
+A platform profile can map its own tags to these roles. The `gazelle` profile maps `[hide]` to `spoiler`, so it follows the preset as `[spoiler]` does:
 
 ```python
 from bbcodex import BBCode
@@ -166,13 +199,13 @@ from bbcodex import BBCode
 print(BBCode(profile="gazelle", preset="reddit").convert("[hide]twist[/hide]"))
 ```
 
-```text
+```markdown
 >!twist!<
 ```
 
 ## Pipe tables
 
-The `gfm`, `github`, `obsidian` and `reddit` presets set `pipe_table` on the four table roles: `table` on `table`, `row` on `table_row`, and `cell` on `table_cell` and `table_header`. Then a table whose rows hold only cells, each with one line of inline content, is a pipe table:
+The `gfm`, `github`, `obsidian` and `reddit` presets set `pipe_table` on the four table roles: `table` on `table`, `row` on `table_row`, and `cell` on `table_cell` and `table_header`. With these set, a table whose rows hold only cells, each with one line of inline content, renders as a pipe table:
 
 ```python
 from bbcodex import BBCode
@@ -185,14 +218,14 @@ table = """[table]
 print(BBCode().convert(table))
 ```
 
-```text
+```markdown
 | File | Size |
 | --- | --- |
 | a\|b.zip | **12** MB |
 | c.zip |  |
 ```
 
-The first row is the header, whether its cells are `[th]` or `[td]`. Each row gets empty cells up to the widest row, since a flavor drops the cells past the header's. A `|` in a cell is escaped, in a code span and a link too, because it would end the cell.
+The first row is the header, whether its cells are `[th]` or `[td]`. Each row gets empty cells until it is as wide as the widest row, because a flavor drops the cells past the header's last one. A `|` in a cell is escaped, even in a code span or a link, because it would end the cell.
 
 A table renders with its role templates instead when:
 
@@ -205,39 +238,44 @@ The `gfm`, `github` and `obsidian` templates write HTML. Reddit renders no HTML,
 
 ## Preset files
 
-A preset is a TOML file with a `description`, optional `layers`, `syntax` and `hard_break`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds to `syntax`, and changes `strikethrough` and the four table roles. Its `strikethrough`:
+The built-in presets are TOML files in `bbcodex/builtins/presets/`. bbcodex loads presets only from there, so this section is for [adding a preset](../contributing.md#adding-a-preset) to bbcodex, or for reading one.
+
+A preset has a `description`, optional `layers`, `syntax` and `hard_break`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds to `syntax`, and changes `strikethrough` and the four table roles. This is the start of `gfm.toml`, with the whole `strikethrough` role:
 
 ```toml
-# gfm.toml
 description = "GitHub Flavored Markdown"
 layers = ["commonmark"]
-syntax = ["tables"]
+syntax = ["autolinks", "strikethrough", "tables"]
 
 [roles.strikethrough]
 template = "~~{content}~~"
 distribute = true
+skip_blank = true
 ```
 
-A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `pipe_table`, `single_line` and `skip_blank`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field it still needs. The `github` `note` role sets no `template_inline`, so it doesn't keep the inline form of the `commonmark` `note`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile. Presets are built-in only.
+A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `pipe_table`, `single_line` and `skip_blank`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile.
+
+A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field that it still needs. The `reddit` `spoiler` sets no `template_inline`, so it doesn't keep the inline `<details>` form of the `commonmark` `spoiler`. Without `skip_blank = true`, `[s][/s]` would render as `~~~~`.
 
 ## Line breaks
 
-A forum shows each line break of a post as a line break, and Markdown joins two lines of a paragraph. So `convert` ends the first of two lines of one paragraph with the preset's `hard_break`, a Markdown hard break. A blank line stays a paragraph break.
+A forum shows each line break of a post as a line break, but Markdown joins the lines of a paragraph. So when two lines belong to one paragraph, `convert` ends the first with the preset's `hard_break`, which is a Markdown hard break. A blank line stays a paragraph break.
 
 | Preset | `hard_break` |
 |---|---|
 | `commonmark`, `gfm`, `github` | `"\\"`, a backslash |
 | `reddit`, `obsidian` | `"  "`, two spaces |
 
-A preset that sets no `hard_break` takes the one of its last layer that has one. `""` puts each line in a paragraph of its own. The break goes only between two lines of one paragraph. Two lines of which either is a block, such as a heading, a quote, a list item, a code fence, a table, a rule or an HTML block, keep a blank line between them. A line that starts with `|` is text unless it belongs to a table. In a list item, the next line goes on the item's paragraph only when it starts at or right of the column where the item's text starts. Outside a list, any indent goes on the paragraph. On `gfm` and `github`, a bare URL at the end of a line becomes `<https://…>` before the backslash, or GFM would make the backslash part of the link. That holds with escaping off too, though only for that URL:
+Here a line break inside a list item and one after a bare URL each become a hard break, under `gfm`:
 
 ```python
 from bbcodex import BBCode
 
-print(BBCode().convert("[list][*]one\nmore\n[*]two[/list]\nsee https://example.com\nend"))
+source = "[list][*]one\nmore\n[*]two[/list]\nsee https://example.com\nend"
+print(BBCode().convert(source))
 ```
 
-```text
+```markdown
 - one\
   more
 
@@ -247,9 +285,17 @@ see <https://example.com>\
 end
 ```
 
+The break goes only between two lines of one paragraph. When either of two lines is a block, such as a heading, a quote, a list item, a code fence, a table, a rule or an HTML block, the two keep a blank line between them. A line that starts with `|` is text unless it belongs to a table.
+
+In a list item, the next line joins the item's paragraph only when it starts at the column where the item's text starts, or to the right of it. Outside a list, a line with any indent joins the paragraph.
+
+On `gfm` and `github`, a bare URL at the end of a line becomes `<https://…>` before the backslash, because GFM would otherwise make the backslash part of the link. This holds with escaping off too, for that URL only.
+
+A preset that sets no `hard_break` takes it from the last of its layers that sets one. With `hard_break = ""`, each line becomes a paragraph of its own.
+
 ## Flavor syntax
 
-`convert` escapes plain text, so that the Markdown shows it as the platform did. It adds a backslash, or an entity for `<` and `&`, only where the Markdown would read a character as syntax. The CommonMark rules apply to every preset. An indent at the start of a line of text that would make a code block becomes three spaces, except in code. A preset's `syntax` list names the flavor's extra syntax, which is escaped too. The lists add up through `layers`, so `github` has the `strikethrough` and `tables` of `gfm` and its own `math`.
+`convert` escapes plain text, so that the Markdown shows it as the platform did. It adds a backslash, or an entity for `<` and `&`, only where the Markdown would read a character as syntax. The CommonMark rules apply to every preset. An indent that would turn a line of text into a code block becomes three spaces, except in code. A preset's `syntax` list names the flavor's extra syntax, which is escaped too. The lists add up through `layers`, so `github` has the `strikethrough` and `tables` of `gfm` and its own `math`.
 
 | Extension | What it escapes | Built-in presets |
 |---|---|---|
@@ -271,13 +317,13 @@ for preset in ("gfm", "reddit", "obsidian"):
     print(BBCode(preset=preset).convert("~5 x^2 $5 ==hi=="))
 ```
 
-```text
+```markdown
 \~5 x^2 $5 ==hi==
 \~5 x\^2 $5 ==hi==
 \~5 x^2 \$5 \==hi\==
 ```
 
-An unknown name in `syntax` raises `ValueError`. Text that is Markdown already, as on boards that allow Markdown in posts, converts with `escape=False`, or `--no-escape` on the command line:
+An unknown name in `syntax` raises `ValueError`. For text that is already Markdown, as on platforms that allow Markdown in posts, convert with `escape=False`, or with `--no-escape` on the command line:
 
 ```python
 from bbcodex import BBCode
@@ -286,24 +332,29 @@ print(BBCode().convert("1. *step* [b]x[/b]"))
 print(BBCode(escape=False).convert("1. *step* [b]x[/b]"))
 ```
 
-```text
+```markdown
 1\. \*step\* **x**
 1. *step* **x**
 ```
 
-Some flavor syntax can't be escaped. GitHub turns `@name` into a mention and `#123` into a reference whatever comes before them. On GFM flavors, a URL that starts with `www.`, `http://` or `https://` still becomes a link, and so does an email address. Its scheme is one of those, so it can't run code.
+Some flavor syntax can't be escaped. GitHub turns `@name` into a mention and `#123` into a reference whatever comes before them. On GFM flavors, a URL that starts with `www.`, `http://` or `https://` still becomes a link, and so does an email address. The URL's link goes to an `http:` or `https:` address and the email's to a `mailto:` one, so neither can run code. The platform adds these links after it renders the Markdown, so they are outside what bbcodex controls, as the [security policy](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says.
 
-GFM links such a URL as the Markdown writes it, up to the next space or `<`, so a backslash that escapes the text after it would become part of the link. With `autolinks`, once the Markdown is written, a bare URL whose run up to the next space holds a backslash, an entity such as `&amp;` or a `>` is written as an autolink, `<https://…>`, which holds no escapes. A `www.` URL becomes a link to `http://` and the URL, as GFM would make it. In the URL, an escaped character that URLs hold, such as `\~`, loses its backslash. The URL ends before a bracket, a backtick, `|`, `<`, `>` or another backslash, which a URL never holds as written, and before an entity, which renderers read differently in an autolink. Its trailing punctuation is left out, as GFM leaves it out. A URL in code, in a link's text or in HTML stays as it is, since GFM links none there:
+On `gfm` and `github`, a bare URL that an escape would break is written as an autolink:
 
 ```python
 from bbcodex import BBCode
 
-print(BBCode(preset="gfm").convert("see https://example.com[/url] and www.example.com/a_"))
+source = "see https://example.com[/url] and www.example.com/a_"
+print(BBCode(preset="gfm").convert(source))
 ```
 
-```text
+```markdown
 see <https://example.com>\[/url\] and [www.example.com/a](http://www.example.com/a)\_
 ```
+
+GFM links a bare URL as it stands in the Markdown, up to the next space or `<`, so a backslash that escapes the text after the URL would become part of the link. With `autolinks`, bbcodex looks at each bare URL after it has written the Markdown. When the text from the URL to the next space holds a backslash, an entity such as `&amp;`, or a `>`, bbcodex writes the URL as `<https://…>`, which holds no escapes. A `www.` URL becomes a link to `http://` followed by the URL, as GFM would make it.
+
+In such a URL, an escaped character that a URL can hold, such as `\~`, loses its backslash. The URL ends before a bracket, a backtick, `|`, `<`, `>` or another backslash, which a URL never holds as written, and before an entity, which renderers read differently in an autolink. Its trailing punctuation is left out, as GFM leaves it out. A URL in code, in a link's text or in HTML stays as it is, because GFM links no URL there.
 
 ## Presets and profiles
 
@@ -320,14 +371,15 @@ Any profile works with any preset. Here phpBB tags render as Reddit Markdown:
 ```python
 from bbcodex import BBCode
 
-print(BBCode(profile="phpbb", preset="reddit").convert("[s]old[/s] [sup]2[/sup]"))
+bb = BBCode(profile="phpbb", preset="reddit")
+print(bb.convert("[s]old[/s] [sup]2[/sup]"))
 ```
 
-```text
+```markdown
 ~~old~~ ^(2)
 ```
 
-A profile tag with a `template` renders as written under every preset. Use it for a tag that no role describes. The `common` profile gives `[color]` the template `{content}`:
+A profile's tag that has a `template` renders as the template says under every preset. Use it for a tag that no role describes. The `common` profile gives `[color]` the template `{content}`:
 
 ```python
 from bbcodex import BBCode
@@ -335,13 +387,13 @@ from bbcodex import BBCode
 print(BBCode(preset="reddit").convert("[color=red]warm[/color]"))
 ```
 
-```text
+```markdown
 warm
 ```
 
 ## Inspecting presets
 
-`bbcodex profiles show` lists a preset's roles:
+`bbcodex profiles show` lists a preset's roles, with each role's main template. It is a summary: a role's other templates, its variants and its pipe-table form don't show, and they can change the Markdown for a given tag.
 
 ```bash
 bbcodex profiles show gfm | head -n 12
@@ -358,8 +410,22 @@ bold           template  **{content}**
 caution        template  > **Caution:**
                          {content}
 code           template  `{content}`
-email          template  [{content}](mailto:{attr|url})
+email          template  [{content}](mailto:{attr.0|url})
 highlight      template  <mark>{content}</mark>
+```
+
+To see what a preset writes for a given post, convert the post with it. The `spoiler` template in the summary says `Spoiler`, but a spoiler with a title uses `template_with_attr`, which shows the title:
+
+```bash
+printf '[spoiler=Ending]twist[/spoiler]\n' | bbcodex convert --preset gfm
+```
+
+```markdown
+<details><summary>Ending</summary>
+
+twist
+
+</details>
 ```
 
 List all available profiles and presets:

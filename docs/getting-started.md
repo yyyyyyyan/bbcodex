@@ -4,13 +4,25 @@ This tutorial takes one forum post from BBCode to Markdown. Each step shows the 
 
 ## Install
 
-bbcodex needs Python 3.12 or later. In a virtual environment, install it with the `cli` extra, which gives you both the library and the `bbcodex` command:
+bbcodex needs Python 3.12 or later. The Python steps of this tutorial need the library, and the command-line steps need the `bbcodex` command:
 
-```bash
-pip install "bbcodex[cli]"
-```
+=== "Python"
 
-The [home page](index.md#install) lists the other ways to install bbcodex.
+    Add the library to your project, in its virtual environment:
+
+    ```bash
+    pip install bbcodex
+    ```
+
+=== "Command line"
+
+    Install the command as a tool, with [uv](https://docs.astral.sh/uv/):
+
+    ```bash
+    uv tool install "bbcodex[cli]"
+    ```
+
+[Install](index.md#install) on the home page gives the other ways: `uv add` for the library, and pipx or pip for the command.
 
 ## Convert a post
 
@@ -177,11 +189,12 @@ A broken post is not an error: `convert` recovers from it, and `validate` report
 
 | When you | bbcodex | Read more |
 |---|---|---|
-| Create the converter with `BBCode(...)` | Raises if it can't load the profile or the preset, with `ProfileNotFoundError` for a profile name that it can't find, for example. | [API reference](api.md#bbcodex.BBCode) |
+| Create the converter with `BBCode(...)` | Raises a subclass of `BBCodexError` for a profile, preset or layer name that it can't find or doesn't accept. `ProfileNotFoundError` is one. | [API reference](api.md#bbcodex.BBCode) |
+| Create it with a profile of your own | Raises `ValueError` or `TypeError` when the profile file is not valid, and `OSError` when the file can't be read. None of the three is a `BBCodexError`. | [Custom profiles](guide/profiles.md#custom-profiles) |
 | Convert with `convert()` | Recovers from an unclosed or misnested tag. Raises `UnknownTagError` for an unknown tag when `unknown_tags` is `"error"`, and `OutputTooLargeError` when the output passes its size limit. | [Unknown tag handling](guide/profiles.md#unknown-tag-handling), [Output size](limits.md#output-size) |
-| Check with `validate()` | Returns each structural issue, and raises for none of them. | [Limits](limits.md) |
+| Check with `validate()` | Returns the structural issues. It never raises for them. | [`validate`](api.md#bbcodex.BBCode.validate) |
 
-Each of these exceptions is a subclass of `BBCodexError`, and carries the value that caused it:
+Each subclass of `BBCodexError` carries the value that caused it:
 
 === "Python"
 

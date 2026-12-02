@@ -57,7 +57,7 @@ Text goes through one module per stage: `bbcodex/parser.py` builds the tree, `bb
 A profile maps each tag to a role, such as `bold`, or gives it a template. A preset renders roles for one Markdown flavor and adds no tags. `docs/adr/0009-profiles-map-tags-to-roles.md` records why, and `docs/writing-standard.md` defines the terms.
 
 - The public API is `bbcodex.__all__` and the public methods of `BBCode`. A change to either is a breaking change; say so in the pull request.
-- Add a new tag as data, in a tag definition in a profile. If it needs a new role, add the role to every built-in preset. Never add an `if name == "...":` branch. Delete a TOML entry that is identical to the one in the layer it builds on.
+- Add a new tag as data, in a tag definition in a profile. If it needs a new role, add the role to `_ROLE_VOCABULARY` in `tests/test_profiles.py`, define it in `commonmark`, which every built-in preset builds on, and define it again in another preset only where its Markdown differs. Never add an `if name == "...":` branch. Delete a TOML entry that is identical to the one in the layer it builds on.
 - Put each change in the module that owns the concern. Transform logic stays out of the parser, and Markdown cleanup stays in `postprocess.py`.
 - Library code is pure. It reads only its built-in TOML and the profile directories that the caller passes. It keeps no global state.
 - Before you write a helper, look for an existing one: `Node`, the exceptions, `TagDef`, `load_profile`, `emit_bbcode`, `normalize_block_spacing`, and the fixture helpers in `tests/conftest.py`.

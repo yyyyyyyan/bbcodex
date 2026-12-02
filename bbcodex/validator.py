@@ -18,7 +18,7 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class ValidationIssue:
-    """Describe a validation issue found in BBCode text.
+    """One issue that ``validate`` found in BBCode.
 
     :param tag: The tag name involved in the issue.
     :param message: A human-readable description of the issue.

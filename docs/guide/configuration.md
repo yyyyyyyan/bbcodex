@@ -15,11 +15,12 @@ unknown_tags = "strip"
 With this file, `convert` reads phpBB tags, writes Reddit Markdown and drops the unknown `[kbd]` tag:
 
 ```bash
-printf '[spoiler]It took me ten minutes.[/spoiler]\nPress [kbd]C[/kbd].\n' > post.bbcode
+printf '[spoiler]It took me ten minutes.[/spoiler]\nPress [kbd]C[/kbd].\n' \
+  > post.bbcode
 bbcodex convert post.bbcode
 ```
 
-```text
+```markdown
 >!It took me ten minutes.!<
 
 Press C.
@@ -32,7 +33,7 @@ Every setting is optional.
 | Key | Type | Default | What it sets |
 |---|---|---|---|
 | `default_profile` | string | `"common"` | The profile of `convert`, `validate` and `fix` |
-| `default_preset` | string | `"gfm"` | The preset of `convert`, when the profile has no `markdown_preset` |
+| `default_preset` | string | `"gfm"` | The preset of `convert`, when the profile has no `markdown_preset`. `validate` and `fix` load it too, so a preset that doesn't exist stops them |
 | `unknown_tags` | `"passthrough"`, `"strip"` or `"error"` | `"passthrough"` | How `convert`, `validate` and `fix` treat an unknown tag, when the profile has no `unknown_tags` |
 | `escape` | boolean | `true` | Whether `convert` escapes plain text that Markdown would read as syntax |
 
@@ -42,18 +43,21 @@ Every command reads the file. A command stops with exit code 1 when the file is 
 ✗ Error: /home/alice/.config/bbcodex/config.toml: 'default_profile' must be a string, got integer 5
 ```
 
-An `unknown_tags` value outside the three stops `convert`, `validate` and `fix`, with `Invalid unknown_tags value: 'drop'`. bbcodex ignores every other key.
+An `unknown_tags` value that is not one of the three stops `convert`, `validate` and `fix`, with the message `Invalid unknown_tags value: 'drop'`. bbcodex ignores every other key.
 
 ## Which setting applies
 
-A command-line option overrides the configuration file. The profile's own `markdown_preset` and `unknown_tags` sit between the two:
+A command-line option overrides the configuration file. The profile's own `markdown_preset`, `unknown_tags` and `html_entities` sit between the two. The table gives the order for every command:
 
-| Setting | From highest to lowest priority |
-|---|---|
-| Profile | `--profile`, `default_profile`, `common` |
-| Preset | `--preset`, the profile's `markdown_preset`, `default_preset`, `gfm` |
-| Unknown tags | `--unknown-tags`, the profile's `unknown_tags`, `unknown_tags`, `passthrough` |
-| Escaping | `--escape` or `--no-escape`, `escape`, on |
+| Setting | Commands | From highest to lowest priority |
+|---|---|---|
+| Profile | `convert`, `validate`, `fix` | `--profile`, `default_profile`, `common` |
+| Preset | `convert`, `validate`, `fix` | `--preset`, the profile's `markdown_preset`, `default_preset`, `gfm`. Only `convert` has `--preset`. `validate` and `fix` start at the profile's `markdown_preset`. They stop when the preset doesn't exist, although their result doesn't depend on it |
+| Unknown tags | `convert`, `validate`, `fix` | `--unknown-tags`, the profile's `unknown_tags`, the configuration file's `unknown_tags`, `passthrough`. `fix` has no `--unknown-tags`, so it starts at the profile's |
+| Escaping | `convert` | `--escape` or `--no-escape`, `escape`, on |
+| HTML entities | `convert` | `--html-entities` or `--no-html-entities`, the profile's `html_entities`, off |
+
+[Unknown tag handling](profiles.md#unknown-tag-handling) says what each unknown-tag strategy does in each command.
 
 With the file above, `--preset` overrides `default_preset`:
 
@@ -61,7 +65,7 @@ With the file above, `--preset` overrides `default_preset`:
 bbcodex convert --preset gfm post.bbcode
 ```
 
-```text
+```markdown
 <details><summary>Spoiler</summary>
 
 It took me ten minutes.
@@ -79,7 +83,7 @@ The CLI also finds profiles in `bbcodex/profiles/` next to the configuration fil
 2. `bbcodex/profiles/` in the configuration directory.
 3. The built-in profiles.
 
-The [profiles guide](profiles.md#custom-profiles) shows how to write one.
+The [profiles guide](profiles.md#custom-profiles) shows how to write a profile.
 
 ## Environment variables
 

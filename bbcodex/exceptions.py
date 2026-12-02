@@ -4,11 +4,11 @@ from __future__ import annotations
 
 
 class BBCodexError(Exception):
-    """Represent the base exception for all bbcodex errors."""
+    """Base exception for bbcodex errors."""
 
 
 class UnknownTagError(BBCodexError):
-    """Signal that an unknown tag was encountered and ``unknown_tags`` is ``error``.
+    """Error for an unknown tag when ``unknown_tags`` is ``"error"``.
 
     :param tag: The unknown tag name.
     :param position: Character offset of the tag in the source text.
@@ -21,10 +21,11 @@ class UnknownTagError(BBCodexError):
 
 
 class OutputTooLargeError(BBCodexError):
-    """Signal that converting would produce more output than the limit allows.
+    """Error for a conversion whose output would pass the limit.
 
     ``BBCode.convert`` sets the limit from the length of its input and the
-    instance's ``max_output_ratio``.
+    instance's ``max_output_ratio``. It checks the Markdown against the
+    limit, and before that the text that the profile's regex tags leave.
 
     :param limit: The limit, in characters.
     """
@@ -35,7 +36,7 @@ class OutputTooLargeError(BBCodexError):
 
 
 class ProfileNotFoundError(BBCodexError):
-    """Signal that a profile cannot be found in any search path.
+    """Error for a profile name that bbcodex can't find.
 
     :param name: The profile name that was not found.
     """
@@ -46,7 +47,7 @@ class ProfileNotFoundError(BBCodexError):
 
 
 class InvalidNameError(BBCodexError):
-    """Signal that a profile, preset, or layer name is not a plain name.
+    """Error for a profile, preset or layer name that is not a plain name.
 
     A plain name cannot reach a file outside the profile directories: it is
     not empty, does not start with ``.``, contains no slash, backslash or
@@ -68,7 +69,7 @@ class InvalidNameError(BBCodexError):
 
 
 class CircularLayerError(BBCodexError):
-    """Signal that a circular layer dependency was detected.
+    """Error for a layer that builds on itself, directly or through other layers.
 
     :param layer: The layer name that caused the cycle.
     :param chain: The layer resolution chain that led to the cycle.
@@ -82,7 +83,7 @@ class CircularLayerError(BBCodexError):
 
 
 class PresetNotFoundError(BBCodexError):
-    """Signal that a markdown preset cannot be found.
+    """Error for a preset name that bbcodex can't find.
 
     :param name: The preset name that was not found.
     """

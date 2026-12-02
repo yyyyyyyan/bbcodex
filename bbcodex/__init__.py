@@ -1,7 +1,8 @@
 """Convert BBCode to Markdown.
 
-Provide the ``BBCode`` class as the single public entry point for
-converting, validating, and fixing BBCode text.
+``BBCode`` is the entry point: create an instance, then call its
+``convert``, ``validate`` or ``fix`` method. ``bbcodex.__version__`` is
+the installed version, as a string.
 """
 
 from __future__ import annotations
@@ -250,52 +251,50 @@ def _bind_roles(
 
 
 class BBCode:
-    """Convert BBCode to Markdown.
+    """A BBCode converter, which also validates and fixes BBCode.
 
-    Single entry point for converting BBCode to Markdown, validating
-    BBCode, and fixing malformed BBCode. Supports profile-based
-    configuration and programmatic tag definitions.
+    An instance takes all its options when it is created and never changes:
+    ``with_tags()`` returns a new one. Every parameter after ``preset`` is
+    keyword-only. The [limits][] page gives the limits that apply to
+    ``convert``, ``validate`` and ``fix``.
 
-    All configuration is provided at construction time. ``with_tags()``
-    derives a new instance with additional or overridden tags, and leaves
-    the original instance unchanged. Every parameter after ``preset`` is
-    keyword-only. The [limits][] page lists what ``convert``, ``validate``
-    and ``fix`` can't do.
+    A profile, preset or layer name that bbcodex can't find or doesn't
+    accept raises a subclass of ``BBCodexError``, such as
+    ``ProfileNotFoundError``, and so do layers that form a cycle. A profile
+    file that can't be read raises ``OSError``, and one that is not valid
+    raises ``ValueError`` or ``TypeError``.
 
-    :param profile: Profile name to load (default: ``"common"``, used only
-        when this is ``None``). A name that is not a plain name, such as an
-        empty one or one with a path separator, raises ``InvalidNameError``,
-        and so does a bad layer name in the profile.
-    :param preset: Markdown preset that renders role-mode tags (default:
-        the profile's ``markdown_preset``, else ``"gfm"``, used only when
-        this is ``None``). A bad name raises ``InvalidNameError`` here and in
-        ``markdown_preset``.
-    :param profile_dirs: Additional directories to search for profiles.
-    :param unknown_tags: Override unknown tag handling
-        (``"passthrough"``, ``"strip"``, or ``"error"``).
-    :param extra_tags: Additional tag definitions to merge on top of the
-        profile (overrides profile tags with the same name). A role-mode
-        definition whose role the preset does not define raises
-        ``ValueError``.
-    :param max_output_ratio: Most output characters ``convert`` produces
-        per input character, never fewer than ``MIN_OUTPUT_LIMIT`` in
-        total. Past the limit, ``convert`` raises ``OutputTooLargeError``.
-        The limit can be raised but not removed: a value that is not a
-        positive, finite number raises ``ValueError``, and a value that is
-        not a number raises ``TypeError``.
-    :param escape: Escape plain text, so that ``convert`` gives Markdown
-        that shows it as the forum did (default ``True``). A character gets
-        a backslash, or an entity, only where the preset's Markdown would
-        read it as syntax. Pass ``False`` when the text is Markdown already.
+    :param profile: Name of the profile that lists the tags (default
+        ``"common"``).
+    :param preset: Name of the preset that renders the roles (default: the
+        profile's ``markdown_preset``, else ``"gfm"``).
+    :param profile_dirs: Directories to search for a profile before the
+        built-in profiles.
+    :param unknown_tags: What to do with a tag that the profile doesn't
+        define: ``"passthrough"``, ``"strip"`` or ``"error"`` (default: the
+        profile's ``unknown_tags``).
+        [Unknown tag handling][unknown-tag-handling] describes each one.
+    :param extra_tags: Tag definitions to add to the profile's. A
+        definition replaces the profile's tag of the same name. One that
+        names a role that the preset doesn't define raises ``ValueError``.
+    :param max_output_ratio: Output characters that ``convert`` allows per
+        input character, 250 by default. The limit is this ratio times the
+        length of the input, or 1,000,000 characters when that is more.
+        Output past it raises ``OutputTooLargeError``, and so does the
+        text that the profile's regex tags leave, which ``convert`` checks
+        before it parses. The limit is on what ``convert`` writes, not on
+        the size of the input or the time that ``convert`` takes:
+        [Output size][output-size] has examples. The ratio can be
+        raised but the limit can't be removed: a value that is not a
+        positive, finite number raises ``ValueError``, and one that is not
+        a number raises ``TypeError``.
+    :param escape: Whether to escape the plain text that Markdown would
+        read as syntax. Pass ``False`` when the text is Markdown already.
         Attribute values and URLs are encoded either way.
-    :param html_entities: Decode the HTML entities of the text, for a
-        platform that stores it HTML-escaped once, as RED does
-        (default: the profile's ``html_entities``, used only when this is
-        ``None``). ``convert`` decodes after parsing, so ``&#91;b&#93;`` is
-        the text ``[b]``. It decodes a named entity of 2 to 7 characters and
-        a decimal one of 2 to 5 digits, each with its semicolon, as Gazelle
-        does, and leaves any other ``&`` as written. ``validate`` and
-        ``fix`` keep the entities.
+    :param html_entities: Whether to decode the HTML entities of the text,
+        for a platform that stores it HTML-escaped once (default: the
+        profile's ``html_entities``).
+        [What bbcodex reads][what-bbcodex-reads] says when to set it.
     """
 
     _config: _ResolvedConfig
@@ -352,18 +351,13 @@ class BBCode:
     def with_tags(
         self, tags: dict[str, TagDef] | None = None, /, **kw_tags: TagDef
     ) -> BBCode:
-        r"""Derive a new instance with additional or overridden tags.
+        r"""Return a new instance with tags added or replaced.
 
-        Return a new ``BBCode`` instance whose tag set is the union of
-        this instance's tags and the provided tag definitions. Where
-        names overlap, the new definitions win. The original instance
-        is never mutated.
-
-        Tag names that are not valid Python identifiers, such as ``*``
-        and ``#``, can be passed via the ``tags`` dict. When both ``tags``
-        and keyword arguments are provided, keyword arguments take
-        precedence on name collisions. Role-mode definitions are bound
-        to this instance's preset; an undefined role raises ``ValueError``.
+        A definition replaces the tag of the same name, and this instance
+        stays as it was. Pass a name that is not a Python identifier, such
+        as ``*``, in ``tags``. A keyword argument wins over ``tags`` for the
+        same name. A definition that names a role that the preset doesn't
+        define raises ``ValueError``.
 
         ```python
         >>> bb = BBCode().with_tags(kbd=TagDef(template="<kbd>{content}</kbd>"))
@@ -372,11 +366,9 @@ class BBCode:
 
         ```
 
-        :param tags: Tag definitions to add or override (accepts any
-            tag name, including non-identifier names like ``*``).
-        :param **kw_tags: Tag definitions to add or override (tag
-            names must be valid Python identifiers).
-        :returns: A new ``BBCode`` instance with the merged tags.
+        :param tags: Tag definitions by tag name.
+        :param **kw_tags: Tag definitions, each under its tag name.
+        :returns: The new instance.
         """
         config = self._config
         added = _bind_roles({**(tags or {}), **kw_tags}, config.roles, config.preset)
@@ -385,17 +377,11 @@ class BBCode:
         return new
 
     def convert(self, text: str) -> str:
-        """Convert BBCode text to Markdown.
+        """Convert BBCode to Markdown.
 
-        Apply regex pre-processing passes, parse the text into an AST,
-        and transform the AST into Markdown using the configured tag
-        definitions. With ``escape``, plain text is escaped where the
-        preset's Markdown would read it as syntax.
-
-        A closing tag that ends the tags opened inside it opens them again
-        after it, as ``fix()`` does, so ``[b][i]x[/b]y[/i]`` renders ``y``
-        in italics too. With ``unknown_tags="passthrough"``, a tag that the
-        profile does not define is text, written as it is.
+        ``convert`` recovers from an unclosed or misnested tag as ``fix()``
+        does, so it raises for neither. With ``unknown_tags="error"``, a tag
+        that the profile doesn't define raises ``UnknownTagError``.
 
         ```python
         >>> BBCode().convert("[b]Hello[/b] [i]world[/i]")
@@ -403,11 +389,10 @@ class BBCode:
 
         ```
 
-        :param text: The BBCode source text.
-        :returns: The converted Markdown text.
-        :raises OutputTooLargeError: If the output would pass
-            ``max_output_ratio`` characters per input character, or
-            ``MIN_OUTPUT_LIMIT`` characters when that is more.
+        :param text: The BBCode to convert.
+        :returns: The Markdown.
+        :raises OutputTooLargeError: If the output would pass the limit
+            that ``max_output_ratio`` sets.
         """
         escape = self._config.escape
         html_entities = self._config.html_entities
@@ -462,11 +447,11 @@ class BBCode:
         return markdown
 
     def validate(self, text: str) -> list[ValidationIssue]:
-        """Validate BBCode text and return a list of issues.
+        """Return the structural issues in BBCode.
 
-        Check for structural issues, such as unclosed and misnested tags,
-        and for unknown tags when ``unknown_tags`` is ``"error"``. Every
-        position is an offset into ``text``.
+        An issue is an unclosed or misnested tag, for example. An unknown
+        tag is one too when ``unknown_tags`` is ``"error"``. Every position
+        is an offset into ``text``.
 
         ```python
         >>> BBCode().validate("[b]bold")
@@ -474,8 +459,8 @@ class BBCode:
 
         ```
 
-        :param text: The BBCode source text.
-        :returns: A list of validation issues sorted by position.
+        :param text: The BBCode to check.
+        :returns: The issues, sorted by position.
         """
         text, _, _ = self._mask_regex_tags(text)
         validator_strategy: Literal["passthrough", "error"] = (
@@ -496,18 +481,21 @@ class BBCode:
         )
 
     def fix(self, text: str) -> str:
-        """Fix structural issues in BBCode text.
+        """Return the BBCode with its structural issues fixed.
 
-        Parse the text with error recovery and re-emit a corrected
-        version. Unclosed tags are closed, a link or other ``single_line``
-        tag at the first blank line in its content. A misnested tag is
-        closed where its enclosing tag ends and opened again after it, so
-        ``[b][i]x[/b][/i]`` becomes ``[b][i]x[/i][/b]``. A link, a list or
-        another tag that sets ``reopen = False`` is not opened again, and its
-        late closing tag is dropped. A closing tag that matches no opening
-        tag is kept as text. Closing tags go before the
-        whitespace that ends the text. The result is BBCode, and fixing
-        changes nothing that ``convert()`` renders, within the [limits][].
+        The result is still BBCode, and fixing changes nothing that
+        ``convert()`` renders, within the [limits][].
+
+        - An unclosed tag is closed where the tag around it ends, or at the
+          end of the text, before the whitespace that ends it. A link or
+          another ``single_line`` tag is closed at the first blank line in
+          its content.
+        - A misnested tag is closed where the tag around it ends and opened
+          again after it, so ``[b][i]x[/b][/i]`` becomes
+          ``[b][i]x[/i][/b]``. A link, a list or another tag that sets
+          ``reopen = False`` is not opened again, and its late closing tag
+          is dropped.
+        - A closing tag that matches no opening tag stays, as text.
 
         ```python
         >>> BBCode().fix("[b][i]x[/b][/i]")
@@ -515,8 +503,8 @@ class BBCode:
 
         ```
 
-        :param text: The BBCode source text.
-        :returns: The fixed BBCode text.
+        :param text: The BBCode to fix.
+        :returns: The fixed BBCode.
         """
         text, saved, fillers = self._mask_regex_tags(text)
         fixed = _validator_fix(
@@ -542,12 +530,11 @@ class BBCode:
 
     @property
     def tags(self) -> MappingProxyType[str, TagDef]:
-        """Return the immutable mapping of tag names to definitions.
+        """Return a read-only mapping of tag names to definitions.
 
-        Role-mode tags appear already bound: each carries the active
-        preset's rendering for its role. Regex-mode definitions are left
-        out: they match text by their pattern, and their names, such as
-        ``headline_1``, are not tags a post can contain.
+        A role-mode tag holds the template that the active preset gives its
+        role. Regex-mode definitions are left out, because their names,
+        such as ``headline_1``, are not tags that a post can contain.
 
         ```python
         >>> BBCode().tags["b"].template

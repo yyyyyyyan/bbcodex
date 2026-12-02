@@ -4,18 +4,20 @@ A profile describes one platform: which BBCode tags it recognizes, how each tag 
 
 ## Built-in profiles
 
-| Profile | Engine | Layers |
-|---------|--------|--------|
-| `common` | Any: the tags that most platforms share | none |
-| `bbcode_org` | Any: the tags of the bbcode.org reference | `common` |
-| `phpbb` | phpBB | `common` |
-| `xenforo` | XenForo | `common` |
-| `vbulletin` | vBulletin | `common` |
-| `gazelle` | Gazelle | `common` |
-| `ggn` | Gazelle | `gazelle` |
-| `ops` | Gazelle | `gazelle` |
-| `red` | Gazelle | `gazelle` |
-| `unit3d` | UNIT3D | `common` |
+| Profile | Platform | Layers | What sets it apart |
+|---------|----------|--------|--------------------|
+| `common` | Any | none | The general-purpose profile, and the default: bold, links, quotes, code, lists, tables and the other tags that most platforms share |
+| `bbcode_org` | Any | `common` | The `[ul]`, `[ol]` and `[li]` lists and the `[youtube]` tag of the [bbcode.org reference][bbcode-org] |
+| `phpbb` | phpBB | `common` | `[attachment]` |
+| `xenforo` | XenForo | `common` | `[media]` embeds, `[ispoiler]`, `[icode]`, `[plain]` and the `[heading=1]` to `[heading=3]` headings |
+| `vbulletin` | vBulletin | `common` | `[php]`, `[noparse]`, `[indent]` and `[attach]` |
+| `gazelle` | Gazelle | `common` | `[hide]` spoilers and `[*]` lines without a `[list]`. It decodes HTML entities in the text, ends a `[code]` at the closing tag of the tag around it, and never opens a tag again after a misnest |
+| `ggn` | GGn | `gazelle` | `[important]` as bold, where other profiles make it a callout, video embeds such as `[youtube]`, and symbols such as `[char]pound[/char]` |
+| `ops` | OPS | `gazelle` | Text without HTML entities, so `&amp;` shows as written. It drops `[mp3]` and `[headline]`, and adds `[box]` and `[pad]` |
+| `red` | RED | `gazelle` | `[rule]` links to the site's rules and `[php]`. It drops `[mp3]` and `[headline]` |
+| `unit3d` | UNIT3D | `common` | `[h1]` to `[h6]`, `[small]`, `[youtube]`, `[video]` and `[comparison]` |
+
+[bbcode-org]: https://www.bbcode.org/reference.php
 
 The `phpbb` profile reads the BBCode that phpBB's edit box shows. phpBB 3.0 stores a post with a `bbcode_uid` on every tag and HTML entities, and phpBB 3.2 and later store it as XML. Neither is BBCode as the editor shows it, so convert the text of the edit box, not the stored column. [What bbcodex reads](../getting-started.md#what-bbcodex-reads) covers HTML entities.
 
@@ -35,7 +37,7 @@ bbcodex convert --profile phpbb input.bbcode
 
 ## Layers
 
-A profile can build on other profiles, its layers, and take their tag definitions. The `vbulletin` profile builds on `common`, takes all its tags, and adds vBulletin's own, such as `[php]`:
+A profile can build on other profiles, which are its layers, and take their tag definitions. The `vbulletin` profile builds on `common`, takes all its tags, and adds vBulletin's own, such as `[php]`:
 
 ```toml
 # vbulletin.toml, in part
@@ -50,9 +52,9 @@ raw = true
 
 A layer can have layers of its own, and bbcodex resolves them all. When two layers define the same tag, the last layer in the list wins.
 
-The layers of a built-in profile are always built-in profiles, also when your own profile builds on it. A `common.toml` in your profile directory does not change `xenforo`. To change what a built-in profile does, write a profile of your own that layers on it and overrides the tags.
+The layers of a built-in profile are always built-in profiles, even when your own profile builds on it. A `common.toml` in your profile directory does not change `xenforo`. To change what a built-in profile does, write a profile of your own that layers on it and overrides the tags.
 
-A layer file may contain only `description`, `layers`, `tags`, `exclude_tags`, `reopen`, `html_entities` and `raw_ends_at_parent`. The tags of the layers merge, and `exclude_tags` removes tags, as described above. The three flags, `reopen`, `html_entities` and `raw_ends_at_parent`, work differently: a profile that doesn't set one takes it from the last of its layers that does. The profile-level keys `markdown_preset` and `unknown_tags` belong in the profile that uses the layer, and a layer that sets one of them raises `ValueError`.
+A layer file may contain only `description`, `layers`, `tags`, `exclude_tags`, `reopen`, `html_entities` and `raw_ends_at_parent`. The tags of the layers merge as described above, and `exclude_tags` removes tags as [Excluding tags](#excluding-tags) describes. The three flags, `reopen`, `html_entities` and `raw_ends_at_parent`, work differently: a profile that doesn't set one takes it from the last of its layers that does. `markdown_preset` and `unknown_tags` set the defaults of the profile that you select, so they belong in that profile: a layer that sets one of them raises `ValueError`.
 
 ## Excluding tags
 
@@ -67,23 +69,50 @@ A layer can set `exclude_tags` too. It removes tags from what that layer and the
 
 ## Custom profiles
 
-The CLI also looks for profiles in your configuration directory:
+You can write a profile for your own platform in TOML and load it by name. The Markdown still comes from one of the five presets that ship with bbcodex: a preset can't be loaded from a file of your own, and a new one is added to bbcodex itself, as [Adding a preset](../contributing.md#adding-a-preset) describes.
 
-```text
-~/.config/bbcodex/profiles/myprofile.toml
+Save this profile as `profiles/myforum.toml`. It takes every tag of `common`, maps `[strike]` to the `strikethrough` role, and gives `[rainbow]` a template that keeps only its content:
+
+```toml
+description = "My forum"
+layers = ["common"]
+
+[tags.strike]
+role = "strikethrough"
+
+[tags.rainbow]
+template = "{content}"
 ```
 
-Or pass a directory:
+Name the profile, and the directory that holds it, when you convert:
 
 ```bash
-bbcodex convert --profile myprofile --profile-dir ./profiles input.bbcode
+printf '[strike]old[/strike] [sup]2[/sup] [rainbow]hi[/rainbow]\n' > post.bbcode
+bbcodex convert --profile myforum --profile-dir profiles post.bbcode
 ```
 
-The library reads only the directories that you pass:
+```markdown
+~~old~~ <sup>2</sup> hi
+```
+
+`[strike]` and `[sup]` map to roles, so their Markdown follows the preset. `[rainbow]` has a template, so it renders the same under every preset. With `--preset reddit`, the same command prints `~~old~~ ^(2) hi`.
+
+From Python, pass the directory in `profile_dirs`:
 
 ```python
-converter = BBCode(profile="myprofile", profile_dirs=["./profiles"])
+from bbcodex import BBCode
+
+converter = BBCode(profile="myforum", profile_dirs=["profiles"])
+print(converter.convert("[strike]old[/strike] [rainbow]hi[/rainbow]"))
 ```
+
+```markdown
+~~old~~ hi
+```
+
+The CLI also finds a profile in `bbcodex/profiles/` in your configuration directory, such as `~/.config/bbcodex/profiles/myforum.toml`, so there you can leave out `--profile-dir`. The library reads only the directories that you pass.
+
+To give the profile a default preset or a policy for unknown tags, add `markdown_preset` or `unknown_tags` to it. With `markdown_preset = "reddit"` in `myforum.toml`, the first command prints `~~old~~ ^(2) hi`. These two keys belong only in a profile that you select, because a profile that is used as a layer can't set them. To share tags among several profiles, put the tags in a layer without these keys, and set the keys in each profile that builds on it.
 
 ### Names
 
@@ -93,7 +122,9 @@ bbcodex looks up a profile, a layer and a preset by name, and the name is the fi
 - contains no `/`, no `\`, no `:` and no control character
 - is not a Windows device name such as `nul`, `con` or `com1`, with or without an extension
 
-Letters in any script, digits, `.`, `_`, `-` and spaces are fine, so `phpbb.v3` and `fórum` work. Any other name raises `InvalidNameError`. So a name from user input, from `layers`, from `markdown_preset` or from `config.toml` can't reach a file outside the profile directories. An empty name is rejected too: only `None` selects the default.
+Letters in any script, digits, `.`, `_`, `-` and spaces are fine, so `phpbb.v3` and `fórum` work. Any other name raises `InvalidNameError`, and so does an empty one: only `None` selects the default.
+
+So a name from user input, from `layers`, from `markdown_preset` or from `config.toml` can't reach a file outside the profile directories by itself. A symbolic link inside one of those directories can: bbcodex trusts the directories in `profile_dirs` and `--profile-dir`, checks the name and not the file, and follows the link wherever it leads.
 
 ```python
 from bbcodex import BBCode, InvalidNameError
@@ -114,54 +145,33 @@ Invalid profile name '../secrets': a name must not be empty, start with '.', con
 ! Skipped ~/.config/bbcodex/profiles/.old.toml: Invalid profile name '.old': a name must not be empty, ...
 ```
 
-The directories in `profile_dirs` and `--profile-dir` are trusted. bbcodex checks the name, not what the file is. It follows a symbolic link inside one of these directories, so a link can lead to a file outside it.
-
 ### Profile format
 
-A profile is a TOML file with these top-level keys and one `[tags.<name>]` table per tag:
-
-```toml
-# profiles/myforum.toml
-description = "My forum"
-layers = ["common"]
-markdown_preset = "reddit"
-unknown_tags = "passthrough"
-
-[tags.strike]
-role = "strikethrough"
-
-[tags.rainbow]
-template = "{content}"
-```
+A profile is a TOML file with these top-level keys and one `[tags.<name>]` table per tag. Every key is optional.
 
 | Key | Meaning |
 |-----|---------|
 | `description` | Text shown by `bbcodex profiles list`. |
 | `layers` | Profiles this one builds on. See [Layers](#layers). |
-| `markdown_preset` | Default preset for this profile, used when the caller names none. It adds no tags. See [Which preset applies](presets.md#which-preset-applies). |
-| `unknown_tags` | `passthrough` (default), `strip` or `error`. See [Unknown tag handling](#unknown-tag-handling). |
-| `html_entities` | `true` if the platform stores its text HTML-escaped once and shows each entity as its character, as Gazelle does. `convert` then decodes the entities of text and of attribute values, never as BBCode syntax, by the Gazelle rule: a named entity of 2 to 7 characters and a decimal one of 2 to 5 digits, each with its semicolon. `false` by default. It is on in `gazelle`, so in `red` and `ggn`, which build on it, and off in `ops`. A layer can set it too. `BBCode(html_entities=...)` and `--html-entities` override it. See [ADR 0014](../adr/0014-a-profile-can-say-its-text-holds-html-entities.md). |
+| `markdown_preset` | Default preset for this profile, used when the caller names none. It adds no tags. Only in a profile that you select: a layer that sets it raises `ValueError`. See [Which preset applies](presets.md#which-preset-applies). |
+| `unknown_tags` | `passthrough` (default), `strip` or `error`. Only in a profile that you select: a layer that sets it raises `ValueError`. See [Unknown tag handling](#unknown-tag-handling). |
+| `html_entities` | `true` if the platform stores its text HTML-escaped once and shows each entity as its character, as Gazelle does. `convert` then decodes the entities in text and in attribute values by Gazelle's rule: a named entity of 2 to 7 characters and a decimal one of 2 to 5 digits, each with its semicolon. A decoded character is never read as BBCode syntax. `false` by default. It is on in `gazelle`, and so in `red` and `ggn`, which build on it. It is off in `ops`. A layer can set it too. `BBCode(html_entities=...)` and `--html-entities` override it. See [ADR 0014](../adr/0014-a-profile-can-say-its-text-holds-html-entities.md). |
 | `exclude_tags` | Tags to remove from the layers and the profile's own definitions. See [Excluding tags](#excluding-tags). |
-| `reopen` | `true` (default) or `false`. With `false`, each tag whose own definition doesn't set `reopen` gets `reopen = false`. Raw tags, self-closing tags, items and containers are never opened again anyway, so the key changes the other tags, such as inline style: in `[b][i]x[/b]y[/i]`, the italic ends at `[/b]`, `y` is plain text, and the late `[/i]` is dropped. A tag whose own definition sets `reopen` keeps its value. `gazelle` sets `reopen = false`, because Gazelle never opens a tag again, and the profiles that build on it inherit it. A layer may set it too. See the `reopen` field in [Tag definition fields](#tag-definition-fields). |
-| `raw_ends_at_parent` | `false` (default) or `true`. With `true`, a raw tag such as `[code]` that is left open inside another tag ends at that tag's closing tag, even when its own closing tag comes later: in `[hide][code]a[/hide] b [code]c[/code]`, the first `[code]` ends at `[/hide]`, so `b` is text and `c` is code, and `validate` reports the first `[code]` as unclosed. With `false`, the first `[code]` holds everything up to `[/code]`. `gazelle` sets it, because Gazelle parses the content of each tag on its own, and so do the profiles that build on it. A layer may set it too. [ADR 0011](../adr/0011-items-close-implicitly.md) says why. |
+| `reopen` | `true` (default) or `false`. With `false`, each tag whose own definition doesn't set `reopen` gets `reopen = false`. Raw tags, self-closing tags, items and containers are never opened again anyway, so the key changes only the other tags, such as inline styles: in `[b][i]x[/b]y[/i]`, the italic ends at `[/b]`, `y` is plain text, and the late `[/i]` is dropped. A tag whose own definition sets `reopen` keeps its value. `gazelle` sets `reopen = false`, because Gazelle never opens a tag again, and the profiles that build on it inherit it. A layer may set it too. See the `reopen` field in [Tag definition fields](#tag-definition-fields). |
+| `raw_ends_at_parent` | `false` (default) or `true`. With `true`, a raw tag such as `[code]` that is left open inside another tag ends at that tag's closing tag, even when its own closing tag comes later: in `[quote][code]a[/quote] b [code]c[/code]`, the first `[code]` ends at `[/quote]`, so `b` is text and `c` is code, and `validate` reports the first `[code]` as unclosed. With `false`, the first `[code]` holds everything up to `[/code]`. [Raw tags](#raw-tags) shows both. `gazelle` sets it, because Gazelle parses the content of each tag on its own, and so do the profiles that build on it. A layer may set it too. [ADR 0011](../adr/0011-items-close-implicitly.md) says why. |
 | `[tags.<name>]` | One tag definition. See [Tag definition fields](#tag-definition-fields). |
-
-With this profile, `[strike]` follows the preset and `[rainbow]` keeps its template:
-
-```bash
-printf '[strike]old[/strike] [sup]2[/sup] [rainbow]hi[/rainbow]\n' > post.bbcode
-bbcodex convert --profile myforum --profile-dir profiles post.bbcode
-bbcodex convert --profile myforum --profile-dir profiles --preset commonmark post.bbcode
-```
-
-```text
-~~old~~ ^(2) hi
-<del>old</del> <sup>2</sup> hi
-```
 
 ### Tag definition fields
 
-A tag definition uses exactly one of three modes: role, template or regex. A tag may instead set only `self_closing = true`. Such a tag parses without a closing tag, but it has no rendering of its own, so bbcodex handles it like an [unknown tag](#unknown-tag-handling).
+A tag definition has one of three modes, which says where the tag's Markdown comes from:
+
+| The tag | Mode | Fields |
+|---|---|---|
+| Means what a role describes, such as bold or a spoiler | [Role](#role-mode) | `role` |
+| Renders the same Markdown under every preset | [Template](#template-mode) | `template` and the other template fields |
+| Is text that a regular expression matches before parsing | [Regex](#regex-mode) | `pattern`, with `replace` or with `role` |
+
+A tag that sets only `self_closing = true` has no mode. It parses without a closing tag, but has no rendering of its own, so bbcodex handles it like an [unknown tag](#unknown-tag-handling).
 
 #### Role mode
 
@@ -207,7 +217,7 @@ bb = BBCode(preset="obsidian").with_tags(mark=TagDef(role="highlight"))
 print(bb.convert("[mark]key point[/mark]"))
 ```
 
-```text
+```markdown
 ==key point==
 ```
 
@@ -230,11 +240,12 @@ A template may use `{content}` only once. A template that repeats it would doubl
 ```python
 from bbcodex import BBCode, TagDef
 
-bb = BBCode(extra_tags={"mail": TagDef(template="[{content}](mailto:{text|url})")})
+mail = TagDef(template="[{content}](mailto:{text|url})")
+bb = BBCode(extra_tags={"mail": mail})
 print(bb.convert("[mail][b]me@example.com[/b][/mail]"))
 ```
 
-```text
+```markdown
 [**me@example.com**](mailto:me@example.com)
 ```
 
@@ -244,8 +255,8 @@ A `{text}` or `{attr}` value is escaped for Markdown, so `[quote=[x](http://evil
 |---|---|---|
 | `url` | a link target or autolink | Percent-encodes spaces, control characters, `<`, `>`, `(`, `)`, `\`, `"` and `'` |
 | `image` | an image source | The same as `url`, and allows PNG, JPEG, GIF and WebP `data:image/` URLs |
-| `query` | one component of a query string, such as a name to search for | Percent-encodes every character but letters, digits, `-`, `.`, `_` and `~`, as UTF-8, so a `&`, `#` or `+` stays in the value. It is no link target by itself: write the URL's fixed start in the template |
-| `html` | text inside an HTML block, such as `<summary>` | Escapes `&`, `<`, `>`, `"` and `'` |
+| `query` | one component of a query string, such as a name to search for | Percent-encodes every character but letters, digits, `-`, `.`, `_` and `~`, as UTF-8, so a `&`, `#` or `+` stays in the value. The value is not a link target by itself: write the fixed start of the URL in the template |
+| `html` | HTML text, such as the text of `<summary>`, and a quoted text attribute, such as `title` | Escapes `&`, `<`, `>`, `"` and `'`. It doesn't make a value safe in an event-handler attribute or in CSS |
 | `raw` | a value that must stay as written | Inserts the value unchanged |
 
 `{content}` takes no filter, because it is Markdown already. An unknown filter raises `ValueError`, and so does a filter on a fence line, where the value becomes the info string. No check reads the scheme of an `html` value, so write a URL in an HTML attribute with `url`, as in `<a href="{attr|url}">`, or use a Markdown link.
@@ -261,7 +272,7 @@ A tag picks one of these template fields:
 | `template` | No other field applies |
 | `template_no_attr` | The tag has no attribute, or its attribute holds no value for a template that reads only `{attr.0}`, as `[quote=""]` and `[URL unfurl="true"]` do |
 | `template_with_attr` | The tag has an attribute |
-| `template_block` | The content holds a line break, the tag stands on a line of its own and not inside markup that holds no block, such as bold, or the tag has an attribute that `template_block` shows and the other template doesn't, such as a code block's language |
+| `template_block` | The content holds a line break; or the tag stands on a line of its own, outside markup that holds no block, such as bold; or the tag has an attribute that `template_block` shows and the other template doesn't, such as the language of a code block |
 | `template_inline` | The tag follows text on its line and its content holds no line break. A tag with an attribute and a `template_with_attr` uses that template instead |
 
 #### Regex mode
@@ -277,22 +288,26 @@ replace = '## {1}'
 ```python
 from bbcodex import BBCode, TagDef
 
-title = TagDef(pattern=r"\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]", replace="## {1}")
-print(BBCode(extra_tags={"title": title}).convert("[title] Release [b]notes[/b][/title]"))
+title = TagDef(
+    pattern=r"\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]",
+    replace="## {1}",
+)
+bb = BBCode(extra_tags={"title": title})
+print(bb.convert("[title] Release [b]notes[/b][/title]"))
 ```
 
-```text
+```markdown
 ## Release **notes**
 ```
 
 | Field | Meaning |
 |---|---|
 | `pattern` | A Python regular expression, matched against the whole input |
-| `replace` | The text that replaces each match. `{1}`, `{2}` and so on insert the groups of the match, and `{1|url}` percent-encodes one |
+| `replace` | The text that replaces each match. `{1}`, `{2}` and so on insert the groups of the match. A filter after the number encodes a group, as the next paragraph describes |
 | `sub_pattern` | Optional. A second regular expression, applied to each group of a match before the group fills `replace`. Set it together with `sub_replace`: a profile that sets only one of the two raises `ValueError` when it loads |
 | `sub_replace` | The text that replaces each match of `sub_pattern`, with its own `{1}`, `{2}` groups. Set it together with `sub_pattern` |
 
-`{1|url}` percent-encodes a group, and adjacent groups, as in `{1|url}{2|url}`, make one URL. `{1|query}` encodes a group as one component of a query string, as the `query` [filter](#template-mode) does, and each `{N|query}` stands alone. Regex output has no tag to drop, so an unsafe URL also gets its `:` and `&` percent-encoded. A browser then reads it as a relative path. The Markdown that a replacement writes, such as `## `, is not escaped. Neither is a `{1|url}` group in a link target: a Markdown link's destination, an autolink or an HTML attribute. The text of a plain `{1}` group is escaped like any other text, and so is a `{1|url}` group anywhere else.
+`{1|url}` percent-encodes a group, and adjacent groups, as in `{1|url}{2|url}`, make one URL. `{1|query}` encodes a group as one component of a query string, as the `query` [filter](#template-mode) does, and each `{N|query}` stands alone. A regex tag has no tag to drop when a URL is unsafe, so bbcodex percent-encodes the `:` and `&` of an unsafe URL too. A browser then reads it as a relative path. The Markdown that a replacement writes, such as `## `, is not escaped. Neither is a `{1|url}` group in a link target: a Markdown link's destination, an autolink or an HTML attribute. The text of a plain `{1}` group is escaped like any other text, and so is a `{1|url}` group anywhere else.
 
 `validate()` and `fix()` don't check the text that a regex tag matches, because `convert()` rewrites it into Markdown. They hide that text, so a `[b]` that opens in a `[title]` and closes after it is not paired. `fix()` returns the text as written, so `fix("[[Page]]")` is `[[Page]]`. A position in a validation issue is still an offset into the source.
 
@@ -312,7 +327,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
 | `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
-| `item_of` | string | The tag that holds this one as an item, as `list` holds `*`. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
+| `item_of` | string, or array of strings | The tag that holds this one as an item, as `list` holds `*`. An array names several tags that count as one container, as [Lists](#lists) shows. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
 | `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
 | `reopen` | bool | Set it to `false` for a tag that is not opened again after a misnest, such as a link: in `[b][url=u]x[/b]y[/url]`, the link ends at `[/b]`, and its late `[/url]` is dropped. With `true`, the default, the tag is opened again after the misnest, as `[i]` is in `[b][i]x[/b]y[/i]`. The `common` profile sets it on `[url]`, `[email]` and the table tags. A profile's top-level `reopen` sets it for each tag that doesn't set it itself. A tag that an `item_of` names is never opened again. [ADR 0013](../adr/0013-links-and-containers-stay-closed-after-a-misnest.md) says why |
 | `template_item` | string | The template of each item directly inside this tag, as `"- {content}"` renders the `[*]` items of a list. [Item templates](#item-templates) says how items are numbered and indented |
@@ -323,27 +338,33 @@ In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `att
 
 #### Raw tags
 
-Regex tags leave the content of a `raw` tag as written. A fence puts `{content}` on its own lines. When a template does that, the line break after the opening tag is dropped, and so is the one before the closing tag.
+Regex tags leave the content of a `raw` tag as written. A code fence puts `{content}` on lines of its own. When a template does that, bbcodex drops the line break after the opening tag and the one before the closing tag.
 
-A `raw` tag that is never closed holds the text up to the closing tag of a tag around it, or else to the end. An unclosed Markdown code fence does the same inside a block quote. So `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there. A raw tag with a closing tag anywhere later is closed by it, even past the closing tag of the tag around it.
+A `raw` tag that is never closed holds the text up to the closing tag of a tag around it. When no such closing tag follows, it holds the text to the end. An unclosed Markdown code fence does the same inside a block quote. So `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there.
+
+When a raw tag's own closing tag comes later than that, the profile's [`raw_ends_at_parent`](#profile-format) decides which closing tag ends it. Take this input:
+
+```text
+[quote][code]a[/quote] b [code]c[/code]
+```
+
+With `raw_ends_at_parent = false`, as in `common`, the first `[code]` runs on to `[/code]`, past the `[/quote]`. Its code is `a[/quote] b [code]c`, and `validate()` reports the `[quote]` as unclosed. With `raw_ends_at_parent = true`, as in `gazelle`, the first `[code]` ends at `[/quote]`. Its code is `a`, `b` is text, `c` is a second code span, and `validate()` reports the first `[code]` as unclosed.
 
 #### Distributed tags
 
-Whitespace at the start or end of the content, or of a line, moves outside the template as one space. `**` does not open or close next to whitespace. This holds for every `distribute` template, with or without delimiters, and not for a `raw` tag or one with `content_prefix`.
+Whitespace at the start or end of the content, or of a line, moves outside the template as one space, because a delimiter such as `**` does not open or close next to whitespace. This holds for every `distribute` template, whether it has delimiters or not, but not for a `raw` tag or a tag with `content_prefix`.
 
 A code fence and what it holds, a callout title, a block HTML tag and a rule are left as they are. A quote or list marker stays at the start of its line, so `[b]` around a quote or a code block marks up only the text.
 
 #### Item templates
 
-`{n}` is the item's number among the items directly inside the tag, from 1. The lines of an item after its first are indented to the column where `{content}` starts, so a nested list or a code block stays in the item. The tag starts on a line of its own, the whitespace between its items is dropped, and each item starts a line.
+`{n}` is the item's number among the items directly inside the tag, counted from 1. The lines of an item after the first are indented to the column where `{content}` starts, so a nested list or a code block stays in the item. The tag starts on a line of its own, the whitespace between its items is dropped, and each item starts a line.
 
-An item elsewhere uses its own template, indented the same way. The item's template takes every placeholder, and `{attr}` and `{text}` there are the item's own. An item with no content renders nothing.
+An item anywhere else uses its own template, indented the same way. The item's template takes every placeholder, and `{attr}` and `{text}` there are the item's own. An item with no content renders nothing.
 
 #### Pick a part of the attribute
 
-Some forums pack several values into one attribute, as in `[quote=bob|123]`, where `123` is the post. `attr_pattern` is a regular expression that is matched at the start of the attribute's first value, the one that `{attr.0}` writes. Group 1 replaces the attribute, so a template, or the role of a preset, sees only that part. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute does not match, or matches with an empty group 1, keeps its attribute, and a tag that no template renders keeps it too, so `[q=bob|123]` stays as written in the output of an unknown tag. The pattern never sees the quotes around the first value or a named pair after it: for `[quote="bob|123" title=t]` it sees `bob|123`. An attribute with only named pairs, such as `[quote=a=b]`, is matched as written, without quotes that wrap it whole.
-
-A regex tag may not set `attr_pattern`, and neither may a template tag that never uses `{attr}`: bbcodex raises `ValueError` for both.
+Some platforms pack several values into one attribute, as in `[quote=bob|123]`, where `123` is the post. `attr_pattern` keeps the part that the template needs. Here the quote shows only `bob`:
 
 ```python
 from bbcodex import BBCode, TagDef
@@ -353,13 +374,19 @@ bb = BBCode(extra_tags={"quote": quote})
 print(bb.convert("[quote=bob|123]hi[/quote]"))
 ```
 
-```text
+```markdown
 **bob:**
 
 > hi
 ```
 
-`validate()` and `fix()` don't read the attribute, so they report and keep it as written. Write the pattern to take time linear in the length of the attribute: bbcodex matches it once for each tag.
+`attr_pattern` is a regular expression that is matched at the start of the attribute's first value, the one that `{attr.0}` writes. Group 1 replaces the attribute, so a template, or the role of a preset, sees only that part. Like a regex tag's pattern, it ignores case, and `.` matches a line break.
+
+The pattern never sees the quotes around the first value, or a named pair after it: for `[quote="bob|123" title=t]` it sees `bob|123`. An attribute with only named pairs, such as `[quote=a=b]`, is matched as written, without quotes that wrap it whole.
+
+A tag whose attribute does not match, or matches with an empty group 1, keeps its whole attribute. So does a tag that no template renders, so an unknown `[q=bob|123]` keeps `bob|123` in its output. `validate()` and `fix()` don't read the attribute, so they report and keep it as written.
+
+A regex tag may not set `attr_pattern`, and neither may a template tag that never uses `{attr}`: bbcodex raises `ValueError` for both. Write the pattern so that it takes time linear in the length of the attribute, because bbcodex matches it once for each tag.
 
 ### Lists
 
@@ -389,7 +416,7 @@ second paragraph
 print(BBCode(profile="phpbb").convert(source))
 ```
 
-```text
+```markdown
 - First line
 
   second paragraph
@@ -400,7 +427,7 @@ print(BBCode(profile="phpbb").convert(source))
 - > A quote
 ```
 
-An item can belong to more than one tag. Give `item_of` a list, and the tags count as one container: an item ends at the next item whichever of them it is in, and a list of the other name nested in an item doesn't end it. The `bbcode_org` profile does this for `[li]`, which is an item of `[ul]`, a bullet list, and of `[ol]`, a numbered one:
+An item can belong to more than one tag. Give `item_of` a list, and the tags count as one container: an item ends at the next item, whichever of the tags it is in, and a nested list with the other name doesn't end it. The `bbcode_org` profile does this for `[li]`, which is an item of `[ul]`, a bullet list, and of `[ol]`, a numbered one:
 
 ```toml
 [tags.ul]
@@ -429,7 +456,7 @@ for issue in BBCode().validate("[list]Intro[*]one[*][/list] [*]stray"):
 28 * Item outside [list]
 ```
 
-Gazelle writes each item on a line of its own, with no `[list]`. The `gazelle` profile makes its `[*]` and `[#]` line items, so outside a `[list]` each one ends at its line break and is not reported. Inside a `[list]` an item can span lines, and `own_template` keeps `[#]` numbered there. `[#]` lists `olist` first, so it has its own scope and does not end an open `[*]`: in a `[*]` line, a `[#]` is a numbered item nested in it, as Gazelle shows it. No `[olist]` tag exists; the name only separates the scopes, and `[list]` still holds `[#]` items.
+Gazelle writes each item on a line of its own, with no `[list]`. The `gazelle` profile makes its `[*]` and `[#]` line items, so outside a `[list]` each one ends at its line break and is not reported. Inside a `[list]` an item can span lines, and `own_template` keeps `[#]` numbered there. The `item_of` of `[#]` names `olist` first, so `[#]` has a scope of its own and does not end an open `[*]`: in a `[*]` line, a `[#]` is a numbered item nested in it, as Gazelle shows it. No `[olist]` tag exists; the name only separates the scopes, and `[list]` still holds `[#]` items.
 
 ```toml
 [tags."*"]
@@ -446,28 +473,30 @@ own_template = true
 
 ### Running time of regex tags
 
-A regex tag runs on the whole input with Python's `re` module, before parsing, and bbcodex sets no time limit on it. So write each `pattern` and `sub_pattern` to take time linear in the length of the input. The output limit of `convert` bounds the size of the output, not the time spent, as [`SECURITY.md`](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says.
+A regex tag runs on the whole input with Python's `re` module, before parsing, and bbcodex sets no time limit on it. So write each `pattern` and `sub_pattern` so that it takes time linear in the length of the input. The output limit of `convert` caps the size of the output, not the time spent, as [`SECURITY.md`](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says.
 
 A body that runs lazily to a closing tag, as in `\[title\]\s*([\s\S]*?)\[/title\]`, is quadratic when the closing tag is missing. From every opening tag, `re` scans to the end of the text before it gives up, so doubling the input quadruples the time. Two changes make such a pattern linear:
 
 1. Stop the body at the next opening tag of the same pattern: `((?:(?!\[title\]).)*?)`. A tag of the same name inside it is then left as text.
-2. Make each whitespace run possessive, with `\s*+` or `\s++`. A possessive run gives back no characters, so `re` doesn't scan again after each one. For the same reason, a pattern that checks `\s*$` at every position consumes each run with `\s++` instead.
+2. Make each whitespace run possessive, with `\s*+` or `\s++`. A possessive run gives back no characters, so `re` doesn't scan again after each one. For the same reason, in a pattern that checks `\s*$` at every position, consume each run with `\s++` instead.
 
-A quadratic `[title]` tag definition, and the one above, which has both changes:
+The `[title]` tag definition above has both changes, so it is linear:
 
 ```toml
-# Quadratic on unclosed tags and on long whitespace runs
-[tags.title]
-pattern = '\[title\]\s*([\s\S]*?)\[/title\]'
-replace = '## {1}'
-
-# Linear
 [tags.title]
 pattern = '\[title\]\s*+((?:(?!\[title\]).)*?)\[/title\]'
 replace = '## {1}'
 ```
 
-To check a pattern, time it on its opening tag repeated with no closing tag. Time it also on one opening tag followed by a long run of spaces or line breaks. bbcodex compiles every pattern with `re.DOTALL` and `re.IGNORECASE`:
+This one has neither, so it is quadratic on unclosed tags and on long runs of whitespace:
+
+```toml
+[tags.title]
+pattern = '\[title\]\s*([\s\S]*?)\[/title\]'
+replace = '## {1}'
+```
+
+To check a pattern, time it on input that repeats its opening tag and never closes it. Time it also on one opening tag followed by a long run of spaces or line breaks. bbcodex compiles every pattern with `re.DOTALL` and `re.IGNORECASE`:
 
 ```python
 import re
@@ -497,10 +526,22 @@ On one machine it prints the following, for each quadratic pattern and then its 
 
 ## Unknown tag handling
 
-The `unknown_tags` setting sets what bbcodex does with a tag that the active profile doesn't define:
+The `unknown_tags` setting says what bbcodex does with a tag that the active profile doesn't define. Each operation reads it in its own way:
 
-| Strategy | Behavior |
-|----------|----------|
-| `passthrough` | Keep the tag in the output as written (default). Its case and attributes stay, and no closing tag is added to one that was never closed, so `use [brackets] carefully` is unchanged |
-| `strip` | Remove the tags but keep the content |
-| `error` | Raise an `UnknownTagError` with the tag name and position |
+| Strategy | `convert()` | `validate()` | `fix()` |
+|---|---|---|---|
+| `passthrough` (default) | Keeps the tag as text that the reader sees, with its brackets, case and attributes. The brackets are escaped, so the Markdown source differs from the input | Ignores the tag | Keeps the tag as written, and adds no closing tag to it |
+| `strip` | Removes the tag and keeps its content | Pairs the tag like a known one, so an unknown tag left open is reported as unclosed | Pairs the tag like a known one, and closes it where it was left open |
+| `error` | Raises `UnknownTagError`, with the tag name and position | Reports each unknown tag as `Unknown tag`, and pairs it like a known one | The same as `strip` |
+
+With `passthrough`, the reader of the Markdown sees the tags as they are in the input:
+
+```python
+from bbcodex import BBCode
+
+print(BBCode().convert("use [brackets] carefully, [Foo=Bar]x"))
+```
+
+```markdown
+use \[brackets\] carefully, \[Foo=Bar\]x
+```

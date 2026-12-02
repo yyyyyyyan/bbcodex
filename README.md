@@ -72,7 +72,7 @@ A preset sets the Markdown flavor that bbcodex writes. Pass its name as `preset`
 | `commonmark` | CommonMark | HTML where CommonMark has no syntax, such as `<del>`, `<u>`, and `<details>` for a spoiler |
 | `gfm` | GitHub Flavored Markdown | `~~strikethrough~~`, pipe tables, and HTML elsewhere as `commonmark` does |
 | `github` | GitHub | What `gfm` writes, with `<ins>` for underline, and alerts: `[note]` becomes `> [!NOTE]` |
-| `reddit` | Reddit | `>!spoiler!<`, `^(superscript)`, pipe tables, and plain text where Reddit has no syntax, such as underline. Its roles write no HTML, though a profile's own template can |
+| `reddit` | Reddit | `>!spoiler!<`, `^(superscript)`, pipe tables, and plain text where Reddit has no syntax, such as underline. The preset writes no HTML itself, but a tag that a profile defines with an HTML template still comes out as HTML |
 | `obsidian` | Obsidian | Callouts such as `> [!note]`, `==highlight==`, pipe tables, and a folded callout for a spoiler on its own line |
 
 The same note under three presets:
@@ -103,17 +103,17 @@ The [presets guide][presets] lists every role and shows what each preset writes 
 
 A profile lists the tags of one platform and what each becomes. Pass its name as `profile`. The default is `common`.
 
-| Profile | Engine |
+| Profile | Platform |
 |---|---|
-| `common` | Any: the tags that most platforms share |
+| `common` | Any: the general-purpose profile |
 | `bbcode_org` | Any: the tags of the [bbcode.org reference](https://www.bbcode.org/reference.php) |
 | `phpbb` | phpBB |
 | `xenforo` | XenForo |
 | `vbulletin` | vBulletin |
 | `gazelle` | Gazelle |
-| `ops` | Gazelle |
-| `red` | Gazelle |
-| `ggn` | Gazelle |
+| `ggn` | GGn |
+| `ops` | OPS |
+| `red` | RED |
 | `unit3d` | UNIT3D |
 
 When a post uses a tag that the profile lacks, add it with `with_tags()`, which returns a new converter:

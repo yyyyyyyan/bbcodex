@@ -184,150 +184,67 @@ _TEMPLATE_FENCE_RE = re.compile(
 
 @dataclass(frozen=True, slots=True)
 class TagDef:
-    r"""Define how a BBCode tag maps to Markdown.
+    r"""The definition of one BBCode tag: what the tag becomes in Markdown.
 
-    A tag uses exactly one of three modes: role, template, or regex.
-    Role mode names a semantic construct (``role``) that the active
-    preset renders; only ``raw``, ``self_closing``, ``item_of``,
-    ``line_item``, ``reopen`` and ``attr_pattern`` may be set alongside it.
-    Template mode uses ``{content}``, ``{text}`` and ``{attr}`` placeholders.
-    ``{content}`` is the rendered Markdown of the tag's children and may
-    appear at most once in a template, because a template that repeats it
-    doubles the output at every level of nesting. ``{text}`` is the
-    children's text without markup; put it in a link target as
-    ``{text|url}``.
-    A ``{text}`` or ``{attr}`` value is Markdown-escaped, unless a filter
-    names another place: ``{attr|url}`` percent-encodes a URL,
-    ``{text|image}`` does the same for an image source, ``{attr|html}``
-    escapes for an HTML block, and ``{attr|raw}`` inserts the value as it
-    is. A tag whose ``url`` or ``image`` value is a ``javascript:``,
-    ``vbscript:`` or ``data:`` URL renders its text without the link.
-    A template line that holds only a code fence is lengthened past any run
-    of the same character in the content, and in the attribute when the
-    attribute sits on another line. An attribute on a fence line becomes
-    that fence's info string, with backticks removed for a backtick fence.
-    An inline code span around ``{content}`` is lengthened past the
-    backtick runs in the content and padded when the content starts or ends
-    with a backtick, or with a space at both ends. An attribute is joined
-    onto one line wherever a template uses it.
-    Templates can also use ``{attr.0}`` (positional value) or ``{attr.KEY}``
-    (named pair value) to access structured parts of the attribute string.
-    Regex mode uses ``{1}``, ``{2}``, etc. for capture groups, and
-    ``{1|url}`` percent-encodes one.
+    A definition uses one of three modes. In role mode it names a ``role``,
+    and the active preset renders the tag. In template mode it holds the
+    Markdown itself, with the placeholders ``{content}``, ``{text}`` and
+    ``{attr}``. In regex mode a ``pattern`` rewrites the text before it is
+    parsed.
 
-    :param template: Default template string.
-    :param template_no_attr: Template used when no attribute is present.
-    :param template_with_attr: Template used when an attribute is present.
-    :param template_block: Template used when content contains newlines.
-    :param template_inline: Template used when the tag appears in inline
-        context (not at start of output or preceded by ``\n``) and the
-        content contains no newlines. When set, ``content_prefix`` is
-        skipped for inline occurrences.
-    :param pattern: Regex pattern for regex-mode tags.
-    :param replace: Replacement string for regex-mode tags.
-    :param sub_pattern: Secondary regex applied within each outer match.
-        Must be paired with ``sub_replace``. Runs on the captured content
-        before the outer ``replace`` substitution.
-    :param sub_replace: Replacement string for the secondary regex.
-        Must be paired with ``sub_pattern``.
-    :param self_closing: Whether this tag is self-closing.
-    :param content_prefix: Prefix applied to each line of ``{content}``
-        (e.g. ``"> "`` for blockquotes).
-    :param distribute: When ``True``, apply the template to each line of
-        multi-line content independently, since every line becomes its own
-        paragraph in the output. Takes priority over ``template_block``.
-        The template also hugs its content: leading and trailing whitespace
-        moves outside it, as one space, because delimiters such as ``**``
-        do not open or close next to whitespace.
-    :param skip_blank: When ``True``, a tag whose content is empty or only
-        whitespace renders that content alone, with no template. Set it on
-        an inline marking such as bold: ``****`` is a thematic break and
-        ``~~~~`` is a code fence, and ``** **`` marks nothing.
-    :param single_line: When ``True``, join the lines of ``{content}`` with
-        single spaces, for markup such as a link's text that cannot span
-        paragraphs. Content that holds a block (a fence, a quote or a list
-        item) keeps its lines. The lines are joined before ``template_block``
-        and ``distribute`` look for a line break, so those do not apply.
+    A profile's TOML uses the same field names.
+    [Tag definition fields][tag-definition-fields] describes each field with
+    examples, and [How a template renders][how-a-template-renders] says how
+    a template's values are escaped.
+
+    :param template: Template for the tag, when no other template applies.
+    :param template_no_attr: Template for a tag with no attribute.
+    :param template_with_attr: Template for a tag with an attribute.
+    :param template_block: Template for content that holds a line break.
+    :param template_inline: Template for a tag that follows text on its
+        line, when its content holds no line break.
+    :param pattern: Regular expression that a regex-mode tag matches in the
+        text.
+    :param replace: Text that replaces each match of ``pattern``. ``{1}``
+        and ``{2}`` insert its groups.
+    :param sub_pattern: Second regular expression, applied to each group of
+        a match before ``replace``. Set it together with ``sub_replace``.
+    :param sub_replace: Text that replaces each match of ``sub_pattern``.
+    :param self_closing: Whether the tag has no closing tag, as ``[hr]``
+        has none.
+    :param content_prefix: Prefix for each line of the content, such as
+        ``"> "`` for a quote.
+    :param distribute: Whether to apply the template to each line of the
+        content separately.
+    :param skip_blank: Whether to render empty or blank content alone,
+        without the template.
+    :param single_line: Whether to join the lines of the content with
+        spaces, as for the text of a link.
     :param pipe_table: The part of a pipe table that the tag is:
-        ``"table"``, ``"row"`` or ``"cell"``. A table whose rows hold only
-        cells, each with one line of inline content, renders as a pipe
-        table, with its first row as the header. Any other table renders
-        with its templates.
-    :param raw: When ``True``, the tag's content is not parsed as BBCode.
-        When the template puts ``{content}`` on its own lines, as a fence
-        does, one newline after the opening tag and one before the
-        closing tag are dropped.
-        The tokenizer treats everything between the open and close tag as
-        literal text. Useful for code blocks (``[code]``, ``[php]``).
-    :param role: Semantic construct this tag renders as (e.g.
-        ``strikethrough``). The active preset supplies the rendering.
+        ``"table"``, ``"row"`` or ``"cell"``.
+    :param raw: Whether to leave the content unparsed, as for ``[code]``.
+    :param role: Name of the role that the active preset renders, such as
+        ``"bold"``.
     :param item_of: The tag that holds this one as an item, as ``list``
-        holds ``*``, or a tuple of tags when the item belongs to more than
-        one, as ``li`` belongs to ``ul`` and ``ol``. The tags of a tuple
-        count as one container. An item needs no closing tag: it ends
-        where the next item of the same container opens, unless that one is
-        in a nested tag of the container, and where a tag around it closes.
-        Items and tags of another ``item_of`` don't keep it open. The
-        values are compared without regard to case, as tag names are. An
-        item outside its ``item_of`` tags is still an item that also ends
-        at a line break, and ``validate`` reports it.
-
-    :param line_item: When ``True``, the item is complete without its
-        ``item_of`` tag, as Gazelle's ``[*]`` lines are, so ``validate``
-        doesn't report it outside one. Outside it, the item ends at a line
-        break, as any item does there.
+        holds ``*``, or a tuple of such tags. An item needs no closing tag.
+    :param line_item: Whether the item is complete outside its ``item_of``
+        tag, so that ``validate`` doesn't report it there.
     :param template_item: Template for each item directly inside this tag,
-        such as ``"- {content}"`` for a list. ``{n}`` is the item's number
-        among them, from 1. The lines of an item's content after its first
-        are indented to the column where ``{content}`` starts, so blocks and
-        nested lists stay inside the item. A tag with this template is a
-        block: it starts on a line of its own, its whitespace outside its
-        items is dropped, and each item starts a line. An item that is not
-        directly inside such a tag renders with its own template, indented
-        the same way, unless it sets ``own_template``. An item's template
-        takes every placeholder, and ``{attr}`` and ``{text}`` there are
-        the item's own. An item with no content renders nothing.
+        such as ``"- {content}"``. ``{n}`` is the item's number.
     :param variants: Definitions that replace this one for an attribute
-        value, such as ``"a"`` for ``[list=a]``. A variant holds rendering
-        fields only. The value is matched as written, without its edge
-        whitespace, so ``"a"`` and ``"A"`` are two variants. The mapping is
-        stored read-only, and it doesn't take part in the hash.
-    :param own_template: When ``True``, an item renders with its own
-        template inside its container too, instead of the container's
-        ``template_item``, as Gazelle's ``[#]`` stays numbered in a
-        ``[list]``.
-    :param attr_pattern: Regex that picks the part of the tag's attribute
-        that the template or role sees. It is matched at the start of the
-        attribute's first value, the one ``{attr.0}`` writes, without its
-        quotes or any named pair after it, and group 1 replaces the whole
-        attribute. It ignores case and ``.`` matches a line break, as in a
-        regex tag. A tag whose attribute does not match, or matches with an
-        empty group 1, keeps its attribute, and ``validate`` and ``fix``
-        never read it. Use it for an attribute that packs several values,
-        such as ``[quote=bob|123]``. It applies to a role or a template tag
-        that uses ``{attr}``, not to a regex tag, and a preset's role may
-        not set it.
-    :param reopen: When ``False``, a tag that the closing tag of a tag
-        around it ends early is not opened again after that closing tag,
-        and its own closing tag, which comes later, is dropped. Set it on a
-        link, whose target would otherwise spread to text that was never in
-        it, and on a table and its parts. A tag that an ``item_of`` names
-        is never opened again, whatever this says.
-    :raises ValueError: If ``role`` is set together with a rendering field,
-        if a template field is set together with a regex field, if a
-        template uses ``{content}`` more than once, if a ``distribute``
-        definition uses ``{text}`` or a line break in a template, if
-        ``content_prefix`` contains a line break, if a placeholder names
-        an unknown filter or filters ``{content}``, if ``pipe_table`` is
-        not one of its three parts, if ``item_of`` is set on a raw,
-        self-closing or regex tag, if ``line_item`` is set without
-        ``item_of``, if ``template_item`` has no ``{content}`` or the tag
-        has no template of its own beside it, if a variant sets a field
-        that is not a rendering field, or if ``attr_pattern`` is not a
-        regular expression with a group, is set on a regex tag, or is set
-        on a template tag that never uses ``{attr}``.
-    :raises TypeError: If ``item_of`` is not a string, ``line_item`` or
-        ``reopen`` is not a bool, or ``attr_pattern`` is not a string.
+        value, such as ``"a"`` for ``[list=a]``. The mapping is stored
+        read-only and takes no part in the hash.
+    :param own_template: Whether an item keeps its own template inside its
+        ``item_of`` tag.
+    :param attr_pattern: Regular expression whose group 1 replaces the
+        attribute, for an attribute that packs several values, such as
+        ``[quote=bob|123]``.
+    :param reopen: Whether to open the tag again after a tag around it
+        closes first. ``False`` suits a link.
+    :raises ValueError: If the fields mix two modes, or break a rule for
+        templates, items, variants or ``attr_pattern``.
+    :raises TypeError: If ``item_of``, ``line_item``, ``reopen`` or
+        ``attr_pattern`` has the wrong type.
     """
 
     template: str | None = None
