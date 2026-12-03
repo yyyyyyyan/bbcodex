@@ -2,9 +2,42 @@
 
 from __future__ import annotations
 
+from typing import Any, override
+
+
+def _restore(cls: type[BBCodexError], args: tuple[object, ...]) -> BBCodexError:
+    """Rebuild an exception from its message, without ``__init__``.
+
+    :param cls: The exception class.
+    :param args: The exception's ``args``, which hold its message.
+    :returns: The new exception, without the attributes that ``__init__`` set.
+    """
+    error = cls.__new__(cls)
+    Exception.__init__(error, *args)
+    return error
+
 
 class BBCodexError(Exception):
-    """Base exception for bbcodex errors."""
+    """Base exception for bbcodex errors.
+
+    An exception can be pickled, so one that a worker process raises reaches
+    the parent process as it was, with its attributes.
+    """
+
+    @override
+    def __reduce__(self) -> tuple[Any, ...]:
+        """Describe how to rebuild the exception, for ``pickle``.
+
+        Each subclass takes the parts of its message, not the message, so
+        ``pickle`` can't call it with ``args`` as it does for other
+        exceptions. The attributes come last, as the state that ``pickle``
+        sets after it has stored the new exception, so an attribute that
+        refers back to the exception rebuilds too.
+
+        :returns: The function that rebuilds the exception, its arguments and
+            the attributes.
+        """
+        return _restore, (type(self), self.args), self.__dict__
 
 
 class UnknownTagError(BBCodexError):
