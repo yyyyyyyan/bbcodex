@@ -8,7 +8,7 @@
 
 bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It is a Python library with no runtime dependencies, and it comes with an optional command-line tool.
 
-bbcodex is for moving posts from a forum or a tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian.
+bbcodex is for moving posts from a forum or a tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian. It reads BBCode as its author typed it, which is not always how a platform stores it. For a phpBB database, [get the typed text back first][phpbb].
 
 <!-- --8<-- [end:intro] -->
 
@@ -205,7 +205,7 @@ The [CLI reference][cli] lists every command and option. A [configuration file][
 
 [Getting started][getting-started] is a tutorial that takes one post from BBCode to Markdown. The guides explain [profiles][profiles], [presets][presets] and the [configuration file][configuration]. The [CLI reference][cli] and the [API reference][api] list every command, option, class and method. [Limits][limits] gives the limits that bbcodex puts on a conversion, such as the nesting depth and the size of the output.
 
-[CONTRIBUTING.md][contributing] says how to set up a development copy and open a pull request. [SECURITY.md](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says what bbcodex defends against when its input is untrusted, and how to report a problem.
+[CONTRIBUTING.md][contributing] says how to set up a development copy and open a pull request. [SECURITY.md][security] says what bbcodex defends against when its input is untrusted, and how to report a problem.
 
 ## License
 
@@ -222,3 +222,5 @@ bbcodex is licensed under the GNU General Public License, version 3 or (at your 
 [api]: https://yyyyyyyan.github.io/bbcodex/api/
 [limits]: https://yyyyyyyan.github.io/bbcodex/limits/
 [contributing]: https://github.com/yyyyyyyan/bbcodex/blob/main/CONTRIBUTING.md
+[security]: https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md
+[phpbb]: https://yyyyyyyan.github.io/bbcodex/guide/profiles/#built-in-profiles

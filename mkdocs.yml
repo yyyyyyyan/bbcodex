@@ -67,6 +67,7 @@ nav:
   - CLI reference: cli.md
   - API reference: api.md
   - Limits: limits.md
+  - Security policy: security.md
   - Contributing:
       - Contributor guide: contributing.md
 

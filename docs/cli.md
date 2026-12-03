@@ -4,7 +4,7 @@ The `bbcodex` command comes with the `cli` extra, `bbcodex[cli]`. [Install](inde
 
 Every command takes `-h` or `--help`, and `bbcodex --version` or `bbcodex -V` prints the installed version. [`bbcodex help`](#bbcodex-help) shows the same help. `python -m bbcodex` runs the same command.
 
-`convert`, `validate` and `fix` read stdin when you leave out `FILE`, and when you give `-` as the file. To read a file named `-`, write it `./-`.
+`convert`, `validate` and `fix` read stdin when you leave out `file`, and when you give `-` as the file. To read a file named `-`, write it `./-`.
 
 `convert` and `fix` write their result to stdout, or to the file that `-o` names. Everything else that `convert`, `validate` and `fix` print goes to stderr: the issues that `validate` finds, a status line such as `✓ Wrote post.md`, and errors. So a pipe or a redirect of their stdout carries only the result. `bbcodex --version`, `bbcodex help`, `profiles list` and `profiles show` print what they show to stdout.
 
@@ -18,13 +18,13 @@ printf '[b]Hello[/b] [s]old[/s] *not bold*\n' > post.bbcode
 
 Convert BBCode to Markdown.
 
-```bash
-bbcodex convert [FILE] [OPTIONS]
+```text { .no-copy }
+bbcodex convert [OPTIONS] [file]
 ```
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file. Without one, or with `-`, `convert` reads stdin |
+| `file` | Input file. Without one, or with `-`, `convert` reads stdin |
 | `-o`, `--output FILE` | Output file. Without one, `convert` writes stdout |
 | `--profile NAME` | BBCode profile name |
 | `--preset NAME` | Markdown preset name |
@@ -95,13 +95,13 @@ bbcodex convert --no-escape post.bbcode
 
 Validate BBCode and report structural issues.
 
-```bash
-bbcodex validate [FILE] [OPTIONS]
+```text { .no-copy }
+bbcodex validate [OPTIONS] [file]
 ```
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file. Without one, or with `-`, `validate` reads stdin |
+| `file` | Input file. Without one, or with `-`, `validate` reads stdin |
 | `--profile NAME` | BBCode profile name |
 | `--unknown-tags VALUE` | `error` reports each unknown tag as an issue. `strip` and `error` also report an unknown tag left open as unclosed. `passthrough` ignores unknown tags. See [Unknown tag handling](guide/profiles.md#unknown-tag-handling) |
 | `--profile-dir DIR` | Extra directory to search for profiles |
@@ -134,20 +134,20 @@ bbcodex validate -v broken.bbcode
 
 Fix structural issues in BBCode, such as unclosed and misnested tags.
 
-```bash
-bbcodex fix [FILE] [OPTIONS]
+```text { .no-copy }
+bbcodex fix [OPTIONS] [file]
 ```
 
 | Option | Description |
 |--------|-------------|
-| `FILE` | Input file. Without one, or with `-`, `fix` reads stdin |
+| `file` | Input file. Without one, or with `-`, `fix` reads stdin |
 | `-o`, `--output FILE` | Output file. Without one, `fix` writes stdout |
 | `-i`, `--inplace` | Fix the file in place |
 | `--profile NAME` | BBCode profile name |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `--encoding NAME` | Encoding of the input file and of the file written. The default is `utf-8` |
 
-`--inplace` and `--output` can't be used together, and `--inplace` needs a `FILE` argument.
+`--inplace` and `--output` can't be used together, and `--inplace` needs a `file` argument.
 
 `fix` writes the fixed text, then prints a summary to stderr. It exits with code 1 when issues remain that it can't fix, and with code 0 when none do. It writes the text in both cases, so with `-o` or `--inplace` the file holds what `fix` could fix even when the command exits with code 1.
 
@@ -178,8 +178,8 @@ bbcodex fix broken.bbcode --inplace
 
 Show the help of bbcodex, or of one command.
 
-```bash
-bbcodex help [COMMAND [SUBCOMMAND]]
+```text { .no-copy }
+bbcodex help [OPTIONS] [COMMAND]...
 ```
 
 `bbcodex help` prints what `bbcodex --help` prints, and `bbcodex help COMMAND` prints what `bbcodex COMMAND --help` prints. A name that is not a command is a usage error: the command lists the names that exist and exits with code 2.
@@ -220,7 +220,7 @@ Try 'bbcodex help -h' for help.
 
 List the available profiles and presets, and show which are the defaults. `bbcodex profiles` with no subcommand runs `profiles list`.
 
-```bash
+```text { .no-copy }
 bbcodex profiles list [OPTIONS]
 ```
 
@@ -232,13 +232,13 @@ bbcodex profiles list [OPTIONS]
 
 Show a summary of a profile or a preset. For a profile, the command shows the metadata and each tag, with the tag's role and its main template. For a preset, it shows the metadata and each role. The summary leaves out the other templates, the variants and the pipe-table form, which can change the Markdown of a given tag. To see the Markdown for a post, convert it, as [Inspecting presets](guide/presets.md#inspecting-presets) shows.
 
-```bash
-bbcodex profiles show NAME [OPTIONS]
+```text { .no-copy }
+bbcodex profiles show [OPTIONS] {name}
 ```
 
 | Option | Description |
 |--------|-------------|
-| `NAME` | Profile or preset name |
+| `name` | Profile or preset name |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 
 ### Examples

@@ -1,6 +1,7 @@
 # Security policy
 
-bbcodex converts text that its caller may not trust. This policy says what bbcodex defends against, what it leaves to you, what counts as a security issue and how to report one. [Limits](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/limits.md) has the details and the measurements.
+<!-- --8<-- [start:body] -->
+bbcodex converts text that its caller may not trust. This policy says what bbcodex defends against, what it leaves to you, what counts as a security issue and how to report one. [Limits][limits] has the details and the measurements.
 
 ## What bbcodex defends against
 
@@ -13,7 +14,7 @@ bbcodex converts text that its caller may not trust. This policy says what bbcod
 ## What you handle
 
 - Treat profile files as trusted configuration, as you would treat code. Their regular expressions run with no time limit, and bbcodex follows symbolic links in their directories.
-- In a template that you write, choose the filter for each value, as [How a template renders](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/guide/template-rendering.md#values) says. No filter makes a value safe in an event-handler attribute such as `onclick`, in CSS, or in HTML that the template builds from the value. A template that puts a value there, or uses the `raw` filter, inserts it on purpose, and that is not a vulnerability in bbcodex.
+- In a template that you write, choose the filter for each value, as [How a template renders][template-values] says. No filter makes a value safe in an event-handler attribute such as `onclick`, in CSS, or in HTML that the template builds from the value. A template that puts a value there, or uses the `raw` filter, inserts it on purpose, and that is not a vulnerability in bbcodex.
 - Treat the BBCode input and the Markdown output as untrusted. Render the Markdown with a sanitizing renderer.
 - Where users supply the input, cap its size and the conversion time. bbcodex sets no limit on its running time.
 
@@ -38,3 +39,8 @@ Report a vulnerability privately with the "Report a vulnerability" button on the
 - The input that shows the problem, and the output or the failure that it causes.
 
 Only the latest release receives fixes.
+
+<!-- --8<-- [end:body] -->
+
+[limits]: https://yyyyyyyan.github.io/bbcodex/limits/
+[template-values]: https://yyyyyyyan.github.io/bbcodex/guide/template-rendering/#values

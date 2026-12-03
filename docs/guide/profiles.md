@@ -19,7 +19,14 @@ A profile describes one platform: which BBCode tags it recognizes, how each tag 
 
 [bbcode-org]: https://www.bbcode.org/reference.php
 
-The `phpbb` profile reads the BBCode that phpBB's edit box shows. phpBB 3.0 stores a post with a `bbcode_uid` on every tag and HTML entities, and phpBB 3.2 and later store it as XML. Neither is BBCode as the editor shows it, so convert the text of the edit box, not the stored column. [What bbcodex reads](../getting-started.md#what-bbcodex-reads) covers HTML entities.
+The `phpbb` profile reads BBCode as its author typed it, which is what phpBB's edit box shows. phpBB stores a post in another form, and bbcodex can't convert that form:
+
+| phpBB version | How it stores `[b]bold[/b]` |
+|---|---|
+| 3.0 and 3.1 | `[b:1abcd2ef]bold[/b:1abcd2ef]`, with the post's `bbcode_uid` in every tag and its text HTML-escaped |
+| 3.2 and later | XML, such as `<r><B><s>[b]</s>bold<e>[/b]</e></B></r>` |
+
+To convert posts from a phpBB database, get the typed text back first. phpBB's `generate_text_for_edit()`, in `includes/functions_content.php`, turns a stored post back into that text, with the same `decode_message()` that fills the edit box when someone edits a post. A script that runs inside phpBB can call it for each post. It returns the text HTML-escaped, as the edit box receives it, so decode it once with `html.unescape` and convert the result with the `phpbb` profile. [What bbcodex reads](../getting-started.md#what-bbcodex-reads) says why the order of decoding matters.
 
 Name a profile when you create the converter:
 
@@ -112,7 +119,22 @@ print(converter.convert("[strike]old[/strike] [rainbow]hi[/rainbow]"))
 
 The CLI also finds a profile in `bbcodex/profiles/` in your configuration directory, such as `~/.config/bbcodex/profiles/myforum.toml`, so there you can leave out `--profile-dir`. The library reads only the directories that you pass.
 
-To give the profile a default preset or a policy for unknown tags, add `markdown_preset` or `unknown_tags` to it. With `markdown_preset = "reddit"` in `myforum.toml`, the first command prints `~~old~~ ^(2) hi`. These two keys belong only in a profile that you select, because a profile that is used as a layer can't set them. To share tags among several profiles, put the tags in a layer without these keys, and set the keys in each profile that builds on it.
+To give the profile a default preset or a policy for unknown tags, set `markdown_preset` or `unknown_tags` at the top of the file, with `description` and `layers`. A TOML key belongs to the last table above it, so a key written after `[tags.rainbow]` would be a field of that tag, and bbcodex would reject it as an unknown key of `rainbow`. This is the whole file with both keys:
+
+```toml
+description = "My forum"
+layers = ["common"]
+markdown_preset = "reddit"
+unknown_tags = "strip"
+
+[tags.strike]
+role = "strikethrough"
+
+[tags.rainbow]
+template = "{content}"
+```
+
+With this file, the first command prints `~~old~~ ^(2) hi`, in Reddit's Markdown. These two keys belong only in a profile that you select, because a profile that is used as a layer can't set them. To share tags among several profiles, put the tags in a layer without these keys, and set the keys in each profile that builds on it.
 
 ### Names
 
@@ -338,7 +360,7 @@ In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `att
 
 #### Raw tags
 
-Regex tags leave the content of a `raw` tag as written. A code fence puts `{content}` on lines of its own. When a template does that, bbcodex drops the line break after the opening tag and the one before the closing tag.
+bbcodex doesn't read BBCode inside a `raw` tag, such as `[code]`, so `[code][b]x[/b][/code]` keeps `[b]x[/b]` as text. Regex tags don't rewrite that content either. When the template puts `{content}` on lines of its own, as a code fence does, bbcodex drops one line break after the opening tag and one before the closing tag, so that `[code]`, a line break, `x`, a line break and `[/code]` give a fence that holds only `x`.
 
 A `raw` tag that is never closed holds the text up to the closing tag of a tag around it. When no such closing tag follows, it holds the text to the end. An unclosed Markdown code fence does the same inside a block quote. So `[quote][code]x[/quote]` ends the code at `[/quote]`. `fix()` adds the missing closing tag there.
 
@@ -473,7 +495,7 @@ own_template = true
 
 ### Running time of regex tags
 
-A regex tag runs on the whole input with Python's `re` module, before parsing, and bbcodex sets no time limit on it. So write each `pattern` and `sub_pattern` so that it takes time linear in the length of the input. The output limit of `convert` caps the size of the output, not the time spent, as [`SECURITY.md`](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says.
+A regex tag runs on the whole input with Python's `re` module, before parsing, and bbcodex sets no time limit on it. So write each `pattern` and `sub_pattern` so that it takes time linear in the length of the input. The output limit of `convert` caps the size of the output, not the time spent, as the [security policy](../security.md) says.
 
 A body that runs lazily to a closing tag, as in `\[title\]\s*([\s\S]*?)\[/title\]`, is quadratic when the closing tag is missing. From every opening tag, `re` scans to the end of the text before it gives up, so doubling the input quadruples the time. Two changes make such a pattern linear:
 

@@ -1,6 +1,6 @@
 # Getting started
 
-This tutorial takes one forum post from BBCode to Markdown. Each step shows the Python and the command line, so follow the one that you use.
+This tutorial takes one forum post from BBCode to Markdown. Each step shows the Python and the command line, so follow the one that you use. To convert posts from a database, read [What bbcodex reads](#what-bbcodex-reads) first. A platform such as phpBB stores a post in another form than its author typed.
 
 ## Install
 
@@ -240,7 +240,7 @@ bbcodex reads BBCode as the platform's editor shows it. A post that you take fro
 | A post as a Gazelle site stores it, HTML-escaped once | Convert it with the `gazelle`, `red` or `ggn` profile. These profiles decode the entities themselves, after bbcodex has read the tags. Don't unescape the post first. |
 | A post as OPS stores it | Convert it with the `ops` profile. OPS shows an entity as written, so the profile leaves it as text. |
 | An export that escaped the whole post to carry it, as an XML or HTML file does | Undo that one encoding, with the parser for the format or with `html.unescape`. Then find the result in this table. |
-| A post as phpBB stores it | Convert the text of the edit box instead. [The `phpbb` profile](guide/profiles.md#built-in-profiles) says why. |
+| A post as phpBB stores it | bbcodex can't convert it as it is. [The `phpbb` profile](guide/profiles.md#built-in-profiles) shows the stored forms and says how to get the typed text back. |
 
 When the decoding happens matters, because an entity can spell a tag. A Gazelle site shows `&#91;b&#93;` as the text `[b]`, not as bold:
 

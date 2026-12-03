@@ -55,3 +55,5 @@ To run the command once without installing it, use `uvx --from "bbcodex[cli]" bb
 [api]: api.md
 [limits]: limits.md
 [contributing]: contributing.md
+[security]: security.md
+[phpbb]: guide/profiles.md#built-in-profiles

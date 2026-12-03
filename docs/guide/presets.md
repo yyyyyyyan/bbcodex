@@ -9,7 +9,7 @@ A preset defines how each role renders in one Markdown flavor. A role is a const
 | `commonmark` | (none) | Strict CommonMark. Constructs that CommonMark lacks render as HTML. |
 | `gfm` | `commonmark` | GitHub Flavored Markdown (default) |
 | `github` | `gfm` | GitHub Markdown with Alerts |
-| `reddit` | `commonmark` | Reddit Markdown. Its roles write no HTML, though a profile's own template can |
+| `reddit` | `commonmark` | Reddit Markdown. Reddit doesn't show HTML, so no role in this preset writes any. A tag with a template of its own in the profile still writes that template as it is |
 | `obsidian` | `commonmark` | Obsidian Markdown, with callouts and highlights |
 
 These five are the presets that bbcodex can use. You can load a [profile](profiles.md#custom-profiles) of your own from a TOML file, but not a preset: a preset for another flavor is added to bbcodex itself, as [Adding a preset](../contributing.md#adding-a-preset) describes.
@@ -337,7 +337,7 @@ print(BBCode(escape=False).convert("1. *step* [b]x[/b]"))
 1. *step* **x**
 ```
 
-Some flavor syntax can't be escaped. GitHub turns `@name` into a mention and `#123` into a reference whatever comes before them. On GFM flavors, a URL that starts with `www.`, `http://` or `https://` still becomes a link, and so does an email address. The URL's link goes to an `http:` or `https:` address and the email's to a `mailto:` one, so neither can run code. The platform adds these links after it renders the Markdown, so they are outside what bbcodex controls, as the [security policy](https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md) says.
+Some flavor syntax can't be escaped. GitHub turns `@name` into a mention and `#123` into a reference whatever comes before them. On GFM flavors, a URL that starts with `www.`, `http://` or `https://` still becomes a link, and so does an email address. The URL's link goes to an `http:` or `https:` address and the email's to a `mailto:` one, so neither can run code. The platform adds these links after it renders the Markdown, so they are outside what bbcodex controls, as the [security policy](../security.md) says.
 
 On `gfm` and `github`, a bare URL that an escape would break is written as an autolink:
 
