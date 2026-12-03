@@ -30,6 +30,7 @@ prek installs the commit and push hooks from `.pre-commit-config.yaml`. One inst
 | `make secrets` | gitleaks over the whole history, as CI runs it |
 | `make check` | `pre-commit`, `typecheck` and `test`. It must pass before you open a pull request. |
 | `make docs` | `mkdocs build --strict`. Run it when you change `docs/`, `mkdocs.yml`, `README.md`, `CONTRIBUTING.md` or a public docstring. |
+| `make docs-examples` | Reruns the commands in the `bash` blocks marked `{ .cli }` in `README.md` and `docs/`, and rewrites the output blocks after them. Run it when the CLI's output changes. `make test` fails when an output block differs. |
 
 The targets run `uv run --locked`, so they fail when `uv.lock` is out of date. Change dependencies with `uv add` or `uv remove`, and commit `uv.lock`.
 
@@ -69,6 +70,8 @@ A profile maps each tag to a role, such as `bold`, or gives it a template. A pre
 ## Documentation
 
 `docs/writing-standard.md` sets the rules for the documentation, `README.md`, docstrings, CLI help and error messages. Read it before you write any of them. Run every example you add, and paste what it prints.
+
+Its Review section sets how a documentation change is checked. You check every changed page on the built site in a browser, at desktop and phone width. When a change rewrites a page, a reviewer who didn't write it follows the page as its reader, from a clean install, before it merges.
 
 ## Commits and pull requests
 

@@ -10,7 +10,7 @@ Every command takes `-h` or `--help`, and `bbcodex --version` or `bbcodex -V` pr
 
 The examples on this page use this file:
 
-```bash
+```bash { .cli }
 printf '[b]Hello[/b] [s]old[/s] *not bold*\n' > post.bbcode
 ```
 
@@ -42,7 +42,7 @@ Tags nested more than 100 levels deep are kept as written, together with their c
 
 Convert a file to stdout:
 
-```bash
+```bash { .cli }
 bbcodex convert post.bbcode
 ```
 
@@ -52,7 +52,7 @@ bbcodex convert post.bbcode
 
 Convert from stdin:
 
-```bash
+```bash { .cli }
 echo "[b]Hello[/b]" | bbcodex convert
 ```
 
@@ -62,7 +62,7 @@ echo "[b]Hello[/b]" | bbcodex convert
 
 Name stdin as the file with `-`:
 
-```bash
+```bash { .cli }
 echo "[b]Hello[/b]" | bbcodex convert - --profile phpbb
 ```
 
@@ -70,20 +70,21 @@ echo "[b]Hello[/b]" | bbcodex convert - --profile phpbb
 **Hello**
 ```
 
-Write a file, with a profile and a preset. The command prints `✓ Wrote post.md` to stderr:
+Write a file, with a profile and a preset. The command prints `✓ Wrote post.md` to stderr, and `cat` prints the file:
 
-```bash
+```bash { .cli }
 bbcodex convert --profile phpbb --preset reddit post.bbcode -o post.md
 cat post.md
 ```
 
-```markdown
+```ansi
+[32m✓ [0mWrote post.md
 **Hello** ~~old~~ \*not bold\*
 ```
 
 Leave text that is already Markdown as it is:
 
-```bash
+```bash { .cli }
 bbcodex convert --no-escape post.bbcode
 ```
 
@@ -116,18 +117,18 @@ bbcodex validate [OPTIONS] [file]
 
 This file has two unclosed tags, so the command exits with code 1. A script that runs with `set -e` stops here:
 
-```bash
+```bash { .cli }
 printf '[quote]See [b]this\n' > broken.bbcode
 bbcodex validate -v broken.bbcode
 ```
 
-```text
-✗ broken.bbcode:1  Unclosed tag [quote]
-  [quote]See [b]this
-✗ broken.bbcode:1  Unclosed tag [b]
-  [quote]See [b]this
+```ansi
+[31m✗ [0m[2mbroken.bbcode:1[0m  Unclosed tag [quote]
+  [2m[quote]See [b]this[0m
+[31m✗ [0m[2mbroken.bbcode:1[0m  Unclosed tag [b]
+  [2m[quote]See [b]this[0m
 
-2 issues found
+[1m2 issues found[0m
 ```
 
 ## `bbcodex fix`
@@ -157,20 +158,21 @@ bbcodex fix [OPTIONS] [file]
 
 Write the fixed text to a new file, and keep the original:
 
-```bash
+```bash { .cli }
 bbcodex fix broken.bbcode -o fixed.bbcode
 cat fixed.bbcode
 ```
 
-```text
+```ansi
+[32m✓ [0mFixed 2 issues
 [quote]See [b]this[/b][/quote]
 ```
 
-The command prints `✓ Fixed 2 issues` to stderr. Without `-o`, it writes the fixed text to stdout instead.
+The summary goes to stderr, and the fixed text to the file. Without `-o`, `fix` writes the fixed text to stdout instead.
 
 To replace the file with the fixed text, ask for it with `--inplace`:
 
-```bash
+```bash { .cli }
 bbcodex fix broken.bbcode --inplace
 ```
 
@@ -186,34 +188,34 @@ bbcodex help [OPTIONS] [COMMAND]...
 
 ### Examples
 
-```bash
+```bash { .cli }
 bbcodex help profiles
 ```
 
-```text
- Usage: bbcodex profiles [OPTIONS] COMMAND [ARGS]...
+```ansi
+[1m [0m[1;33mUsage: [0m[1mbbcodex profiles [OPTIONS] COMMAND [ARGS]...[0m
 
  List and show the BBCode profiles and the Markdown presets.
 
-╭─ Options ────────────────────────────────────────────────────────────────────╮
-│ --help  -h      <bool>  Show this message and exit.                          │
-╰──────────────────────────────────────────────────────────────────────────────╯
-╭─ Commands ───────────────────────────────────────────────────────────────────╮
-│ list  List available profiles and presets.                                   │
-│ show  Show details of a profile or preset.                                   │
-╰──────────────────────────────────────────────────────────────────────────────╯
+[2m╭─[0m[2m Options [0m[2m───────────────────────────────────────────────────────────────────[0m[2m─╮[0m
+[2m│[0m [1;36m-[0m[1;36m-help[0m  [1;32m-h[0m      [1;2;33m<[0m[1;33mbool[0m[1;2;33m>[0m  Show this message and exit.                          [2m│[0m
+[2m╰──────────────────────────────────────────────────────────────────────────────╯[0m
+[2m╭─[0m[2m Commands [0m[2m──────────────────────────────────────────────────────────────────[0m[2m─╮[0m
+[2m│[0m [1;36mlist[0m[1;36m [0m List available profiles and presets.                                   [2m│[0m
+[2m│[0m [1;36mshow[0m[1;36m [0m Show details of a profile or preset.                                   [2m│[0m
+[2m╰──────────────────────────────────────────────────────────────────────────────╯[0m
 ```
 
-```bash
+```bash { .cli }
 bbcodex help profiles nope
 ```
 
-```text
-Usage: bbcodex help [OPTIONS] [COMMAND]...
-Try 'bbcodex help -h' for help.
-╭─ Error ──────────────────────────────────────────────────────────────────────╮
-│ No command named 'nope' (expected one of 'list', 'show')                     │
-╰──────────────────────────────────────────────────────────────────────────────╯
+```ansi
+[1;33mUsage: [0m[1mbbcodex help [OPTIONS] [COMMAND]...[0m
+[2mTry [0m[2;34m'bbcodex help [0m[1;2;34m-h[0m[2;34m'[0m[2m for help.[0m
+[31m╭─[0m[31m Error [0m[31m─────────────────────────────────────────────────────────────────────[0m[31m─╮[0m
+[31m│[0m No command named 'nope' (expected one of 'list', 'show')                     [31m│[0m
+[31m╰──────────────────────────────────────────────────────────────────────────────╯[0m
 ```
 
 ## `bbcodex profiles list`
@@ -227,6 +229,33 @@ bbcodex profiles list [OPTIONS]
 | Option | Description |
 |--------|-------------|
 | `--profile-dir DIR` | Extra directory to search for profiles |
+
+### Examples
+
+```bash { .cli }
+bbcodex profiles list
+```
+
+```ansi
+[1mPROFILES[0m
+  [36mbbcode_org[0m        [2mTags defined by the bbcode.org specification[0m
+  [36mcommon[0m[2m (default)[0m  [2mThe BBCode tags that most platforms share[0m
+  [36mgazelle[0m           [2mGazelle-based music trackers[0m
+  [36mggn[0m               [2mGGn tracker[0m
+  [36mops[0m           [2mOPS music tracker[0m
+  [36mphpbb[0m             [2mphpBB forum software[0m
+  [36mred[0m          [2mRED music tracker[0m
+  [36munit3d[0m            [2mUNIT3D-based torrent trackers[0m
+  [36mvbulletin[0m         [2mvBulletin forum software[0m
+  [36mxenforo[0m           [2mXenForo forum software[0m
+
+[1mPRESETS[0m
+  [36mcommonmark[0m        [2mStrict CommonMark[0m
+  [36mgfm[0m[2m (default)[0m     [2mGitHub Flavored Markdown[0m
+  [36mgithub[0m            [2mGitHub Markdown with Alerts[0m
+  [36mobsidian[0m          [2mObsidian Markdown[0m
+  [36mreddit[0m            [2mReddit Markdown[0m
+```
 
 ## `bbcodex profiles show`
 
@@ -243,7 +272,33 @@ bbcodex profiles show [OPTIONS] {name}
 
 ### Examples
 
-```bash
-bbcodex profiles show phpbb
-bbcodex profiles show commonmark
+Show a profile of your own. This one has two tags:
+
+```toml { .cli data-path="profiles/myforum.toml" }
+description = "My forum"
+
+[tags.b]
+role = "bold"
+
+[tags.rainbow]
+template = "{content}"
 ```
+
+```bash { .cli }
+bbcodex profiles show myforum --profile-dir profiles
+```
+
+```ansi
+[1;36mmyforum[0m
+[2mMy forum[0m
+
+[1mUnknown tags: [0mpassthrough
+
+[1mRole mappings rendered with preset: [0mgfm
+
+[1mName   [0m[1m [0m[1m [0m[1mType    [0m[1m [0m[1m [0m[1mRole[0m[1m [0m[1m [0m[1mMapping[0m
+[36mb      [0m[36m [0m[2m [0m[2mrole    [0m[2m [0m[35m [0m[35mbold[0m[35m [0m **{content}**
+[36mrainbow[0m[36m [0m[2m [0m[2mtemplate[0m[2m [0m[35m [0m[35m    [0m[35m [0m {content}
+```
+
+To show a built-in profile or preset, give its name, as in `bbcodex profiles show phpbb` or `bbcodex profiles show commonmark`. Their output is long, because it lists every tag or role that they define, so you may want to pipe it to `less`.

@@ -1,4 +1,4 @@
-.PHONY: lint format typecheck test check pre-commit pre-push secrets changelog docs docs-fmt docs-lint docs-serve
+.PHONY: lint format typecheck test check pre-commit pre-push secrets changelog docs docs-examples docs-fmt docs-lint docs-serve
 
 lint:
 	uv run --locked ruff check bbcodex/ tests/ scripts/
@@ -29,6 +29,9 @@ changelog:
 
 docs:
 	uv run --locked --group docs mkdocs build --strict
+
+docs-examples:
+	uv run --locked --extra cli python -m scripts.cli_examples
 
 DOCS_LINT_PATHS = README.md CONTRIBUTING.md docs/getting-started.md docs/guide/profiles.md docs/guide/template-rendering.md docs/guide/presets.md docs/guide/configuration.md docs/cli.md docs/limits.md SECURITY.md docs/writing-standard.md docs/code-standard.md .github/RELEASING.md docs/adr/index.md docs/adr/0001-hand-written-tokenizer-and-stack-based-parser.md docs/adr/0002-immutable-ast-frozen-dataclasses.md docs/adr/0003-composable-toml-profiles.md docs/adr/0004-template-and-regex-dual-mapping.md docs/adr/0005-union-types-and-free-functions.md docs/adr/0006-bbcode-immutable-facade.md docs/adr/0007-zero-runtime-deps-optional-cli.md docs/adr/0008-library-purity-no-implicit-filesystem.md docs/adr/0009-profiles-map-tags-to-roles.md docs/adr/0010-escape-plain-text-by-context.md docs/adr/0011-items-close-implicitly.md docs/adr/0012-lists-render-through-their-container.md docs/adr/0013-links-and-containers-stay-closed-after-a-misnest.md
 VALE = .vale/bin/vale

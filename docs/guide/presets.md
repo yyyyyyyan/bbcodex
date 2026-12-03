@@ -28,7 +28,7 @@ print(BBCode(preset="reddit").convert("[s]old[/s] [spoiler]twist[/spoiler]"))
 
 Or to the CLI:
 
-```bash
+```bash { .cli }
 printf '[s]old[/s] [spoiler]twist[/spoiler]\n' | bbcodex convert --preset reddit
 ```
 
@@ -395,7 +395,7 @@ warm
 
 `bbcodex profiles show` lists a preset's roles, with each role's main template. It is a summary: a role's other templates, its variants and its pipe-table form don't show, and they can change the Markdown for a given tag.
 
-```bash
+```bash { .cli }
 bbcodex profiles show gfm | head -n 12
 ```
 
@@ -416,7 +416,7 @@ highlight      template  <mark>{content}</mark>
 
 To see what a preset writes for a given post, convert the post with it. The `spoiler` template in the summary says `Spoiler`, but a spoiler with a title uses `template_with_attr`, which shows the title:
 
-```bash
+```bash { .cli }
 printf '[spoiler=Ending]twist[/spoiler]\n' | bbcodex convert --preset gfm
 ```
 

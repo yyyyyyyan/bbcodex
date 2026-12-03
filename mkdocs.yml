@@ -36,6 +36,9 @@ theme:
 extra_css:
   - stylesheets/extra.css
 
+hooks:
+  - scripts/ansi_hook.py
+
 plugins:
   - search
   - autorefs

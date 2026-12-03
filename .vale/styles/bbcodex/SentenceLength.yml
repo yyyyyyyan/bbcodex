@@ -1,6 +1,6 @@
 extends: occurrence
-message: "Split this sentence: it runs over 25 words."
+message: "This sentence runs over 35 words. Read it aloud, and split it only if a person wouldn't say it that way."
 scope: sentence
 level: warning
-max: 25
+max: 35
 token: \b(\w+)\b

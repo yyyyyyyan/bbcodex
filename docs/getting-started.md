@@ -46,7 +46,7 @@ The post quotes another member, links to a guide and hides a sentence in a spoil
 
     Save the post in a file, then give the file to `bbcodex convert`, which prints Markdown:
 
-    ```bash
+    ```bash { .cli }
     printf '%s\n' \
       '[quote=alice]Has anyone tried version 2?[/quote]' \
       'Yes. [b]Back up[/b], then read the [url=https://example.com]guide[/url].' \
@@ -86,7 +86,7 @@ A profile lists the tags of one platform, and a preset sets the Markdown flavor 
 
 === "Command line"
 
-    ```bash
+    ```bash { .cli }
     bbcodex convert --profile phpbb --preset reddit post.bbcode
     ```
 
@@ -122,15 +122,15 @@ The spoiler is now in Reddit's own syntax. Every flavor lacks some syntax, and e
 
 === "Command line"
 
-    ```bash
+    ```bash { .cli }
     printf '[quote]See [b]this[/b]\n' > broken.bbcode
     bbcodex validate broken.bbcode
     ```
 
-    ```text
-    ✗ broken.bbcode:1  Unclosed tag [quote]
+    ```ansi
+    [31m✗ [0m[2mbroken.bbcode:1[0m  Unclosed tag [quote]
 
-    1 issue found
+    [1m1 issue found[0m
     ```
 
     The command exits with status 1 when it finds an issue.
@@ -153,13 +153,13 @@ The spoiler is now in Reddit's own syntax. Every flavor lacks some syntax, and e
 
 === "Command line"
 
-    ```bash
+    ```bash { .cli }
     bbcodex fix broken.bbcode
     ```
 
-    ```text
-    ✓ Fixed 1 issue
+    ```ansi
     [quote]See [b]this[/b][/quote]
+    [32m✓ [0mFixed 1 issue
     ```
 
     The command prints the fixed BBCode and leaves the file as it was. `-o` writes the result to another file, and `--inplace` rewrites the file itself.
@@ -222,12 +222,12 @@ Each subclass of `BBCodexError` carries the value that caused it:
 
     The command prints the message and exits with status 1:
 
-    ```bash
+    ```bash { .cli }
     bbcodex convert --profile phbb post.bbcode
     ```
 
-    ```text
-    ✗ Error: Profile not found: phbb
+    ```ansi
+    [31m✗ [0mError: Profile not found: phbb
     ```
 
 ## What bbcodex reads

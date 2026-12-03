@@ -6,7 +6,7 @@ The configuration file sets the defaults of the `bbcodex` command. The library r
 
 The configuration file is `bbcodex/config.toml` under the directory that `XDG_CONFIG_HOME` names, or under `~/.config` when the variable is not set. Without the file, each setting has its built-in default.
 
-```toml
+```toml { .cli data-path="~/.config/bbcodex/config.toml" }
 default_profile = "phpbb"
 default_preset = "reddit"
 unknown_tags = "strip"
@@ -14,7 +14,7 @@ unknown_tags = "strip"
 
 With this file, `convert` reads phpBB tags, writes Reddit Markdown and drops the unknown `[kbd]` tag:
 
-```bash
+```bash { .cli }
 printf '[spoiler]It took me ten minutes.[/spoiler]\nPress [kbd]C[/kbd].\n' \
   > post.bbcode
 bbcodex convert post.bbcode
@@ -37,10 +37,18 @@ Every setting is optional.
 | `unknown_tags` | `"passthrough"`, `"strip"` or `"error"` | `"passthrough"` | How `convert`, `validate` and `fix` treat an unknown tag, when the profile has no `unknown_tags` |
 | `escape` | boolean | `true` | Whether `convert` escapes plain text that Markdown would read as syntax |
 
-Every command reads the file. A command stops with exit code 1 when the file is not valid TOML or a value has the wrong type. The error names the file:
+Every command reads the file. A command stops with exit code 1 when the file is not valid TOML or a value has the wrong type. The error names the file. With this file, `convert` stops with an error:
 
-```text
-✗ Error: /home/alice/.config/bbcodex/config.toml: 'default_profile' must be a string, got integer 5
+```toml { .cli data-path="~/.config/bbcodex/config.toml" data-temporary="true" }
+default_profile = 5
+```
+
+```bash { .cli data-columns="300" }
+bbcodex convert post.bbcode
+```
+
+```ansi
+[31m✗ [0mError: /home/alice/.config/bbcodex/config.toml: 'default_profile' must be a string, got integer 5
 ```
 
 An `unknown_tags` value that is not one of the three stops `convert`, `validate` and `fix`, with the message `Invalid unknown_tags value: 'drop'`. bbcodex ignores every other key.
@@ -61,7 +69,7 @@ A command-line option overrides the configuration file. The profile's own `markd
 
 With the file above, `--preset` overrides `default_preset`:
 
-```bash
+```bash { .cli }
 bbcodex convert --preset gfm post.bbcode
 ```
 

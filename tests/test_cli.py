@@ -652,6 +652,7 @@ class TestEncoding:
             app,
             ["fix", "--encoding", "ascii", "-o", str(dst)],
             input="é [b]x",
+            env={"COLUMNS": "1000"},
         )
         assert (result.exit_code, _one_line(result.output)) == (
             1,

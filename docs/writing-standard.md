@@ -19,20 +19,28 @@ Many readers use English as a second language.
 
 When this page is silent, follow the [Google developer documentation style guide](https://developers.google.com/style).
 
-1. Give each page one job. A page under `docs/` is an entry point, this standard, or one of the four types in the next section, and it doesn't mix them.
-2. Run it before you write it. Run every example exactly as the page gives it, and show what it prints.
-3. Describe the released version. Leave out plans, and words that date the page, such as "currently" and "new".
-4. Start with the fact. The first sentence of a page or a section says what the thing is or does. Don't announce what you are about to say, and don't summarize what you said.
-5. State facts and leave out praise. Words such as "simple", "powerful" and "robust" tell the reader nothing. Give a number, an example or a link.
-6. Write plain sentences. Aim for 20 words or fewer, and split a sentence that runs over 25. Use the present tense and the active voice.
-7. Address the reader as "you". Write "bbcodex", never "we". Don't use exclamation marks, humor or idioms.
-8. Don't set a clause off with a dash. Use a comma, a colon, parentheses or a second sentence.
-9. Say what a thing is. Don't define it by what it isn't ("not only a parser, but"). Don't list three things where the facts give you two or four.
-10. Use one term for one thing, from the terms table. Define a term where a page first uses it.
-11. State each fact on one page. Link to that page from the others.
-12. Add structure only where it helps the reader find something. A heading needs more than one paragraph or block under it. A list holds steps or parallel items. Anything with two attributes is a table.
-13. Don't use bold for emphasis or as a label. A bullet that needs a label is a table row.
-14. Format the same way everywhere. Use sentence case for headings and US English spelling. Put code, commands, tags and paths in backticks. Write one paragraph per line, with no hard wrap.
+1. Write it the way a careful person would say it: read each paragraph aloud. If a person wouldn't say a sentence that way, rewrite it. This rules out clipped sentences, chains of nouns such as "tag definition field order check", and dropped articles, as in "Converts post to Markdown".
+2. Give each page one job. A page under `docs/` is an entry point, this standard, or one of the four types in the next section, and it doesn't mix them.
+3. Run it before you write it. Run every example exactly as the page gives it, and show what it prints. For a command-line example, `make docs-examples` does this, as the next section describes.
+4. Describe the released version. Leave out plans, and words that date the page, such as "currently" and "new".
+5. Start with the fact. The first sentence of a page or a section says what the thing is or does. Don't announce what you are about to say, and don't summarize what you said.
+6. After that first sentence, lead with what the reader does, then the detail and the exceptions. Give the common case first, and the cases that differ after it.
+7. State facts and leave out praise. Words such as "simple", "powerful" and "robust" tell the reader nothing. Give a number, an example or a link.
+8. Write plain sentences, in the present tense and the active voice. Most sentences fit in about 20 words, and one over 25 is worth reading aloud again. Keep it if it reads naturally: a natural 28-word sentence beats two clipped ones. `make docs-lint` marks each sentence over 35 words for you to check.
+9. Address the reader as "you". Write "bbcodex", never "we". Don't use exclamation marks, humor or idioms.
+10. Don't set a clause off with a dash. Use a comma, a colon, parentheses or a second sentence.
+11. Say what a thing is. Don't define it by what it isn't ("not only a parser, but"). Don't list three things where the facts give you two or four.
+12. Use one term for one thing, from the terms table. Define a term where a page first uses it.
+13. State each fact on one page. Link to that page from the others.
+14. Add structure only where it helps the reader find something. A heading needs more than one paragraph or block under it. A list holds steps or parallel items. Anything with two attributes is a table.
+15. Don't use bold for emphasis or as a label. A bullet that needs a label is a table row.
+16. Format the same way everywhere. Use sentence case for headings and US English spelling. Put code, commands, tags and paths in backticks. Write one paragraph per line, with no hard wrap.
+
+## Command-line examples
+
+Don't type the output of a command-line example by hand. Mark the command block `{ .cli }`, put its output in the block right after it, and run `make docs-examples`. The target reruns the commands and rewrites the output block. `make test` fails when an output block differs from what its commands print.
+
+A `text`, `markdown` or `ansi` block right after a `{ .cli }` block is that block's output, and `make docs-examples` overwrites it. To show a sample that isn't that output, put a paragraph or a block of another kind between the two. Use an `ansi` block for output that shows its colors on the site. `README.md` uses `text` and `markdown` blocks, because GitHub and PyPI don't show color. The docstring of `scripts/cli_examples.py` describes the other options: a block that writes a file the commands need, and the width of the terminal.
 
 ## Page types
 
@@ -91,10 +99,15 @@ These rules apply to text that the code prints or publishes.
 | Error message | Say what failed and quote the value. Add what the reader can do when one action fixes it. No "please", no apology. |
 | Docstring | The first line is one sentence. For a function or method, it is in the imperative and says what the code does, not how. For a class or module, it may be a noun phrase: "Base exception for bbcodex errors." |
 
-## Before you open a pull request
+## Review
+
+Check a change to the documentation before you open its pull request:
 
 1. Run `make docs`. Run `make check` as well when you change code or docstrings.
-2. Read the page as its reader. Confirm that the reader can act on it with nothing else.
-3. Run every command on the page in a new virtual environment.
+2. Read the page aloud, as its reader. Confirm that the reader can act on it with nothing else.
+3. Run every command on the page yourself, in a new virtual environment.
 4. Delete each paragraph in turn. If the page loses no fact, leave the paragraph out.
-5. Follow every link.
+5. Look at each page you changed on the built site, in a browser, at desktop width (1280 px) and at phone width (390 px). `make docs-serve` serves the site at `http://127.0.0.1:8000/`. Check the tables, the code blocks and the navigation.
+6. Follow every link, on the built site.
+
+Before a pull request that rewrites a page merges, a reviewer who didn't write it repeats that check as the page's reader. From a clean install, the reviewer does the tasks that the reader comes to do, from the readers table, with only the page and what it links to. When the pull request comes from an outside contributor, the maintainer is that reviewer.

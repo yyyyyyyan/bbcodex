@@ -80,7 +80,7 @@ You can write a profile for your own platform in TOML and load it by name. The M
 
 Save this profile as `profiles/myforum.toml`. It takes every tag of `common`, maps `[strike]` to the `strikethrough` role, and gives `[rainbow]` a template that keeps only its content:
 
-```toml
+```toml { .cli data-path="profiles/myforum.toml" }
 description = "My forum"
 layers = ["common"]
 
@@ -93,7 +93,7 @@ template = "{content}"
 
 Name the profile, and the directory that holds it, when you convert:
 
-```bash
+```bash { .cli }
 printf '[strike]old[/strike] [sup]2[/sup] [rainbow]hi[/rainbow]\n' > post.bbcode
 bbcodex convert --profile myforum --profile-dir profiles post.bbcode
 ```

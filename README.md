@@ -53,7 +53,7 @@ print(bb.convert("[hide]twist[/hide]"))
 
 The `gazelle` profile says that `[hide]` is a spoiler: it gives the tag the `spoiler` role. The `reddit` preset then writes that role in Reddit's spoiler syntax. The `bbcodex` command takes the same two names:
 
-```bash
+```bash { .cli }
 echo '[hide]twist[/hide]' | bbcodex convert --profile gazelle --preset reddit
 ```
 
@@ -164,7 +164,7 @@ The `reddit` and `obsidian` presets end the line with two spaces instead of a ba
 
 `bbcodex convert` reads a file or stdin and prints the Markdown:
 
-```bash
+```bash { .cli }
 printf '[quote]See [b]this[/b]\n' > post.bbcode
 bbcodex convert post.bbcode
 ```
@@ -175,7 +175,7 @@ bbcodex convert post.bbcode
 
 That post never closes its `[quote]`, and `convert` closes it at the end of the post. `bbcodex validate` reports structural issues such as this one, and it exits with status 1 when it finds any:
 
-```bash
+```bash { .cli }
 bbcodex validate post.bbcode
 ```
 
@@ -187,7 +187,7 @@ bbcodex validate post.bbcode
 
 `bbcodex fix` writes the BBCode with those issues fixed. With `-o`, it writes a new file and leaves yours as it was:
 
-```bash
+```bash { .cli }
 bbcodex fix post.bbcode -o fixed.bbcode
 cat fixed.bbcode
 ```

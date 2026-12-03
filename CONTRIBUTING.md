@@ -45,17 +45,18 @@ The `docs-lint` hook checks the documentation with [Vale](https://vale.sh/). The
 Each check has a `Makefile` target:
 
 ```bash
-make check      # pre-commit, typecheck and test: what CI runs
-make lint       # ruff check
-make format     # ruff format
-make typecheck  # ty check, with every rule at error level
-make test       # pytest with coverage
-make pre-commit # every commit hook, through prek
-make pre-push   # the push hooks: ty, and gitleaks over the whole history
-make secrets    # gitleaks over the whole history, as CI runs it
-make docs       # mkdocs build --strict
-make docs-lint  # Vale and rumdl on the documentation pages
-make docs-fmt   # rumdl fmt on the same pages
+make check         # pre-commit, typecheck and test: what CI runs
+make lint          # ruff check
+make format        # ruff format
+make typecheck     # ty check, with every rule at error level
+make test          # pytest with coverage
+make pre-commit    # every commit hook, through prek
+make pre-push      # the push hooks: ty, and gitleaks over the whole history
+make secrets       # gitleaks over the whole history, as CI runs it
+make docs          # mkdocs build --strict
+make docs-lint     # Vale and rumdl on the documentation pages
+make docs-fmt      # rumdl fmt on the same pages
+make docs-examples # rerun the command-line examples and rewrite their output
 ```
 
 `make check` takes about 7 minutes and runs about 7,500 tests, so a run that prints nothing for a while is still working. `make docs-lint` and `make docs-fmt` read the pages that `DOCS_LINT_PATHS` lists at the top of the `Makefile`. When you add a page of documentation, add it to that list.
@@ -73,6 +74,8 @@ The targets run `uv run --locked`, so they fail when `uv.lock` is out of date wi
 [Ruff](https://docs.astral.sh/ruff/) formats and lints the code, and [ty](https://docs.astral.sh/ty/) checks types with every rule at error level. The [code standard](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/code-standard.md) sets the rest: structure, errors, type annotations, docstrings, comments, suppressions and tests.
 
 The documentation, `README.md`, docstrings, CLI help and error messages follow the [writing standard](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/writing-standard.md).
+
+Check a documentation change on the built site in a browser, at desktop and phone width, before you open the pull request. Before a change that rewrites a page merges, the maintainer follows that page as its reader, from a clean install. The writing standard's [Review](https://github.com/yyyyyyyan/bbcodex/blob/main/docs/writing-standard.md#review) section gives both checks.
 
 ## Pull requests
 
