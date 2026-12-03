@@ -30,7 +30,7 @@ from bbcodex.exceptions import (
 )
 from bbcodex.parser import ItemRule, parse, Repair, TagEnds
 from bbcodex.postprocess import normalize_block_spacing
-from bbcodex.profiles import load_profile, resolve_preset
+from bbcodex.profiles import load_profile, resolve_preset, validate_unknown_tags
 from bbcodex.transform import (
     apply_regex_tags,
     item_rules,
@@ -274,6 +274,8 @@ class BBCode:
         define: ``"passthrough"``, ``"strip"`` or ``"error"`` (default: the
         profile's ``unknown_tags``).
         [Unknown tag handling][unknown-tag-handling] describes each one.
+        Any other value raises ``ValueError``, and one that is not a string
+        raises ``TypeError``.
     :param extra_tags: Tag definitions to add to the profile's. A
         definition replaces the profile's tag of the same name. One that
         names a role that the preset doesn't define raises ``ValueError``.
@@ -312,6 +314,8 @@ class BBCode:
         html_entities: bool | None = None,
     ) -> None:
         _check_output_ratio(max_output_ratio)
+        if unknown_tags is not None:
+            validate_unknown_tags(unknown_tags)
         resolved_dirs = (
             [Path(d) for d in profile_dirs] if profile_dirs is not None else []
         )

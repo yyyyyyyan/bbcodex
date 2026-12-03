@@ -299,7 +299,7 @@ def resolve_profile(
     for tag_name in exclude:
         tags.pop(tag_name, None)
 
-    unknown_tags = _validate_unknown_tags(
+    unknown_tags = validate_unknown_tags(
         profile_data.get("unknown_tags", "passthrough")
     )
     return ResolvedProfile(
@@ -632,8 +632,15 @@ def _validate_string_list(data: dict[str, Any], key: str) -> list[str]:
     return cast("list[str]", value)
 
 
-def _validate_unknown_tags(value: object) -> UnknownTagStrategy:
-    """Return ``value`` as an ``UnknownTagStrategy``, or reject it."""
+def validate_unknown_tags(value: object) -> UnknownTagStrategy:
+    """Return ``value`` as an ``UnknownTagStrategy``, or reject it.
+
+    :param value: The value of ``unknown_tags``, from a profile or a caller.
+    :returns: ``value``, now known to be one of the three strategies.
+    :raises TypeError: If ``value`` is not a string.
+    :raises ValueError: If ``value`` is not ``passthrough``, ``strip`` or
+        ``error``. The message names the value and the valid ones.
+    """
     if not isinstance(value, str):
         msg = f"'unknown_tags' must be a string, got {type(value).__name__}: {value!r}"
         raise TypeError(msg)

@@ -1231,6 +1231,24 @@ class TestUnknownTags:
         result = BBCode().convert("[foo]bar[/foo]")
         assert result == r"\[foo\]bar\[/foo\]"
 
+    @pytest.mark.parametrize("value", ["drop", "Strip", ""])
+    def test_invalid_value_names_it_and_the_valid_ones(self, value: str) -> None:
+        """Reject a value that is not a strategy, as the CLI does."""
+        message = (
+            f"Invalid unknown_tags value: {value!r} "
+            "(expected one of 'error', 'passthrough', 'strip')"
+        )
+        options: dict[str, Any] = {"unknown_tags": value}
+        with pytest.raises(ValueError, match=rf"\A{re.escape(message)}\Z"):
+            BBCode(**options)
+
+    def test_value_that_is_not_a_string_raises_type_error(self) -> None:
+        """Reject a value that is not a string with a TypeError."""
+        message = "'unknown_tags' must be a string, got int: 1"
+        options: dict[str, Any] = {"unknown_tags": 1}
+        with pytest.raises(TypeError, match=rf"\A{re.escape(message)}\Z"):
+            BBCode(**options)
+
 
 class TestPhpbbAttachment:
     """Test that phpBB's inline attachment names its file."""
