@@ -40,7 +40,9 @@ TRACKED = {
     TOML,
     TYPED,
 }
-SDIST_MEMBERS = sorted((TRACKED - {"Makefile"}) | {"PKG-INFO"})
+SDIST_MEMBERS = sorted(
+    (TRACKED - {".gitignore", "Makefile"}) | {"PKG-INFO", "pyproject.toml.orig"}
+)
 WHEEL_NAMES = [
     "bbcodex/__init__.py",
     TOML,
@@ -141,10 +143,12 @@ class TestCheckSdist:
         members = [name for name in SDIST_MEMBERS if name != missing]
         assert check_sdist(_sdist(members), TRACKED) == [f"sdist: missing {missing}"]
 
-    def test_reports_missing_pkg_info(self) -> None:
-        """Report the generated ``PKG-INFO`` when it is absent."""
-        members = [name for name in SDIST_MEMBERS if name != "PKG-INFO"]
-        assert check_sdist(_sdist(members), TRACKED) == ["sdist: missing PKG-INFO"]
+    @pytest.mark.parametrize("generated", ["PKG-INFO", "pyproject.toml.orig"])
+    def test_reports_a_missing_generated_file(self, generated: str) -> None:
+        """Report a file the build generates when it is absent."""
+        members = [name for name in SDIST_MEMBERS if name != generated]
+        errors = check_sdist(_sdist(members), TRACKED)
+        assert errors == [f"sdist: missing {generated}"]
 
 
 class TestCheckWheel:
@@ -155,7 +159,7 @@ class TestCheckWheel:
         assert check_wheel(WHEEL_NAMES, TRACKED) == []
 
     def test_accepts_the_files_a_build_writes(self) -> None:
-        """Accept every dist-info file that hatchling writes, with a tracked license."""
+        """Accept every dist-info file that uv_build writes, with a tracked license."""
         dist_info = [
             f"bbcodex-0.1.0.dist-info/{entry}"
             for entry in ("WHEEL", "RECORD", "entry_points.txt", "licenses/COPYING")

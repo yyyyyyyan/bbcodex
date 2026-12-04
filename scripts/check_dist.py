@@ -2,8 +2,9 @@
 
 The list of git-tracked files comes from ``git ls-files -z``, passed with
 ``--tracked``. Everything that ships must be tracked, apart from the
-``PKG-INFO`` the build generates, and everything tracked under a shipped
-location must ship.
+``PKG-INFO`` the build generates and the copy of ``pyproject.toml`` that
+uv_build keeps as ``pyproject.toml.orig``, and everything tracked under a
+shipped location must ship.
 """
 
 from __future__ import annotations
@@ -20,11 +21,10 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Sequence
 
 PACKAGE = "bbcodex"
-GENERATED_SDIST_FILES = frozenset({"PKG-INFO"})
+GENERATED_SDIST_FILES = frozenset({"PKG-INFO", "pyproject.toml.orig"})
 REQUIRED_WHEEL_FILES = frozenset({f"{PACKAGE}/py.typed"})
 SDIST_TOP_LEVEL = frozenset(
     {
-        ".gitignore",
         "CHANGELOG.md",
         "COPYING",
         "CONTRIBUTING.md",
@@ -35,6 +35,7 @@ SDIST_TOP_LEVEL = frozenset(
         "docs",
         "mkdocs.yml",
         "pyproject.toml",
+        "pyproject.toml.orig",
         "scripts",
         "tests",
     }
@@ -59,7 +60,7 @@ def expected_sdist_files(tracked: set[str]) -> set[str]:
 
     :param tracked: Tracked paths relative to the repository root.
     :returns: Tracked files under an allowlisted top-level entry, plus the
-        generated ``PKG-INFO``.
+        generated ``PKG-INFO`` and ``pyproject.toml.orig``.
     """
     shipped = {path for path in tracked if path.split("/", 1)[0] in SDIST_TOP_LEVEL}
     return shipped | GENERATED_SDIST_FILES

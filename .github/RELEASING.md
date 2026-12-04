@@ -9,6 +9,7 @@ Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. The workflow builds
 - For every later release, nothing to register. The first upload turns the pending publisher into a normal publisher of the project. To change it afterwards, open the project under Your projects on the index, then its Publishing settings.
 - The GitHub environments `pypi` and `testpypi`. Restrict `pypi` to the tags `v*` and add a required reviewer.
 - A clean `main` that passes CI.
+- The uv version that the workflows pin, inside the range that `[build-system]` in `pyproject.toml` gives `uv_build`. When you change one, change the other. If uv falls outside that range, the build downloads `uv_build` from PyPI instead of using the one built into uv. Dependabot doesn't update either of them.
 
 A pending publisher doesn't reserve the project name. If someone registers `bbcodex` first, the pending publisher stops working, so upload soon after you register it. See PyPI's pages on [creating a project through a pending publisher](https://docs.pypi.org/trusted-publishers/creating-a-project-through-oidc/) and on [adding a publisher to an existing project](https://docs.pypi.org/trusted-publishers/adding-a-publisher/).
 
