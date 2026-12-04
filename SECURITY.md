@@ -42,5 +42,5 @@ Only the latest release receives fixes.
 
 <!-- --8<-- [end:body] -->
 
-[limits]: https://yyyyyyyan.github.io/bbcodex/limits/
-[template-values]: https://yyyyyyyan.github.io/bbcodex/guide/template-rendering/#values
+[limits]: https://bbcodex.md/limits/
+[template-values]: https://bbcodex.md/guide/template-rendering/#values

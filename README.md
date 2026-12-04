@@ -213,14 +213,14 @@ bbcodex is licensed under the GNU General Public License, version 3 or (at your 
 
 <!-- --8<-- [end:body] -->
 
-[getting-started]: https://yyyyyyyan.github.io/bbcodex/getting-started/
-[profiles]: https://yyyyyyyan.github.io/bbcodex/guide/profiles/
-[presets]: https://yyyyyyyan.github.io/bbcodex/guide/presets/
-[line-breaks]: https://yyyyyyyan.github.io/bbcodex/guide/presets/#line-breaks
-[configuration]: https://yyyyyyyan.github.io/bbcodex/guide/configuration/
-[cli]: https://yyyyyyyan.github.io/bbcodex/cli/
-[api]: https://yyyyyyyan.github.io/bbcodex/api/
-[limits]: https://yyyyyyyan.github.io/bbcodex/limits/
+[getting-started]: https://bbcodex.md/getting-started/
+[profiles]: https://bbcodex.md/guide/profiles/
+[presets]: https://bbcodex.md/guide/presets/
+[line-breaks]: https://bbcodex.md/guide/presets/#line-breaks
+[configuration]: https://bbcodex.md/guide/configuration/
+[cli]: https://bbcodex.md/cli/
+[api]: https://bbcodex.md/api/
+[limits]: https://bbcodex.md/limits/
 [contributing]: https://github.com/yyyyyyyan/bbcodex/blob/main/CONTRIBUTING.md
 [security]: https://github.com/yyyyyyyan/bbcodex/blob/main/SECURITY.md
-[phpbb]: https://yyyyyyyan.github.io/bbcodex/guide/profiles/#built-in-profiles
+[phpbb]: https://bbcodex.md/guide/profiles/#built-in-profiles

@@ -29,7 +29,7 @@ classifiers = [
 
 [project.urls]
 Homepage = "https://github.com/yyyyyyyan/bbcodex"
-Documentation = "https://yyyyyyyan.github.io/bbcodex/"
+Documentation = "https://bbcodex.md/"
 Source = "https://github.com/yyyyyyyan/bbcodex"
 Issues = "https://github.com/yyyyyyyan/bbcodex/issues"
 Changelog = "https://github.com/yyyyyyyan/bbcodex/blob/main/CHANGELOG.md"

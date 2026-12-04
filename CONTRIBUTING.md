@@ -181,6 +181,6 @@ skip_blank = true
 
 <!-- --8<-- [end:body] -->
 
-[roles]: https://yyyyyyyan.github.io/bbcodex/guide/presets/#roles
-[profiles-guide]: https://yyyyyyyan.github.io/bbcodex/guide/profiles/
-[presets-guide]: https://yyyyyyyan.github.io/bbcodex/guide/presets/
+[roles]: https://bbcodex.md/guide/presets/#roles
+[profiles-guide]: https://bbcodex.md/guide/profiles/
+[presets-guide]: https://bbcodex.md/guide/presets/
