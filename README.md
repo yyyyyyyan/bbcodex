@@ -8,7 +8,7 @@
 
 bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It is a Python library with no runtime dependencies, and it comes with an optional command-line tool.
 
-bbcodex is for moving posts from a forum or a tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian. It reads BBCode as its author typed it, which is not always how a platform stores it. For a phpBB database, [get the typed text back first][phpbb].
+bbcodex is for moving posts from a forum or a tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian. It reads BBCode as its author typed it, which is not always how a platform stores it. The `gazelle` profile is the exception: it expects text as a Gazelle site stores it, HTML-escaped. To convert typed text with it, pass `html_entities=False`, or `--no-html-entities` on the command line. For a phpBB database, [get the typed text back first][phpbb].
 
 <!-- --8<-- [end:intro] -->
 
