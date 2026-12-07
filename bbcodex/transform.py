@@ -200,7 +200,12 @@ class TagDef:
     :param template: Template for the tag, when no other template applies.
     :param template_no_attr: Template for a tag with no attribute.
     :param template_with_attr: Template for a tag with an attribute.
-    :param template_block: Template for content that holds a line break.
+    :param template_block: Template for a tag that renders as a block. A tag
+        uses it when its content holds a line break, when it stands on a
+        line of its own outside markup that holds no block, such as bold, or
+        when it has an attribute that this template shows and the other
+        template doesn't, such as the language of a code block.
+        [Template mode][template-mode] gives the whole rule.
     :param template_inline: Template for a tag that follows text on its
         line, when its content holds no line break.
     :param pattern: Regular expression that a regex-mode tag matches in the
