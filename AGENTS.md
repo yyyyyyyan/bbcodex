@@ -6,7 +6,7 @@ This file holds the instructions for coding agents that work on bbcodex. People 
 
 bbcodex converts BBCode to Markdown. It is a Python 3.12+ library with no runtime dependencies, plus a command-line tool built on Typer and Rich behind the `cli` extra. The license is GPL-3.0-or-later (`COPYING`).
 
-The package is `bbcodex/` in a flat layout. Tests are in `tests/`, and the MkDocs site is in `docs/`. Decision records are in `docs/adr/`. `scripts/` holds the CI check for the built packages (`scripts/check_dist.py`). The code standard applies to `scripts/` too, and `tests/` tests it.
+The package is `bbcodex/` in a flat layout. Tests are in `tests/`, and the MkDocs site is in `docs/`. `scripts/` holds the CI check for the built packages (`scripts/check_dist.py`). The code standard applies to `scripts/` too, and `tests/` tests it.
 
 ## Setup and commands
 
@@ -55,7 +55,7 @@ Text goes through one module per stage: `bbcodex/parser.py` builds the tree, `bb
 | `bbcodex/cli.py` | The Typer app. It is the only module that reads the environment, the configuration file or user directories. |
 | `bbcodex/builtins/` | The built-in profiles and presets, as TOML |
 
-A profile maps each tag to a role, such as `bold`, or gives it a template. A preset renders roles for one Markdown flavor and adds no tags. `docs/adr/0009-profiles-map-tags-to-roles.md` records why, and `docs/writing-standard.md` defines the terms.
+A profile maps each tag to a role, such as `bold`, or gives it a template. A preset renders roles for one Markdown flavor and adds no tags. The split exists because a tag name means different things on different platforms, so only the profile can say what a tag means. `docs/writing-standard.md` defines the terms.
 
 - The public API is `bbcodex.__all__` and the public methods of `BBCode`. A change to either is a breaking change; say so in the pull request.
 - Add a new tag as data, in a tag definition in a profile. If it needs a new role, add the role to `_ROLE_VOCABULARY` in `tests/test_profiles.py`, define it in `commonmark`, which every built-in preset builds on, and define it again in another preset only where its Markdown differs. Never add an `if name == "...":` branch. Delete a TOML entry that is identical to the one in the layer it builds on.

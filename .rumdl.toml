@@ -1,6 +1,6 @@
 [global]
 flavor = "mkdocs"
-exclude = ["docs/adr/template.md", "tests/fixtures/**"]
+exclude = ["tests/fixtures/**"]
 
 [MD013]
 line-length = 0

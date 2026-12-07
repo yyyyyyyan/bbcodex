@@ -263,6 +263,6 @@ Type **bold** to get **bold**.
 
 The first line is what the site shows. In the second, `html.unescape` ran before bbcodex read the tags, so the brackets that the author meant as text became a tag.
 
-`gazelle` decodes entities, and no other built-in profile does. To override the profile, pass `html_entities=True` or `html_entities=False` to `BBCode`, or `--html-entities` or `--no-html-entities` to `bbcodex convert`. The option follows Gazelle's rule, which decodes fewer entities than `html.unescape` does. Use it only for a platform that stores its text as Gazelle does. [ADR 0014](adr/0014-a-profile-can-say-its-text-holds-html-entities.md) gives the rule.
+`gazelle` decodes entities, and no other built-in profile does. To override the profile, pass `html_entities=True` or `html_entities=False` to `BBCode`, or `--html-entities` or `--no-html-entities` to `bbcodex convert`. The option follows Gazelle's rule, which decodes fewer entities than `html.unescape` does. Use it only for a platform that stores its text as Gazelle does. The `html_entities` key in [Profile format](guide/profiles.md#profile-format) gives the rule.
 
 Don't unescape text that was never encoded, because that also decodes an entity that its author typed on purpose.

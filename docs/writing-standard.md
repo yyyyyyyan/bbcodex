@@ -49,7 +49,7 @@ A `text`, `markdown` or `ansi` block right after a `{ .cli }` block is that bloc
 | Tutorial | Learn by doing | One path, with no choices. Every step shows its output. It works on a clean machine after `pip install`. Link to explanations; don't include them. |
 | How-to | Reach a goal | The title is an instruction: "Write a profile for your platform". Order: what you need, the steps, how to check the result. No background. |
 | Reference | Look something up | It describes and does not instruct. Every entry has the same structure. Each table matches the code it describes. |
-| Explanation | Understand why | Prose, with no steps. The title is a noun phrase. A decision record keeps its Context, Decision and Consequences sections. |
+| Explanation | Understand why | Prose, with no steps. The title is a noun phrase. |
 
 `README.md` and `CONTRIBUTING.md` are entry points, and so are their pages on the site, `docs/index.md` and `docs/contributing.md`. An entry point says what bbcodex is and where to go next. Write every link in `README.md` as a full URL, so that the page also works outside GitHub.
 
