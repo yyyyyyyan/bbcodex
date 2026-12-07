@@ -1,0 +1,20 @@
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ>\
+<https://www.youtube.com/watch?v=a_b-C>\
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=30>\
+<https://vimeo.com/53652062>\
+<https://vimeo.com/123456/abcdef>\
+<https://www.twitch.tv/rifftrax>\
+<https://www.twitch.tv/videos/12345>\
+<https://example.com/video.mp4>\
+//cdn.example.com/x.mp4\
+<https://www.youtube.com/watch?v=x%0A#%20INJECT>\
+<https://vimeo.com/x%0A#%20INJECT>\
+<https://www.twitch.tv/x%0A#%20INJECT>\
+x%0A#%20INJECT\
+<https://www.youtube.com/watch?v=abc>\
+<https://vimeo.com/1>\
+<https://www.youtube.com/watch?v=x%20#%20INJECT>\
+x%20#%20INJECT\
+<https://www.youtube.com/watch?v=x%20#%20INJECT>\
+<https://vimeo.com/x%20#%20INJECT>\
+Next paragraph **bold**

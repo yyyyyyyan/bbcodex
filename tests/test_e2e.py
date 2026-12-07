@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -10,7 +9,6 @@ from typer.testing import CliRunner
 
 from bbcodex import BBCode
 from bbcodex.cli import app
-from bbcodex.profiles import load_profile
 from bbcodex.transform import TagDef
 from tests.conftest import (
     ALL_PRESETS,
@@ -21,6 +19,7 @@ from tests.conftest import (
     MATRIX_NAME,
     PRESET_FIXTURES,
     read_fixture,
+    SITE_PROFILE,
 )
 
 if TYPE_CHECKING:
@@ -38,19 +37,20 @@ _NOT_FIXABLE = frozenset(
 )
 """Issues that ``fix`` leaves, since repairing them would change the text's meaning."""
 
-_GAZELLE_PROFILES = ("gazelle", "ggn", "ops", "red")
-"""The profiles that never open a tag again after a misnest, as Gazelle doesn't."""
+_GAZELLE_PROFILES = ("gazelle",)
+"""The built-in profiles that never open a tag again after a misnest."""
 
 
 class TestGoldenProfiles:
     """Verify every profile fixture converts to its golden file."""
 
     @pytest.mark.parametrize(("profile", "name"), golden_cases())
-    def test_fixture_matches_golden(self, profile: str, name: str) -> None:
+    def test_fixture_matches_golden(
+        self, site_profiles: Path, profile: str, name: str
+    ) -> None:
         """Convert a profile fixture with the ``gfm`` preset and match its ``.md``."""
-        result = BBCode(profile=profile, preset="gfm").convert(
-            read_fixture(profile, name, "bbcode")
-        )
+        bb = BBCode(profile=profile, preset="gfm", profile_dirs=[site_profiles])
+        result = bb.convert(read_fixture(profile, name, "bbcode"))
         assert_golden(FIXTURES_DIR / profile / f"{name}.md", result)
 
 
@@ -91,8 +91,8 @@ class TestProfilePresetMatrix:
         assert sorted(found - compared) == []
 
 
-class TestGgnSelfClosingEmbeds:
-    """Verify a self-closing GGn embed ends at its bracket and keeps the text after."""
+class TestSelfClosingEmbeds:
+    """Verify a self-closing embed ends at its bracket and keeps the text after."""
 
     @pytest.mark.parametrize(
         ("source", "expected"),
@@ -130,10 +130,11 @@ class TestGgnSelfClosingEmbeds:
         ],
     )
     def test_convert_keeps_the_text_after_the_embed(
-        self, source: str, expected: str
+        self, site_profiles: Path, source: str, expected: str
     ) -> None:
         """Encode the id, never start a block from it, and keep what follows."""
-        assert BBCode(profile="ggn").convert(source) == expected
+        bb = BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles])
+        assert bb.convert(source) == expected
 
 
 class TestPreformattedAndMediaOutput:
@@ -291,15 +292,15 @@ class TestPresetsRenderEveryProfile:
             ("gazelle", "[hide]x[/hide]", "[spoiler]x[/spoiler]"),
             ("xenforo", "[ispoiler]x[/ispoiler]", "[spoiler]x[/spoiler]"),
             ("xenforo", "a [icode]x[/icode]", "a [code]x[/code]"),
-            ("ggn", "[important]x[/important]", "[b]x[/b]"),
+            (SITE_PROFILE, "[important]x[/important]", "[b]x[/b]"),
         ],
     )
     @pytest.mark.parametrize("preset", ALL_PRESETS)
     def test_alias_follows_preset(
-        self, profile: str, alias: str, standard: str, preset: str
+        self, site_profiles: Path, profile: str, alias: str, standard: str, preset: str
     ) -> None:
         """Render a platform alias exactly like the standard tag it maps to."""
-        bb = BBCode(profile=profile, preset=preset)
+        bb = BBCode(profile=profile, preset=preset, profile_dirs=[site_profiles])
         assert bb.convert(alias) == bb.convert(standard)
 
 
@@ -336,11 +337,6 @@ class TestLayerComposition:
         gazelle = BBCode(profile="gazelle", preset="gfm")
         assert bb.tags.keys() == gazelle.tags.keys() - {"hide", "artist", "tex"}
 
-    def test_ops_excludes_gazelle_tags(self) -> None:
-        """Verify ops excludes specific gazelle tags."""
-        tags = BBCode(profile="ops", preset="gfm").tags.keys()
-        assert tags.isdisjoint({"aud", "audio", "mp3", "headline_1", "headline_2"})
-
 
 def _raw_tag_pairs() -> list[tuple[str, str]]:
     """List every ``(profile, raw tag)`` pair the built-in profiles define.
@@ -363,20 +359,13 @@ _UNCLOSED_RAW_MARKDOWN = {
     "php": "```php\n[b]x\n```",
     "html": "```html\n[b]x\n```",
     "pre": "```\n[b]x\n```",
-    "codeblock": "```\n[b]x\n```",
     "plain": r"\[b\]x",
     "tex": r"$$\[b\]x$$",
     "attachment": r"[Attachment: \[b\]x]",
     "noparse": r"\[b\]x",
     "attach": r"[Attachment: \[b\]x]",
 }
-"""Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile.
-
-``_UNCLOSED_RAW_MARKDOWN_IN`` holds the exceptions, by profile and tag.
-"""
-
-_UNCLOSED_RAW_MARKDOWN_IN = {("red", "php"): "```\n[b]x\n```"}
-"""Markdown of ``[<tag>][b]x`` where a profile's raw tag differs from the rest."""
+"""Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile."""
 
 
 class TestUnclosedRawTag:
@@ -389,10 +378,7 @@ class TestUnclosedRawTag:
             f"add {tag!r} to _UNCLOSED_RAW_MARKDOWN: the Markdown of [{tag}][b]x"
         )
         result = BBCode(profile=profile).convert(f"[{tag}][b]x")
-        expected = _UNCLOSED_RAW_MARKDOWN_IN.get(
-            (profile, tag), _UNCLOSED_RAW_MARKDOWN[tag]
-        )
-        assert result == expected
+        assert result == _UNCLOSED_RAW_MARKDOWN[tag]
 
     @pytest.mark.parametrize(("profile", "tag"), _raw_tag_pairs())
     def test_validate_reports_only_the_unclosed_tag(
@@ -790,10 +776,10 @@ class TestRoundTrip:
         [*golden_cases(), *((profile, MATRIX_NAME) for profile in ALL_PROFILES)],
     )
     def test_fix_of_a_fixture_is_valid_and_stable(
-        self, profile: str, name: str
+        self, site_profiles: Path, profile: str, name: str
     ) -> None:
         """Fix every fixture into BBCode that is stable and has no fixable issue."""
-        bb = BBCode(profile=profile)
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         fixed = bb.fix(read_fixture(profile, name, "bbcode"))
         assert {issue.message for issue in bb.validate(fixed)} <= _NOT_FIXABLE
         assert bb.fix(fixed) == fixed
@@ -978,39 +964,13 @@ class TestUnknownTags:
         assert BBCode(profile="common").convert("") == ""
 
 
-def _char_keyword(pattern: str) -> str:
-    """Extract the keyword a GGn ``char_*`` regex tag matches.
-
-    :param pattern: The tag's regex, with its brackets escaped.
-    :returns: The keyword between ``[char]`` and ``[/char]``.
-    """
-    unescaped = re.sub(r"\\(.)", r"\1", pattern)
-    return unescaped.removeprefix("[char]").removesuffix("[/char]")
-
-
-class TestGgnCharFixture:
-    """Verify the GGn ``chars`` golden pair lists exactly the profile's mappings."""
-
-    def test_fixture_lists_every_char_tag(self) -> None:
-        """List each ``char_*`` keyword of the profile once, and no other."""
-        profile_keywords = sorted(
-            _char_keyword(tag_def.pattern)
-            for name, tag_def in load_profile("ggn", []).tags.items()
-            if name.startswith("char_") and tag_def.pattern is not None
-        )
-        source = read_fixture("ggn", "chars", "bbcode")
-        fixture_keywords = sorted(re.findall(r"\[char\](.+?)\[/char\]", source))
-        assert fixture_keywords == profile_keywords
-
-
 class TestRegexTagsLeakIntoRawTags:
     """Keep regex tags from rewriting the content of raw tags."""
 
-    def test_ggn_char_stays_literal_in_codeblock(self) -> None:
-        """Keep ``[char]`` markup verbatim inside a GGn ``[codeblock]``."""
-        result = BBCode(profile="ggn").convert(
-            "[codeblock][char]heart[/char][/codeblock]"
-        )
+    def test_char_stays_literal_in_codeblock(self, site_profiles: Path) -> None:
+        """Keep ``[char]`` markup verbatim inside a raw ``[codeblock]``."""
+        bb = BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles])
+        result = bb.convert("[codeblock][char]heart[/char][/codeblock]")
         assert result == "```\n[char]heart[/char]\n```"
 
     def test_gazelle_heading_stays_literal_in_pre(self) -> None:
@@ -1084,10 +1044,10 @@ class TestRegexTagsLeakIntoRawTags:
                 "gazelle", "[pre]==x==", "```\n==x==\n```", id="gazelle-heading"
             ),
             pytest.param(
-                "ggn",
+                SITE_PROFILE,
                 "[codeblock][char]heart[/char]",
                 "```\n[char]heart[/char]\n```",
-                id="ggn-char",
+                id="char",
             ),
             pytest.param(
                 "common",
@@ -1104,10 +1064,11 @@ class TestRegexTagsLeakIntoRawTags:
         ],
     )
     def test_unclosed_raw_tag_stays_literal(
-        self, profile: str, source: str, expected: str
+        self, site_profiles: Path, profile: str, source: str, expected: str
     ) -> None:
         """Keep regex tags out of a raw tag that is never closed."""
-        assert BBCode(profile=profile).convert(source) == expected
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
+        assert bb.convert(source) == expected
 
     def test_raw_self_closing_tag_hides_nothing(self) -> None:
         """Run regex tags after a tag that is both raw and self-closing."""

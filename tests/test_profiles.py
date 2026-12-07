@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import re
+import tomllib
 import types
 from typing import TYPE_CHECKING
 
@@ -27,7 +28,13 @@ from bbcodex.profiles import (
     ResolvedProfile,
 )
 from bbcodex.transform import apply_regex_tags, item_rules, TagDef
-from tests.conftest import ALL_PRESETS, ALL_PROFILES, assert_scales_linearly
+from tests.conftest import (
+    ALL_PRESETS,
+    ALL_PROFILES,
+    assert_scales_linearly,
+    SITE_PROFILE,
+    SITE_TOML,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -122,6 +129,12 @@ class TestSingleProfile:
                 False,
                 id="later-layer-wins",
             ),
+            pytest.param({"top": 'layers = ["gazelle"]\n'}, True, id="from-gazelle"),
+            pytest.param(
+                {"top": 'layers = ["gazelle"]\nhtml_entities = false\n'},
+                False,
+                id="profile-over-gazelle",
+            ),
         ],
     )
     def test_html_entities_through_layers(
@@ -131,6 +144,14 @@ class TestSingleProfile:
         for name, content in files.items():
             _write_toml(tmp_path / f"{name}.toml", content)
         assert load_profile("top", [tmp_path]).html_entities is expected
+
+    def test_entities_stay_as_written_over_gazelle(self, tmp_path: Path) -> None:
+        """Keep an entity as written in a profile that turns decoding off."""
+        _write_toml(
+            tmp_path / "top.toml", 'layers = ["gazelle"]\nhtml_entities = false\n'
+        )
+        bb = BBCode(profile="top", profile_dirs=[tmp_path])
+        assert bb.convert("It&#39;s") == "It&amp;#39;s"
 
     def test_markdown_preset_only(self, tmp_path: Path) -> None:
         """Record ``markdown_preset`` as the default preset, adding no tags."""
@@ -491,7 +512,6 @@ class TestBuiltinProfileLayers:
         [
             pytest.param("common", "xenforo", "b", id="common-b"),
             pytest.param("common", "xenforo", "size", id="common-size"),
-            pytest.param("gazelle", "ggn", "spoiler", id="gazelle"),
         ],
     )
     def test_user_layer_does_not_change_a_builtin_profile(
@@ -558,12 +578,11 @@ class TestBuiltinProfileLayers:
 
 
 class TestGazelleTagsStayClosed:
-    """Test that the Gazelle profiles never open a tag again after a misnest."""
+    """Test that the Gazelle profile never opens a tag again after a misnest."""
 
-    @pytest.mark.parametrize("profile", ["gazelle", "ggn", "ops", "red"])
-    def test_every_parsed_tag_sets_reopen_false(self, profile: str) -> None:
+    def test_every_parsed_tag_sets_reopen_false(self) -> None:
         """Set ``reopen = false`` on each tag that the parser could open again."""
-        tags = load_profile(profile, []).tags
+        tags = load_profile("gazelle", []).tags
         items = item_rules(tags)
         containers = {name for rule in items.values() for name in rule.containers}
         reopened = [
@@ -677,15 +696,12 @@ class TestRawEndsAtParent:
         ("profile", "expected"),
         [
             ("gazelle", True),
-            ("ggn", True),
-            ("ops", True),
-            ("red", True),
             ("common", False),
             ("phpbb", False),
         ],
     )
     def test_builtin_profiles(self, profile: str, *, expected: bool) -> None:
-        """Turn it on in ``gazelle`` and in the profiles that build on it."""
+        """Turn it on in ``gazelle`` only."""
         assert load_profile(profile, []).raw_ends_at_parent is expected
 
     def test_user_profile_takes_it_from_its_layer(self, tmp_path: Path) -> None:
@@ -771,29 +787,39 @@ class TestPresetLayersInline:
         assert profile.default_preset == "test_preset"
 
 
-class TestLayerOnRed:
-    """Test that a profile can build on the built-in ``red`` profile."""
+class TestLayerThatExcludesTags:
+    """Test a profile that builds on a layer whose ``exclude_tags`` drops tags."""
 
-    def test_keeps_the_tags_red_excludes_out(self, tmp_path: Path) -> None:
-        """Load a profile with ``layers = ["red"]`` that has no ``[mp3]`` tag."""
-        _write_files(tmp_path, {"mine": 'layers = ["red"]\n'})
-        tags = load_profile("mine", [tmp_path]).tags
+    @pytest.fixture
+    def layered(self, tmp_path: Path) -> Path:
+        """Write ``site`` on ``gazelle``, without ``[mp3]``, and ``mine`` on it."""
+        _write_files(
+            tmp_path,
+            {
+                "site": 'layers = ["gazelle"]\nexclude_tags = ["mp3"]\n',
+                "mine": 'layers = ["site"]\n',
+            },
+        )
+        return tmp_path
+
+    def test_keeps_the_tags_its_layer_excludes_out(self, layered: Path) -> None:
+        """Load a profile on ``site`` that has no ``[mp3]`` tag."""
+        tags = load_profile("mine", [layered]).tags
         assert "mp3" not in tags
-        assert "php" in tags
+        assert "code" in tags
 
-    def test_converts_like_red(self, tmp_path: Path) -> None:
-        """Read ``[MP3 / 320]`` as text and ``[php]`` as ``red`` does."""
-        _write_files(tmp_path, {"mine": 'layers = ["red"]\n'})
-        source = "Album [MP3 / 320] [php]x[/php]"
-        expected = BBCode(profile="red").convert(source)
-        mine = BBCode(profile="mine", profile_dirs=[tmp_path])
+    def test_converts_like_its_layer(self, layered: Path) -> None:
+        """Read ``[MP3 / 320]`` as text and ``[code]`` as ``site`` does."""
+        source = "Album [MP3 / 320] [code]x[/code]"
+        expected = BBCode(profile="site", profile_dirs=[layered]).convert(source)
+        mine = BBCode(profile="mine", profile_dirs=[layered])
         assert mine.convert(source) == expected
 
-    def test_a_profile_can_define_an_excluded_tag_again(self, tmp_path: Path) -> None:
+    def test_a_profile_can_define_an_excluded_tag_again(self, layered: Path) -> None:
         """Let the profile's own ``[mp3]`` replace the exclusion of the layer."""
-        toml = 'layers = ["red"]\n\n[tags.mp3]\ntemplate = "<{content}>"\n'
-        _write_files(tmp_path, {"mine": toml})
-        bb = BBCode(profile="mine", profile_dirs=[tmp_path])
+        toml = 'layers = ["site"]\n\n[tags.mp3]\ntemplate = "<{content}>"\n'
+        _write_files(layered, {"mine": toml})
+        bb = BBCode(profile="mine", profile_dirs=[layered])
         assert bb.convert("[mp3]x[/mp3]") == "<x>"
 
 
@@ -1192,18 +1218,6 @@ class TestBuiltinProfilesAndPresets:
                 set(),
                 id="unit3d",
             ),
-            pytest.param(
-                "red",
-                {"pad", "php", "spoiler"},
-                {"aud", "audio", "mp3"},
-                id="red",
-            ),
-            pytest.param(
-                "ops",
-                {"pl", "box", "collage", "forum", "thread"},
-                {"aud", "audio", "mp3"},
-                id="ops",
-            ),
         ],
     )
     def test_profile_defines_its_tags(
@@ -1218,8 +1232,7 @@ class TestBuiltinProfilesAndPresets:
         [
             ("common", "hr", True, False),
             ("common", "code", False, True),
-            ("red", "code", False, True),
-            ("red", "php", False, True),
+            ("gazelle", "code", False, True),
         ],
     )
     def test_parsing_flags(
@@ -1233,14 +1246,11 @@ class TestBuiltinProfilesAndPresets:
         ("name", "expected"),
         [
             ("gazelle", True),
-            ("red", True),
-            ("ops", False),
-            ("ggn", True),
             ("common", False),
         ],
     )
     def test_html_entities(self, name: str, *, expected: bool) -> None:
-        """Decode entities in ``gazelle``, ``red`` and ``ggn``, not in OPS."""
+        """Decode entities in ``gazelle``, which stores them, not in ``common``."""
         assert load_profile(name, []).html_entities is expected
 
     @pytest.mark.parametrize(
@@ -1312,7 +1322,7 @@ class TestPresetRendering:
                 id="github-alert",
             ),
             pytest.param(
-                "red",
+                "gazelle",
                 "github",
                 "[important]This endpoint is restricted[/important]\n[b]URL:[/b]",
                 "> [!IMPORTANT]\n> This endpoint is restricted\n\n**URL:**",
@@ -1674,11 +1684,17 @@ _SMALL_INPUT = 4000
 _LARGE_INPUT = 16000
 
 
-def _builtin_patterns() -> dict[str, str]:
-    """Map each distinct pattern of the built-in profiles to where it first appears."""
+def _profile_patterns() -> dict[str, str]:
+    """Map each distinct pattern of the profiles to where it first appears.
+
+    The profiles are the built-in ones and ``site``, which adds patterns
+    that only a site's own profile writes, such as video embeds.
+    """
+    profiles = {name: load_profile(name, []) for name in ALL_PROFILES}
+    profiles[SITE_PROFILE] = resolve_profile(tomllib.loads(SITE_TOML), [])
     found: dict[str, str] = {}
-    for name in ALL_PROFILES:
-        for tag, tag_def in load_profile(name, []).tags.items():
+    for name, profile in profiles.items():
+        for tag, tag_def in profile.tags.items():
             for field in ("pattern", "sub_pattern"):
                 pattern = getattr(tag_def, field)
                 if pattern is not None:
@@ -1702,17 +1718,17 @@ def _closing_tag(pattern: str) -> str:
     return f"[/{m.group(1)}]" if m else ""
 
 
-_BUILTIN_PATTERNS = _builtin_patterns()
+_PROFILE_PATTERNS = _profile_patterns()
 
 
-class TestBuiltinPatternsScaleLinearly:
-    """Test that every built-in regex pattern takes time linear in its input."""
+class TestProfilePatternsScaleLinearly:
+    """Test that every regex pattern of a profile takes time linear in its input."""
 
     @pytest.mark.parametrize(
         ("pattern", "shape"),
         [
             pytest.param(pattern, shape, id=f"{where}-{shape}")
-            for pattern, where in _BUILTIN_PATTERNS.items()
+            for pattern, where in _PROFILE_PATTERNS.items()
             for shape in _SHAPES
         ],
     )

@@ -34,6 +34,7 @@ from tests.conftest import (
     assert_scales_linearly,
     golden_cases,
     read_fixture,
+    SITE_PROFILE,
 )
 
 transform_module = sys.modules["bbcodex.transform"]
@@ -1164,13 +1165,13 @@ class TestRegexTagSkip:
 class TestBuiltinRegexTags:
     """Match the built-in regex tags in linear time, nested or not."""
 
-    def test_media_attribute_pass_is_linear(self) -> None:
-        """Run the GGn media regexes over unterminated attributes in linear time.
+    def test_media_attribute_pass_is_linear(self, site_profiles: Path) -> None:
+        """Run video embed regexes over unterminated attributes in linear time.
 
         Only the regex pass is timed: the parser has its own cost on this
         input, which these patterns do not affect.
         """
-        tags = dict(load_profile("ggn", []).tags)
+        tags = dict(load_profile(SITE_PROFILE, [site_profiles]).tags)
         assert_scales_linearly(
             lambda n: "[youtube=" * n,
             lambda source: apply_regex_tags(source, tags),
@@ -3636,11 +3637,12 @@ class TestSizeBounds:
     @pytest.mark.parametrize("preset", ALL_PRESETS)
     @pytest.mark.parametrize(("profile", "name"), golden_cases())
     def test_bounds_hold_on_every_fixture(
-        self, profile: str, name: str, preset: str
+        self, site_profiles: Path, profile: str, name: str, preset: str
     ) -> None:
         """Bound the placed blocks and distributed lines of a fixture."""
         source = read_fixture(profile, name, "bbcode")
-        BBCode(profile=profile, preset=preset).convert(source)
+        bb = BBCode(profile=profile, preset=preset, profile_dirs=[site_profiles])
+        bb.convert(source)
 
     @pytest.mark.usefixtures("checked_bounds")
     @pytest.mark.parametrize("preset", ALL_PRESETS)

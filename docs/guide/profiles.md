@@ -4,6 +4,8 @@ A profile describes one platform: which BBCode tags it recognizes, how each tag 
 
 ## Built-in profiles
 
+The built-in profiles describe the BBCode that most platforms share and the BBCode of forum and tracker engines, not of single sites. For the tags of one site, write a [custom profile](#custom-profiles) that layers on the profile of its engine.
+
 | Profile | Platform | Layers | What sets it apart |
 |---------|----------|--------|--------------------|
 | `common` | Any | none | The general-purpose profile, and the default: bold, links, quotes, code, lists, tables and the other tags that most platforms share |
@@ -12,9 +14,6 @@ A profile describes one platform: which BBCode tags it recognizes, how each tag 
 | `xenforo` | XenForo | `common` | `[media]` embeds, `[ispoiler]`, `[icode]`, `[plain]` and the `[heading=1]` to `[heading=3]` headings |
 | `vbulletin` | vBulletin | `common` | `[php]`, `[noparse]`, `[indent]` and `[attach]` |
 | `gazelle` | Gazelle | `common` | `[hide]` spoilers and `[*]` lines without a `[list]`. It decodes HTML entities in the text, ends a `[code]` at the closing tag of the tag around it, and never opens a tag again after a misnest |
-| `ggn` | GGn | `gazelle` | `[important]` as bold, where other profiles make it a callout, video embeds such as `[youtube]`, and symbols such as `[char]pound[/char]` |
-| `ops` | OPS | `gazelle` | Text without HTML entities, so `&amp;` shows as written. It drops `[mp3]` and `[headline]`, and adds `[box]` and `[pad]` |
-| `red` | RED | `gazelle` | `[rule]` links to the site's rules and `[php]`. It drops `[mp3]` and `[headline]` |
 | `unit3d` | UNIT3D | `common` | `[h1]` to `[h6]`, `[small]`, `[youtube]`, `[video]` and `[comparison]` |
 
 [bbcode-org]: https://www.bbcode.org/reference.php
@@ -72,7 +71,7 @@ layers = ["common"]
 exclude_tags = ["color", "size"]
 ```
 
-A layer can set `exclude_tags` too. It removes tags from what that layer and the layers before it define, so a later layer, or the profile itself, can define the tag again. The built-in `red` profile excludes `mp3` this way, and a profile that layers on `red` keeps `[mp3]` as plain text unless it defines the tag itself.
+A layer can set `exclude_tags` too. It removes tags from what that layer and the layers before it define, so a later layer, or the profile itself, can define the tag again. When a profile layers on one that excludes `mp3`, it reads `[mp3]` as plain text unless it defines the tag itself.
 
 ## Custom profiles
 
@@ -177,7 +176,7 @@ A profile is a TOML file with these top-level keys and one `[tags.<name>]` table
 | `layers` | Profiles this one builds on. See [Layers](#layers). |
 | `markdown_preset` | Default preset for this profile, used when the caller names none. It adds no tags. Only in a profile that you select: a layer that sets it raises `ValueError`. See [Which preset applies](presets.md#which-preset-applies). |
 | `unknown_tags` | `passthrough` (default), `strip` or `error`. Only in a profile that you select: a layer that sets it raises `ValueError`. See [Unknown tag handling](#unknown-tag-handling). |
-| `html_entities` | `true` if the platform stores its text HTML-escaped once and shows each entity as its character, as Gazelle does. `convert` then decodes the entities in text and in attribute values by Gazelle's rule: a named entity of 2 to 7 characters and a decimal one of 2 to 5 digits, each with its semicolon. A decoded character is never read as BBCode syntax. `false` by default. It is on in `gazelle`, and so in `red` and `ggn`, which build on it. It is off in `ops`. A layer can set it too. `BBCode(html_entities=...)` and `--html-entities` override it. See [ADR 0014](../adr/0014-a-profile-can-say-its-text-holds-html-entities.md). |
+| `html_entities` | `true` if the platform stores its text HTML-escaped once and shows each entity as its character, as Gazelle does. `convert` then decodes the entities in text and in attribute values by Gazelle's rule: a named entity of 2 to 7 characters and a decimal one of 2 to 5 digits, each with its semicolon. A decoded character is never read as BBCode syntax. `false` by default. It is on in `gazelle`. A layer can set it too, and a profile takes it from its layers unless it sets it itself. `BBCode(html_entities=...)` and `--html-entities` override it. See [ADR 0014](../adr/0014-a-profile-can-say-its-text-holds-html-entities.md). |
 | `exclude_tags` | Tags to remove from the layers and the profile's own definitions. See [Excluding tags](#excluding-tags). |
 | `reopen` | `true` (default) or `false`. With `false`, each tag whose own definition doesn't set `reopen` gets `reopen = false`. Raw tags, self-closing tags, items and containers are never opened again anyway, so the key changes only the other tags, such as inline styles: in `[b][i]x[/b]y[/i]`, the italic ends at `[/b]`, `y` is plain text, and the late `[/i]` is dropped. A tag whose own definition sets `reopen` keeps its value. `gazelle` sets `reopen = false`, because Gazelle never opens a tag again, and the profiles that build on it inherit it. A layer may set it too. See the `reopen` field in [Tag definition fields](#tag-definition-fields). |
 | `raw_ends_at_parent` | `false` (default) or `true`. With `true`, a raw tag such as `[code]` that is left open inside another tag ends at that tag's closing tag, even when its own closing tag comes later: in `[quote][code]a[/quote] b [code]c[/code]`, the first `[code]` ends at `[/quote]`, so `b` is text and `c` is code, and `validate` reports the first `[code]` as unclosed. With `false`, the first `[code]` holds everything up to `[/code]`. [Raw tags](#raw-tags) shows both. `gazelle` sets it, because Gazelle parses the content of each tag on its own, and so do the profiles that build on it. A layer may set it too. [ADR 0011](../adr/0011-items-close-implicitly.md) says why. |

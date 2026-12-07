@@ -24,6 +24,131 @@ ALL_PROFILES = sorted(p.stem for p in (_BUILTINS_DIR / "profiles").glob("*.toml"
 ALL_PRESETS = sorted(p.stem for p in (_BUILTINS_DIR / "presets").glob("*.toml"))
 
 
+SITE_PROFILE = "site"
+"""A profile for a made-up site on Gazelle, written by the ``site_profiles`` fixture."""
+
+SITE_TOML = r"""
+description = "A made-up site that runs Gazelle"
+layers = ["gazelle"]
+
+exclude_tags = ["aud", "audio", "mp3", "rule"]
+
+[tags.heading_5]
+pattern = '=====(?<!======)([^=\n]+)={5}(?!=)\n?'
+replace = "##### {1}\n"
+
+[tags.important]
+role = "bold"
+
+[tags.php]
+template = "`{content}`"
+template_block = "```\n{content}\n```"
+raw = true
+
+[tags.codeblock]
+template = "```\n{content}\n```"
+template_with_attr = "```{attr}\n{content}\n```"
+raw = true
+
+[tags.wiki_link]
+pattern = '\[\[((?:(?!\[\[)[^\]\n])+)\]\]'
+replace = '[{1}](https://example.org/wiki.php?action=article&name={1|query})'
+
+[tags.artist]
+template = "[{content}](https://example.org/artist.php?artistname={text|query})"
+single_line = true
+
+[tags.user]
+template = "[{content}](https://example.org/user.php?action=search&search={text|query})"
+single_line = true
+
+[tags.rule_prefixed]
+pattern = '\[rule\]\s*+((?-i:[rh]))(\d++(?:\.\d++)*+)\s*+\[/rule\]'
+replace = '[{2}](https://example.org/rules.php?p=upload#{1|query}{2|query})'
+
+[tags.rule_bare]
+pattern = '\[rule\]\s*+(\d++(?:\.\d++)*+)\s*+\[/rule\]'
+replace = '[{1}](https://example.org/rules.php?p=upload#r{1|query})'
+
+[tags.youtube_attr]
+pattern = '\[youtube=([^\[\]]+)\](?!(?:(?!\[youtube[=\]]).)*?\[/youtube\])'
+replace = "<https://www.youtube.com/watch?v={1|url}>"
+
+[tags.youtube_url]
+pattern = '\[youtube\]\s*(https?://[^\s\[]+)\s*\[/youtube\]'
+replace = "<{1|url}>"
+
+[tags.youtube]
+template = "<https://www.youtube.com/watch?v={text|url}>"
+template_with_attr = "<https://www.youtube.com/watch?v={attr|url}>"
+
+[tags.vimeo_attr]
+pattern = '\[vimeo=([^\[\]]+)\](?!(?:(?!\[vimeo[=\]]).)*?\[/vimeo\])'
+replace = "https://vimeo.com/{1|url}"
+
+[tags.vimeo_url]
+pattern = '\[vimeo\]\s*(https?://[^\s\[]+)\s*\[/vimeo\]'
+replace = "{1|url}"
+
+[tags.vimeo]
+template = "https://vimeo.com/{text|url}"
+template_with_attr = "https://vimeo.com/{attr|url}"
+
+[tags.twitch_attr]
+pattern = '\[twitch=([^\[\]]+)\](?!(?:(?!\[twitch[=\]]).)*?\[/twitch\])'
+replace = "https://www.twitch.tv/{1|url}"
+
+[tags.twitch_url]
+pattern = '\[twitch\]\s*(https?://[^\s\[]+)\s*\[/twitch\]'
+replace = "{1|url}"
+
+[tags.twitch]
+template = "https://www.twitch.tv/{text|url}"
+template_with_attr = "https://www.twitch.tv/{attr|url}"
+
+[tags.vid_attr]
+pattern = '\[vid=([^\[\]]+)\](?!(?:(?!\[vid[=\]]).)*?\[/vid\])'
+replace = "{1|url}"
+
+[tags.vid]
+template = "{content}"
+template_with_attr = "{attr|url}"
+
+[tags.char_heart]
+pattern = '\[char\]heart\[/char\]'
+replace = "❤"
+
+[tags.char_pound]
+pattern = '\[char\]pound\[/char\]'
+replace = "£"
+
+[tags.char_yen]
+pattern = '\[char\]yen\[/char\]'
+replace = "¥"
+
+[tags.char_question]
+pattern = '\[char\]\?\[/char\]'
+replace = "❔"
+"""
+"""The TOML of the ``site`` profile."""
+
+
+@pytest.fixture(scope="session")
+def site_profiles(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    """Write the ``site`` profile to a directory, to pass as a profile directory.
+
+    The profile builds on ``gazelle`` the way a site's own profile does:
+    it leaves out tags, adds a fifth heading level, links names to the
+    site's pages, maps a tag to a role and embeds videos.
+
+    :param tmp_path_factory: Pytest's factory for temporary directories.
+    :returns: The directory that holds ``site.toml``.
+    """
+    directory = tmp_path_factory.mktemp("profiles")
+    (directory / f"{SITE_PROFILE}.toml").write_text(SITE_TOML, encoding="utf-8")
+    return directory
+
+
 _MAX_GROWTH_EXPONENT = 1.6
 _MAX_DEPTH_COST_RATIO = 2.0
 _TIMER_FLOOR = 0.01

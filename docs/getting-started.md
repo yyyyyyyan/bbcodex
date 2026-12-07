@@ -236,9 +236,9 @@ bbcodex reads BBCode as the platform's editor shows it. A post that you take fro
 
 | What you have | What to do |
 |---|---|
-| Text with no encoding, as its author typed it | Convert it as it is. With the `gazelle`, `red` or `ggn` profile, also pass `html_entities=False`, because these profiles expect encoded text. |
-| A post as a Gazelle site stores it, HTML-escaped once | Convert it with the `gazelle`, `red` or `ggn` profile. These profiles decode the entities themselves, after bbcodex has read the tags. Don't unescape the post first. |
-| A post as OPS stores it | Convert it with the `ops` profile. OPS shows an entity as written, so the profile leaves it as text. |
+| Text with no encoding, as its author typed it | Convert it as it is. With the `gazelle` profile, also pass `html_entities=False`, because that profile expects encoded text. |
+| A post as a Gazelle site stores it, HTML-escaped once | Convert it with the `gazelle` profile. The profile decodes the entities itself, after bbcodex has read the tags. Don't unescape the post first. |
+| A post from a Gazelle site that shows each entity as written | Convert it with the `gazelle` profile and `html_entities=False`, so that the entities stay text. |
 | An export that escaped the whole post to carry it, as an XML or HTML file does | Undo that one encoding, with the parser for the format or with `html.unescape`. Then find the result in this table. |
 | A post as phpBB stores it | bbcodex can't convert it as it is. [The `phpbb` profile](guide/profiles.md#built-in-profiles) shows the stored forms and says how to get the typed text back. |
 
@@ -263,6 +263,6 @@ Type **bold** to get **bold**.
 
 The first line is what the site shows. In the second, `html.unescape` ran before bbcodex read the tags, so the brackets that the author meant as text became a tag.
 
-`gazelle`, `red` and `ggn` decode entities, and no other built-in profile does. To override the profile, pass `html_entities=True` or `html_entities=False` to `BBCode`, or `--html-entities` or `--no-html-entities` to `bbcodex convert`. The option follows Gazelle's rule, which decodes fewer entities than `html.unescape` does. Use it only for a platform that stores its text as Gazelle does. [ADR 0014](adr/0014-a-profile-can-say-its-text-holds-html-entities.md) gives the rule.
+`gazelle` decodes entities, and no other built-in profile does. To override the profile, pass `html_entities=True` or `html_entities=False` to `BBCode`, or `--html-entities` or `--no-html-entities` to `bbcodex convert`. The option follows Gazelle's rule, which decodes fewer entities than `html.unescape` does. Use it only for a platform that stores its text as Gazelle does. [ADR 0014](adr/0014-a-profile-can-say-its-text-holds-html-entities.md) gives the rule.
 
 Don't unescape text that was never encoded, because that also decodes an entity that its author typed on purpose.

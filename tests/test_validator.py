@@ -151,7 +151,7 @@ class TestValidate:
     @pytest.mark.parametrize(
         ("profile", "text"),
         [
-            ("red", "[*]item1[*]item2"),
+            ("gazelle", "[*]item1[*]item2"),
             ("phpbb", "[list][*]item1[*]item2[/list]"),
         ],
     )

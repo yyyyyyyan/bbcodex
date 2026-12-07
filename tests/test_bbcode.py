@@ -40,6 +40,7 @@ from tests.conftest import (
     ALL_PROFILES,
     assert_cost_independent_of_depth,
     assert_scales_linearly,
+    SITE_PROFILE,
 )
 
 _DEPTH_TAGS = 10_000
@@ -310,11 +311,11 @@ class TestHtmlEntities:
         [
             pytest.param({}, "It&amp;#39;s", id="common-keeps-them"),
             pytest.param({"html_entities": True}, "It's", id="common-told-to-decode"),
-            pytest.param({"profile": "red"}, "It's", id="red-decodes"),
+            pytest.param({"profile": "gazelle"}, "It's", id="gazelle-decodes"),
             pytest.param(
-                {"profile": "red", "html_entities": False},
+                {"profile": "gazelle", "html_entities": False},
                 "It&amp;#39;s",
-                id="red-told-not-to",
+                id="gazelle-told-not-to",
             ),
         ],
     )
@@ -409,7 +410,7 @@ class TestHtmlEntities:
 
     def test_decoded_quote_is_part_of_an_attribute_value(self) -> None:
         """Decode a value after the attribute is split, so a decoded quote is text."""
-        bb = BBCode(profile="red")
+        bb = BBCode(profile="gazelle")
         text = "[quote=Alice&quot;Ace&quot;|123]x[/quote]"
         assert bb.convert(text) == '**Alice"Ace":**\n\n> x'
 
@@ -430,15 +431,19 @@ class TestHtmlEntities:
             ),
         ],
     )
-    def test_decoded_wiki_link_target_is_text(self, text: str, expected: str) -> None:
+    def test_decoded_wiki_link_target_is_text(
+        self, site_profiles: Path, text: str, expected: str
+    ) -> None:
         """Percent-encode a decoded character that bbcodex reads as syntax."""
-        assert BBCode(profile="red").convert(text) == expected
+        bb = BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles])
+        assert bb.convert(text) == expected
 
-    def test_bare_regex_url_is_decoded_before_it_is_encoded(self) -> None:
+    def test_bare_regex_url_is_decoded_before_it_is_encoded(
+        self, site_profiles: Path
+    ) -> None:
         """Encode a URL that a regex tag writes as text after decoding it, once."""
-        assert BBCode(profile="ggn").convert("[vimeo=1&#32;2]") == (
-            "https://vimeo.com/1%202"
-        )
+        bb = BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles])
+        assert bb.convert("[vimeo=1&#32;2]") == "https://vimeo.com/1%202"
 
     def test_line_break_entity_adds_no_line(self) -> None:
         """Show an entity for a line break as a space, as a browser does."""
@@ -447,7 +452,7 @@ class TestHtmlEntities:
 
     def test_validate_and_fix_keep_the_entities(self) -> None:
         """Work on the BBCode as written, so ``fix`` returns the entities."""
-        bb = BBCode(profile="red")
+        bb = BBCode(profile="gazelle")
         text = "&#91;b&#93; It&#39;s [b]x"
         assert (bb.validate(text), bb.fix(text)) == (
             [ValidationIssue("b", "Unclosed tag", 21)],
@@ -601,7 +606,7 @@ class TestRawContentStaysCode:
                 id="span-longer-than-a-backtick-run",
             ),
             pytest.param(
-                "ggn",
+                "gazelle",
                 "[b][pre]a[/pre][pre]b[/pre]d[/b]",
                 "```\na\n```\n\n```\nb\n```\n\n**d**",
                 id="text-after-a-closing-fence",
@@ -643,7 +648,7 @@ class TestRawContentStaysCode:
                 id="fence-after-a-tab-in-link-text",
             ),
             pytest.param(
-                "ggn",
+                "gazelle",
                 f"[s] [pre]{_SCRIPT}[/pre]",
                 f"```\n {_SCRIPT}\n ```",
                 id="block-after-a-space",
@@ -668,7 +673,7 @@ class TestRawContentStaysCode:
 
     def test_code_inside_an_html_block_is_escaped(self) -> None:
         """Escape raw content for HTML on a line that an HTML block holds."""
-        out = BBCode("ops", "obsidian").convert("[sub]\n[code]<iframe>[/code]")
+        out = BBCode("gazelle", "obsidian").convert("[sub]\n[code]<iframe>[/code]")
         assert out == "<sub>  \n`&lt;iframe&gt;`</sub>"
 
     @pytest.mark.parametrize("preset", ALL_PRESETS)
@@ -1143,7 +1148,7 @@ class TestFix:
             ("gazelle", "[*] one\n[*] two"),
             ("gazelle", "[#] one\n[#] two"),
             ("xenforo", "[media=youtube]abc[/media]"),
-            ("ggn", "[char]heart[/char]"),
+            (SITE_PROFILE, "[char]heart[/char]"),
         ],
         ids=[
             "common-list",
@@ -1152,14 +1157,15 @@ class TestFix:
             "gazelle-star-list",
             "gazelle-hash-list",
             "xenforo-media",
-            "ggn-char",
+            "site-char",
         ],
     )
     def test_regex_mode_markup_is_left_as_bbcode(
-        self, profile: str, source: str
+        self, site_profiles: Path, profile: str, source: str
     ) -> None:
         """Return well-formed BBCode unchanged, not rewritten into Markdown."""
-        assert BBCode(profile=profile).fix(source) == source
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
+        assert bb.fix(source) == source
 
 
 class TestTagsProperty:
@@ -1293,26 +1299,32 @@ class TestGazelleHeadings:
             ),
             pytest.param("gazelle", "====Details====", "#### Details", id="h4"),
             pytest.param(
-                "red",
+                SITE_PROFILE,
                 "===Adding Release to Collage===",
                 "### Adding Release to Collage",
-                id="red-h3",
+                id="site-h3",
             ),
-            pytest.param("ops", "=====Details=====", "##### Details", id="h5"),
+            pytest.param(SITE_PROFILE, "=====Details=====", "##### Details", id="h5"),
             pytest.param(
-                "ops",
+                SITE_PROFILE,
                 "before\n=====Details=====\nafter",
                 "before\n\n##### Details\n\nafter",
                 id="h5-between-lines",
             ),
             pytest.param(
-                "ops", "======Details======", "======Details======", id="six"
+                SITE_PROFILE,
+                "======Details======",
+                "======Details======",
+                id="six",
             ),
         ],
     )
-    def test_heading(self, profile: str, source: str, expected: str) -> None:
+    def test_heading(
+        self, site_profiles: Path, profile: str, source: str, expected: str
+    ) -> None:
         """Render each run of ``=`` as the heading of its level, no ``=`` left."""
-        assert BBCode(profile=profile).convert(source) == expected
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
+        assert bb.convert(source) == expected
 
 
 class TestGazelleNoTrigger:
@@ -1334,7 +1346,7 @@ class TestGazelleNoTrigger:
 class TestGazelleNestedNumberedItem:
     """Test that an inline ``[#]`` nests in a ``[*]`` line, as in Gazelle."""
 
-    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize("profile", ["gazelle", SITE_PROFILE])
     @pytest.mark.parametrize(
         ("source", "expected"),
         [
@@ -1385,9 +1397,14 @@ class TestGazelleNestedNumberedItem:
             ),
         ],
     )
-    def test_converts(self, profile: str, source: str, expected: str) -> None:
+    def test_converts(
+        self, site_profiles: Path, profile: str, source: str, expected: str
+    ) -> None:
         """Nest the numbered item, and keep the items of a ``[list]`` as items."""
-        assert BBCode(profile=profile).convert(source) == expected
+        assert (
+            BBCode(profile=profile, profile_dirs=[site_profiles]).convert(source)
+            == expected
+        )
 
     @pytest.mark.parametrize(
         "source",
@@ -1407,7 +1424,7 @@ class TestGazelleNestedNumberedItem:
 class TestGazelleImageWithUrl:
     """Test that ``[img=URL]`` is one whole tag in Gazelle, with no ``[/img]``."""
 
-    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize("profile", ["gazelle", SITE_PROFILE])
     @pytest.mark.parametrize(
         ("source", "expected"),
         [
@@ -1429,20 +1446,25 @@ class TestGazelleImageWithUrl:
             ),
         ],
     )
-    def test_converts(self, profile: str, source: str, expected: str) -> None:
+    def test_converts(
+        self, site_profiles: Path, profile: str, source: str, expected: str
+    ) -> None:
         """Write the image at the URL, and keep the text after the tag as text."""
-        assert BBCode(profile=profile).convert(source) == expected
+        assert (
+            BBCode(profile=profile, profile_dirs=[site_profiles]).convert(source)
+            == expected
+        )
 
     @pytest.mark.parametrize("preset", ALL_PRESETS)
-    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize("profile", ["gazelle", SITE_PROFILE])
     @pytest.mark.parametrize(
         "url", ["https://e.com/x.png", "/up/x.png", "http://e.com/a_(b)*.png"]
     )
     def test_renders_through_the_image_role_of_every_preset(
-        self, profile: str, preset: str, url: str
+        self, site_profiles: Path, profile: str, preset: str, url: str
     ) -> None:
         """Write what the preset writes for ``[img]URL[/img]``, not a fixed form."""
-        bb = BBCode(profile=profile, preset=preset)
+        bb = BBCode(profile=profile, preset=preset, profile_dirs=[site_profiles])
         assert bb.convert(f"[img={url}]") == bb.convert(f"[img]{url}[/img]")
 
     @pytest.mark.parametrize(
@@ -1479,8 +1501,8 @@ class TestGazelleImageWithUrl:
         assert_scales_linearly(build, getattr(bb, operation), small=1_000, large=4_000)
 
 
-class TestRedLinks:
-    """Test that RED's wiki, artist, user and rule tags link to its pages."""
+class TestSiteLinks:
+    """Test that a site's wiki, artist, user and rule tags link to its pages."""
 
     @pytest.mark.parametrize(
         ("source", "expected"),
@@ -1575,9 +1597,12 @@ class TestRedLinks:
             ),
         ],
     )
-    def test_converts(self, source: str, expected: str) -> None:
+    def test_converts(self, site_profiles: Path, source: str, expected: str) -> None:
         """Link the name, encoded so that ``&``, ``#`` and ``+`` stay in it."""
-        assert BBCode(profile="red").convert(source) == expected
+        assert (
+            BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles]).convert(source)
+            == expected
+        )
 
     @pytest.mark.parametrize(
         "source", ["[artist]x[/artist]", "[user]x[/user]", "[rule]1.1[/rule]"]
@@ -1600,10 +1625,10 @@ class TestRedLinks:
     )
     @pytest.mark.parametrize("escape", [True, False])
     def test_fix_does_not_change_the_conversion(
-        self, source: str, *, escape: bool
+        self, site_profiles: Path, source: str, *, escape: bool
     ) -> None:
         """Convert the fixed text as the text itself, so ``fix`` makes no link."""
-        bb = BBCode(profile="red", escape=escape)
+        bb = BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles], escape=escape)
         assert bb.convert(bb.fix(source)) == bb.convert(source)
 
     @pytest.mark.parametrize(
@@ -1616,14 +1641,16 @@ class TestRedLinks:
             pytest.param("[url=https://e.com]a\n", id="url-with-a-line-break"),
         ],
     )
-    def test_unclosed_link_tags_take_linear_time(self, opener: str) -> None:
+    def test_unclosed_link_tags_take_linear_time(
+        self, site_profiles: Path, opener: str
+    ) -> None:
         """Take about four times as long on four times the unclosed tags.
 
         The tags nest to the cap. Each nested link writes the text inside it
         again, and a single-line label joins its lines, so a pass over all of
         the nested text at every level would show as a growing cost per tag.
         """
-        bb = BBCode(profile="red")
+        bb = BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles])
         assert_scales_linearly(
             lambda n: opener * n, bb.convert, small=2_000, large=8_000
         )
@@ -1656,14 +1683,22 @@ class TestRedLinks:
             ),
         ],
     )
-    def test_label_lines_are_joined(self, source: str, expected: str) -> None:
+    def test_label_lines_are_joined(
+        self, site_profiles: Path, source: str, expected: str
+    ) -> None:
         """Join the lines of a link label with single spaces, whatever the break."""
-        assert BBCode(profile="red").convert(source) == expected
+        assert (
+            BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles]).convert(source)
+            == expected
+        )
 
-    def test_validate_reports_nothing(self) -> None:
+    def test_validate_reports_nothing(self, site_profiles: Path) -> None:
         """Report no issue for a link tag, a rule or a wiki link."""
         source = "[artist]a[/artist] [user]b[/user] [rule]1.1[/rule] [[c]]"
-        assert BBCode(profile="red").validate(source) == []
+        assert (
+            BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles]).validate(source)
+            == []
+        )
 
 
 class TestQueryFilter:
@@ -1689,7 +1724,7 @@ class TestQueryFilter:
 class TestGazelleQuoteAuthor:
     """Test that a Gazelle quote shows its author without the post number."""
 
-    @pytest.mark.parametrize("profile", ["gazelle", "red", "ops", "ggn"])
+    @pytest.mark.parametrize("profile", ["gazelle", SITE_PROFILE])
     @pytest.mark.parametrize(
         ("source", "expected"),
         [
@@ -1705,10 +1740,13 @@ class TestGazelleQuoteAuthor:
         ],
     )
     def test_quote_names_the_author(
-        self, profile: str, source: str, expected: str
+        self, site_profiles: Path, profile: str, source: str, expected: str
     ) -> None:
         """Drop the post number that follows the author's name after ``|``."""
-        assert BBCode(profile=profile).convert(source) == expected
+        assert (
+            BBCode(profile=profile, profile_dirs=[site_profiles]).convert(source)
+            == expected
+        )
 
     def test_fix_and_validate_leave_the_quote_as_written(self) -> None:
         """Keep the attribute in ``fix`` and report no issue in ``validate``."""
@@ -1777,8 +1815,8 @@ class TestRawTagIntegration:
 
     def test_validate_no_false_positives_in_code(self) -> None:
         """Report no issues for bracket text inside [code]."""
-        bb = BBCode(profile="red")
-        issues = bb.validate("[php][MP3 / 320][/php]")
+        bb = BBCode(profile="gazelle")
+        issues = bb.validate("[code][MP3 / 320][/code]")
         assert issues == []
 
     def test_validate_no_false_positives_bbcode_in_code(self) -> None:
@@ -1796,8 +1834,8 @@ class TestRawTagIntegration:
 
     def test_convert_code_block_with_brackets(self) -> None:
         """Keep brackets inside a code block as written."""
-        bb = BBCode(profile="red")
-        result = bb.convert("[php]Ra - To Sirius [MP3 / 320][/php]")
+        bb = BBCode(profile="gazelle")
+        result = bb.convert("[code]Ra - To Sirius [MP3 / 320][/code]")
         assert result == "```\nRa - To Sirius [MP3 / 320]\n```"
 
     def test_fix_raw_tag_round_trip(self) -> None:
@@ -2509,9 +2547,10 @@ class TestEscaping:
         """Double a backslash that ends bold text, so ``**`` still closes it."""
         assert BBCode().convert("[b]x\\[/b]") == "**x\\\\**"
 
-    def test_wiki_link_is_not_read_as_tags(self) -> None:
+    def test_wiki_link_is_not_read_as_tags(self, site_profiles: Path) -> None:
         """Keep a regex tag's Markdown link whole, with no fabricated closing tags."""
-        result = BBCode(profile="red").convert("[[a b]]")
+        bb = BBCode(profile=SITE_PROFILE, profile_dirs=[site_profiles])
+        result = bb.convert("[[a b]]")
         assert result == "[a b](https://example.org/wiki.php?action=article&name=a%20b)"
 
     def test_tex_cannot_close_its_math_block(self) -> None:
@@ -2636,7 +2675,7 @@ class TestRegexPrePassSpeed:
 _REGEX_STRETCHES = {
     "common": ("[list][*]a[/list]",),
     "gazelle": ("[[Page]]", "==Head==\n"),
-    "ggn": ("[youtube=A]", "[vid=Z]t[/vid]"),
+    SITE_PROFILE: ("[youtube=A]", "[vid=Z]t[/vid]"),
 }
 _STRUCTURE_PIECES = ("[b]", "[/b]", "[i]", "x")
 _MAX_PIECES = 4
@@ -2658,13 +2697,13 @@ _ORPHAN = "Orphan closing tag"
 _FIX_CASES = [
     pytest.param("gazelle", "[[Page]]", "[[Page]]", id="wiki-link"),
     pytest.param(
-        "ggn",
+        SITE_PROFILE,
         "[youtube=A] then [b]text[/b]",
         "[youtube=A] then [b]text[/b]",
         id="attribute-only-media",
     ),
     pytest.param(
-        "ggn",
+        SITE_PROFILE,
         "[vid=Z]text[/vid] [b]x",
         "[vid=Z]text[/vid] [b]x[/b]",
         id="paired-media",
@@ -2720,17 +2759,19 @@ class TestRegexTagsInValidateAndFix:
 
     @pytest.mark.parametrize(("profile", "source", "fixed"), _FIX_CASES)
     def test_fix_keeps_the_regex_markup(
-        self, profile: str, source: str, fixed: str
+        self, site_profiles: Path, profile: str, source: str, fixed: str
     ) -> None:
         """Return BBCode with the regex markup as written."""
-        assert BBCode(profile=profile).fix(source) == fixed
+        assert (
+            BBCode(profile=profile, profile_dirs=[site_profiles]).fix(source) == fixed
+        )
 
     @pytest.mark.parametrize(("profile", "source", "fixed"), _FIX_CASES)
     def test_fixed_text_converts_as_the_source(
-        self, profile: str, source: str, fixed: str
+        self, site_profiles: Path, profile: str, source: str, fixed: str
     ) -> None:
         """Render the fixed text as the source."""
-        bb = BBCode(profile=profile)
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         assert bb.convert(fixed) == bb.convert(source)
 
     def test_a_text_that_holds_every_filler_is_an_error(self) -> None:
@@ -2746,21 +2787,27 @@ class TestRegexTagsInValidateAndFix:
                 "common", "[list]\n[*]a\n[*]b\n[/list]\n\n[b]x", "[b]", id="list"
             ),
             pytest.param("gazelle", "==Head==\n[[Page]] [b]x", "[b]", id="gazelle"),
-            pytest.param("ggn", "[youtube=A] [vid=Z]t[/vid] [i]x", "[i]", id="ggn"),
+            pytest.param(
+                SITE_PROFILE, "[youtube=A] [vid=Z]t[/vid] [i]x", "[i]", id="site"
+            ),
             pytest.param("common", "[list][*]a[/list][/b]", "[/b]", id="orphan"),
         ],
     )
     def test_validate_positions_index_the_source(
-        self, profile: str, source: str, tag: str
+        self, site_profiles: Path, profile: str, source: str, tag: str
     ) -> None:
         """Report each position as an offset into the text that was passed in."""
-        (issue,) = BBCode(profile=profile).validate(source)
+        (issue,) = BBCode(profile=profile, profile_dirs=[site_profiles]).validate(
+            source
+        )
         assert issue.position == source.index(tag)
 
     @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
-    def test_every_stretch_survives_fix(self, profile: str) -> None:
+    def test_every_stretch_survives_fix(
+        self, site_profiles: Path, profile: str
+    ) -> None:
         """Keep each stretch that a regex tag matches, as written."""
-        bb = BBCode(profile=profile)
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         lost = [
             source
             for source in _regex_documents(profile)
@@ -2770,9 +2817,11 @@ class TestRegexTagsInValidateAndFix:
         assert lost == []
 
     @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
-    def test_fix_leaves_nothing_but_orphans(self, profile: str) -> None:
+    def test_fix_leaves_nothing_but_orphans(
+        self, site_profiles: Path, profile: str
+    ) -> None:
         """Leave only orphan closing tags, which ``fix`` keeps as written."""
-        bb = BBCode(profile=profile)
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         left = [
             source
             for source in _regex_documents(profile)
@@ -2781,9 +2830,9 @@ class TestRegexTagsInValidateAndFix:
         assert left == []
 
     @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
-    def test_fix_is_idempotent(self, profile: str) -> None:
+    def test_fix_is_idempotent(self, site_profiles: Path, profile: str) -> None:
         """Change nothing when fixing the fixed text."""
-        bb = BBCode(profile=profile)
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         changed = [
             source
             for source in _regex_documents(profile)
@@ -2792,9 +2841,11 @@ class TestRegexTagsInValidateAndFix:
         assert changed == []
 
     @pytest.mark.parametrize("profile", list(_REGEX_STRETCHES))
-    def test_every_position_indexes_a_tag_of_the_source(self, profile: str) -> None:
+    def test_every_position_indexes_a_tag_of_the_source(
+        self, site_profiles: Path, profile: str
+    ) -> None:
         """Point each issue at the opening or closing tag it names."""
-        bb = BBCode(profile=profile)
+        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         misplaced = [
             (source, issue)
             for source in _regex_documents(profile)

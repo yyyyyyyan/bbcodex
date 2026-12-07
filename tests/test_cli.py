@@ -140,7 +140,7 @@ class TestConvert:
             ),
             pytest.param(["--html-entities"], "It&#39;s", "It's", id="html-entities"),
             pytest.param(
-                ["--profile", "red", "--no-html-entities"],
+                ["--profile", "gazelle", "--no-html-entities"],
                 "It&#39;s",
                 "It&amp;#39;s",
                 id="no-html-entities",

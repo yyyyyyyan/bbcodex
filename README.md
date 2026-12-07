@@ -111,9 +111,6 @@ A profile lists the tags of one platform and what each becomes. Pass its name as
 | `xenforo` | XenForo |
 | `vbulletin` | vBulletin |
 | `gazelle` | Gazelle |
-| `ggn` | GGn |
-| `ops` | OPS |
-| `red` | RED |
 | `unit3d` | UNIT3D |
 
 When a post uses a tag that the profile lacks, add it with `with_tags()`, which returns a new converter:

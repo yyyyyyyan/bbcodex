@@ -31,7 +31,7 @@ bbcodex convert [OPTIONS] [file]
 | `--unknown-tags VALUE` | Unknown tag handling: `passthrough`, `strip` or `error` |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `--escape`, `--no-escape` | Escape plain text that Markdown would read as syntax. The default is the configuration file's `escape`, else on |
-| `--html-entities`, `--no-html-entities` | Decode HTML entities such as `&quot;`, for text that its platform stores HTML-escaped once. The default is the profile's `html_entities`, which is on in `gazelle`, `ggn` and `red`, and off in `ops` and the other profiles |
+| `--html-entities`, `--no-html-entities` | Decode HTML entities such as `&quot;`, for text that its platform stores HTML-escaped once. The default is the profile's `html_entities`, which is on in `gazelle` and off in the other profiles |
 | `--encoding NAME` | Encoding of the input file. The default is `utf-8`. The output is always UTF-8 |
 
 When you leave out `--preset` or `--unknown-tags`, bbcodex takes the profile's own setting, then the configuration file's, then the built-in default. See [Configuration](guide/configuration.md#which-setting-applies).
@@ -241,10 +241,7 @@ bbcodex profiles list
   [36mbbcode_org[0m        [2mTags defined by the bbcode.org specification[0m
   [36mcommon[0m[2m (default)[0m  [2mThe BBCode tags that most platforms share[0m
   [36mgazelle[0m           [2mGazelle-based music trackers[0m
-  [36mggn[0m               [2mGGn tracker[0m
-  [36mops[0m           [2mOPS music tracker[0m
   [36mphpbb[0m             [2mphpBB forum software[0m
-  [36mred[0m          [2mRED music tracker[0m
   [36munit3d[0m            [2mUNIT3D-based torrent trackers[0m
   [36mvbulletin[0m         [2mvBulletin forum software[0m
   [36mxenforo[0m           [2mXenForo forum software[0m

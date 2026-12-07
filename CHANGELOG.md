@@ -7,7 +7,7 @@ All notable changes to bbcodex are documented here. The format follows [Keep a C
 First release.
 
 - Convert BBCode to Markdown with a parser that recovers from unclosed and misnested tags.
-- Ten built-in profiles: `common`, `bbcode_org`, `phpbb`, `vbulletin`, `xenforo`, `unit3d`, `gazelle`, `ops`, `red` and `ggn`. Custom profiles load from TOML.
+- Seven built-in profiles: `common`, `bbcode_org`, `phpbb`, `vbulletin`, `xenforo`, `unit3d` and `gazelle`. Custom profiles load from TOML.
 - Five Markdown presets: `commonmark`, `gfm`, `github`, `obsidian` and `reddit`.
 - `validate` and `fix` report and repair structural BBCode issues.
 - A `bbcodex` command-line tool with `convert`, `validate`, `fix` and `profiles`, installed with the `cli` extra.
