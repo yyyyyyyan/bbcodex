@@ -8,13 +8,22 @@ the site copies the text without the codes.
 
 The hook reads the codes that Rich writes: bold, dim, italic, underline and
 the sixteen foreground colors. It drops any other escape sequence.
+
+``README.md`` can't hold escape codes, because GitHub and PyPI would show
+them as text. So an output block of the README is a ``text`` block that names
+a colored copy of the same output: ``{ data-ansi="docs/readme/fix.ansi" }``,
+with the path relative to the repository. ``make docs-examples`` writes the
+copy, and the site shows the copy in place of the block. A block whose copy
+can't be read shows its plain text, and ``make test`` reports the copy.
 """
 
 from __future__ import annotations
 
 import html
 import re
+from functools import partial
 from itertools import islice
+from pathlib import Path
 from typing import Protocol
 
 ANSI = re.compile(
@@ -33,6 +42,7 @@ BRIGHT_FOREGROUND_BASE = 90
 EXTENDED_COLORS = frozenset({"38", "48", "58"})
 EXTENDED_COLOR_ARGUMENTS = {"5": 1, "2": 3}
 ATTRIBUTE_OFF = {"22": ("1", "2"), "23": ("3",), "24": ("4",)}
+COPY_ATTRIBUTE = "data-ansi"
 
 
 def strip_ansi(text: str) -> str:
@@ -121,21 +131,78 @@ def format_fence(source: str, *_: object, **__: object) -> str:
     )
 
 
+def read_copy(
+    _language: str,
+    inputs: dict[str, str],
+    options: dict[str, str],
+    *_: object,
+    root: Path,
+) -> bool:
+    """Accept a ``text`` fence that names a colored copy (a superfences validator).
+
+    :param _language: The language of the fence.
+    :param inputs: The ``key="value"`` pairs of the fence.
+    :param options: The options for the formatter, filled in place with the
+        ``source`` that the copy holds.
+    :param root: The directory that the path of the copy starts from.
+    :returns: ``True`` when the fence names a copy, so that ``format_copy``
+        renders it. ``False`` leaves the fence to the default formatter.
+    """
+    if COPY_ATTRIBUTE not in inputs:
+        return False
+    copy = root / inputs[COPY_ATTRIBUTE]
+    options["source"] = copy.read_text(encoding="utf-8").removesuffix("\n")
+    return True
+
+
+def format_copy(
+    _source: str,
+    _language: str,
+    _class_name: str,
+    options: dict[str, str],
+    *_: object,
+    **__: object,
+) -> str:
+    """Format the colored copy of a ``text`` fence (a superfences ``format``).
+
+    :param _source: The plain text of the fence, which the copy replaces.
+    :param _language: The language of the fence.
+    :param _class_name: The class of the fence.
+    :param options: The options that ``read_copy`` filled.
+    :returns: A ``highlight`` block that holds the copy as colored HTML.
+    """
+    return format_fence(options["source"])
+
+
 class _FenceOptions(Protocol):
     """The part of the MkDocs configuration that holds the extension options."""
 
+    config_file_path: str
     mdx_configs: dict[str, dict[str, list[dict[str, object]]]]
 
 
 def on_config[ConfigT: _FenceOptions](config: ConfigT) -> ConfigT:
-    """Register the ``ansi`` fence with ``pymdownx.superfences`` (MkDocs hook).
+    """Register the fences of terminal output with superfences (MkDocs hook).
+
+    The ``ansi`` fence shows its own text with color. The ``text`` fence
+    shows the colored copy that it names, and any other ``text`` block stays
+    as it was.
 
     :param config: The MkDocs configuration, which lists
         ``pymdownx.superfences``.
-    :returns: The configuration with the fence added.
+    :returns: The configuration with the fences added.
     """
+    root = Path(config.config_file_path).parent
     options = config.mdx_configs.setdefault("pymdownx.superfences", {})
-    options.setdefault("custom_fences", []).append(
-        {"name": "ansi", "class": "ansi", "format": format_fence}
+    options.setdefault("custom_fences", []).extend(
+        [
+            {"name": "ansi", "class": "ansi", "format": format_fence},
+            {
+                "name": "text",
+                "class": "ansi",
+                "format": format_copy,
+                "validator": partial(read_copy, root=root),
+            },
+        ]
     )
     return config

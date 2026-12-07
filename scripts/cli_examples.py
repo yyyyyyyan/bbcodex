@@ -18,7 +18,11 @@ The commands run in a pseudo-terminal, as a reader's terminal would run
 them, so ``bbcodex`` writes its colors and prints standard output and
 standard error in the order that a terminal shows. A ``text`` or ``markdown``
 block holds the output without color, and an ``ansi`` block holds it with
-the escape codes.
+the escape codes. A ``text`` block can also name a file for a colored copy,
+with a path from the repository root: ``{ data-ansi="docs/readme/fix.ansi" }``.
+The script writes the output with its escape codes to that file, and the site
+shows the file in place of the block. ``README.md`` uses this, because GitHub
+and PyPI would show the escape codes as text.
 
 Without arguments, the script rewrites the output blocks that no longer match.
 With ``--check``, it changes nothing and exits with 1 when a block differs.
@@ -42,7 +46,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from scripts.ansi_hook import strip_ansi
+from scripts.ansi_hook import COPY_ATTRIBUTE, strip_ansi
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -93,8 +97,10 @@ class Block:
 class Mismatch:
     """An output block that differs from what its commands print.
 
-    :param page: The path of the page, relative to the repository.
-    :param line: The line number of the opening fence of the output block.
+    :param page: The path of the page, or of the colored copy, relative to
+        the repository.
+    :param line: The line number of the opening fence of the output block, or
+        1 for a colored copy.
     :param command: The text of the command block.
     :param diff: A unified diff from the documented output to the actual one.
     """
@@ -330,32 +336,51 @@ def expected_body(result: Result) -> list[str]:
     return text.split("\n")
 
 
-def examine(page: str, text: str) -> tuple[list[Mismatch], str]:
+def _diff(documented: list[str], printed: list[str]) -> str:
+    """Return a unified diff of two outputs, with the escape character visible."""
+    return "\n".join(
+        difflib.unified_diff(documented, printed, "documented", "printed", lineterm="")
+    ).replace(ESCAPE, ESCAPE_SYMBOL)
+
+
+def _read_lines(path: Path) -> list[str]:
+    """Return the lines of a file, or no lines when it doesn't exist."""
+    if not path.exists():
+        return []
+    return path.read_text(encoding="utf-8").removesuffix("\n").split("\n")
+
+
+def examine(page: str, text: str) -> tuple[list[Mismatch], str, dict[Path, list[str]]]:
     """Run the commands of a page once and compare their output with its blocks.
 
     :param page: The path of the page, for the report.
     :param text: The Markdown source of the page.
-    :returns: One mismatch for each output block that differs, and the source
-        with every output block up to date.
+    :returns: One mismatch for each output block or colored copy that differs,
+        the source with every output block up to date, and the lines of each
+        colored copy by its path.
     """
     lines = text.split("\n")
     mismatches: list[Mismatch] = []
+    copies: dict[Path, list[str]] = {}
     for result in reversed(run_page(lines)):
         if result.output is None:
             continue
+        command = "\n".join(result.command.body)
+        if COPY_ATTRIBUTE in result.output.attributes:
+            name = result.output.attributes[COPY_ATTRIBUTE]
+            colored = result.text.split("\n")
+            stored = _read_lines(ROOT / name)
+            if stored != colored:
+                mismatches.append(Mismatch(name, 1, command, _diff(stored, colored)))
+                copies[ROOT / name] = colored
         actual = expected_body(result)
         if result.output.body != actual:
-            diff = "\n".join(
-                difflib.unified_diff(
-                    result.output.body, actual, "documented", "printed", lineterm=""
-                )
-            ).replace(ESCAPE, ESCAPE_SYMBOL)
-            command = "\n".join(result.command.body)
+            diff = _diff(result.output.body, actual)
             mismatches.append(Mismatch(page, result.output.start + 1, command, diff))
         indent = result.output.indent
         body = [indent + line if line else "" for line in actual]
         lines[result.output.start + 1 : result.output.end] = body
-    return mismatches[::-1], "\n".join(lines)
+    return mismatches[::-1], "\n".join(lines), copies
 
 
 def find_mismatches(page: str, text: str) -> list[Mismatch]:
@@ -363,7 +388,7 @@ def find_mismatches(page: str, text: str) -> list[Mismatch]:
 
     :param page: The path of the page, for the report.
     :param text: The Markdown source of the page.
-    :returns: One mismatch for each output block that differs.
+    :returns: One mismatch for each output block or colored copy that differs.
     """
     return examine(page, text)[0]
 
@@ -403,7 +428,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     for page in pages(ROOT):
         name = str(page.relative_to(ROOT))
         text = page.read_text(encoding="utf-8")
-        mismatches, updated = examine(name, text)
+        mismatches, updated, copies = examine(name, text)
         if not mismatches:
             continue
         if arguments.check:
@@ -412,9 +437,14 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(
                     f"{mismatch.page}:{mismatch.line}\n{mismatch.command}\n{mismatch.diff}\n"
                 )
-        else:
+            continue
+        if updated != text:
             page.write_text(updated, encoding="utf-8")
             print(f"Updated {name}")
+        for path, colored in reversed(copies.items()):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("\n".join(colored) + "\n", encoding="utf-8")
+            print(f"Updated {path.relative_to(ROOT).as_posix()}")
     return status
 
 

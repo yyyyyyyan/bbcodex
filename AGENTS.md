@@ -30,7 +30,7 @@ prek installs the commit and push hooks from `.pre-commit-config.yaml`. One inst
 | `make secrets` | gitleaks over the whole history, as CI runs it |
 | `make check` | `pre-commit`, `typecheck` and `test`. It must pass before you open a pull request. |
 | `make docs` | `mkdocs build --strict`. Run it when you change `docs/`, `mkdocs.yml`, `README.md`, `CONTRIBUTING.md` or a public docstring. |
-| `make docs-examples` | Reruns the commands in the `bash` blocks marked `{ .cli }` in `README.md` and `docs/`, and rewrites the output blocks after them. Run it when the CLI's output changes. `make test` fails when an output block differs. |
+| `make docs-examples` | Reruns the commands in the `bash` blocks marked `{ .cli }` in `README.md` and `docs/`, and rewrites the output blocks after them, and the colored copies in `docs/readme/` that the README's blocks name. Run it when the CLI's output changes. `make test` fails when an output block differs. |
 
 The targets run `uv run --locked`, so they fail when `uv.lock` is out of date. Change dependencies with `uv add` or `uv remove`, and commit `uv.lock`.
 

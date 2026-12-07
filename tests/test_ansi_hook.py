@@ -3,10 +3,22 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from functools import partial
+from typing import TYPE_CHECKING
 
 import pytest
 
-from scripts.ansi_hook import format_fence, on_config, strip_ansi, to_html
+from scripts.ansi_hook import (
+    format_copy,
+    format_fence,
+    on_config,
+    read_copy,
+    strip_ansi,
+    to_html,
+)
+
+if TYPE_CHECKING:
+    from pathlib import Path
 
 ESC = "\x1b"
 
@@ -15,6 +27,7 @@ ESC = "\x1b"
 class FakeConfig:
     """The part of the MkDocs configuration that the hook changes."""
 
+    config_file_path: str = "/repo/mkdocs.yml"
     mdx_configs: dict[str, dict[str, list[dict[str, object]]]] = field(
         default_factory=dict
     )
@@ -144,23 +157,74 @@ def test_format_fence_takes_the_arguments_that_superfences_passes() -> None:
 @pytest.mark.parametrize(
     ("existing", "names"),
     [
-        pytest.param({}, ["ansi"], id="no-superfences-options"),
+        pytest.param({}, ["ansi", "text"], id="no-superfences-options"),
         pytest.param(
             {
                 "pymdownx.superfences": {
                     "custom_fences": [{"name": "mermaid", "class": "mermaid"}]
                 }
             },
-            ["mermaid", "ansi"],
+            ["mermaid", "ansi", "text"],
             id="other-custom-fences",
         ),
     ],
 )
-def test_on_config_adds_the_ansi_fence_and_keeps_the_others(
+def test_on_config_adds_the_fences_and_keeps_the_others(
     existing: dict[str, dict[str, list[dict[str, object]]]], names: list[str]
 ) -> None:
-    """The ansi fence joins the custom fences that the site already has."""
+    """The ansi and text fences join the custom fences that the site already has."""
     config = on_config(FakeConfig(mdx_configs=existing))
     fences = config.mdx_configs["pymdownx.superfences"]["custom_fences"]
     assert [fence["name"] for fence in fences] == names
-    assert fences[-1] == {"name": "ansi", "class": "ansi", "format": format_fence}
+    assert fences[-2] == {"name": "ansi", "class": "ansi", "format": format_fence}
+
+
+def test_on_config_reads_copies_from_the_directory_of_the_configuration(
+    tmp_path: Path,
+) -> None:
+    """The path in ``data-ansi`` starts from the directory of ``mkdocs.yml``."""
+    (tmp_path / "out.ansi").write_text("copy\n", encoding="utf-8")
+    config = on_config(FakeConfig(config_file_path=str(tmp_path / "mkdocs.yml")))
+    text_fence = config.mdx_configs["pymdownx.superfences"]["custom_fences"][-1]
+    validator = text_fence["validator"]
+    assert isinstance(validator, partial)
+    options: dict[str, str] = {}
+    assert validator("text", {"data-ansi": "out.ansi"}, options, {}, None)
+    assert options == {"source": "copy"}
+
+
+def test_read_copy_leaves_a_text_fence_without_a_copy_alone(tmp_path: Path) -> None:
+    """A text block that names no copy goes to the default formatter."""
+    options: dict[str, str] = {}
+    assert not read_copy("text", {"title": "x"}, options, {}, None, root=tmp_path)
+    assert options == {}
+
+
+def test_read_copy_gives_the_formatter_the_text_of_the_copy(tmp_path: Path) -> None:
+    """The copy's text, without the line end of the file, becomes the source."""
+    (tmp_path / "docs").mkdir()
+    (tmp_path / "docs" / "out.ansi").write_text(
+        f"{ESC}[32m✓ {ESC}[0mDone\n", encoding="utf-8"
+    )
+    options: dict[str, str] = {}
+    inputs = {"data-ansi": "docs/out.ansi"}
+    assert read_copy("text", inputs, options, {}, None, root=tmp_path)
+    assert options == {"source": f"{ESC}[32m✓ {ESC}[0mDone"}
+
+
+def test_format_copy_shows_the_copy_in_place_of_the_plain_text() -> None:
+    """The plain text of the fence gives way to the colored copy."""
+    html = format_copy(
+        "✓ Done",
+        "text",
+        "ansi",
+        {"source": f"{ESC}[32m✓ {ESC}[0mDone"},
+        None,
+        classes=[],
+        id_value="",
+        attrs={},
+    )
+    assert html == (
+        '<div class="highlight ansi"><pre><code>'
+        '<span class="ansi-green">✓ </span>Done</code></pre></div>'
+    )

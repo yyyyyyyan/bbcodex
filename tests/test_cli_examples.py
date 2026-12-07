@@ -10,6 +10,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from scripts import cli_examples
+from scripts.ansi_hook import strip_ansi
 from scripts.cli_examples import (
     Block,
     clean,
@@ -456,6 +457,90 @@ class TestPagesAndMain:
         monkeypatch.setattr(cli_examples, "run_page", counting)
         main(arguments)
         assert len(runs) == 2
+
+
+class TestColoredCopy:
+    """Keep the colored copy that a text block names next to its plain text."""
+
+    COLORED = "printf '\\033[32mok\\033[0m\\n'"
+    BLOCK = 'text { data-ansi="docs/readme/out.ansi" }'
+
+    def write_readme(self, root: Path, plain: str) -> Path:
+        """Write a README whose output block names a colored copy."""
+        readme = root / "README.md"
+        readme.write_text(
+            "\n".join(page(command(self.COLORED), output(plain, self.BLOCK))) + "\n",
+            encoding="utf-8",
+        )
+        return readme
+
+    def test_a_refresh_writes_the_copy_with_color_and_the_block_without(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """The copy gets the color, the page gets the plain text, and a check passes."""
+        readme = self.write_readme(tmp_path, "stale")
+        monkeypatch.setattr(cli_examples, "ROOT", tmp_path)
+        assert main([]) == 0
+        assert capsys.readouterr().out == (
+            "Updated README.md\nUpdated docs/readme/out.ansi\n"
+        )
+        copy = tmp_path / "docs" / "readme" / "out.ansi"
+        assert copy.read_text(encoding="utf-8") == f"{ESC}[32mok{ESC}[0m\n"
+        assert parse_blocks(readme.read_text(encoding="utf-8").split("\n"))[1].body == [
+            "ok"
+        ]
+        assert main(["--check"]) == 0
+
+    def test_a_refresh_of_a_stale_copy_leaves_the_page_alone(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """Only the copy is written when only the copy differs."""
+        self.write_readme(tmp_path, "ok")
+        monkeypatch.setattr(cli_examples, "ROOT", tmp_path)
+        assert main([]) == 0
+        assert capsys.readouterr().out == "Updated docs/readme/out.ansi\n"
+
+    def test_check_names_a_stale_copy(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        """``--check`` reports the copy's path and a diff, and writes nothing."""
+        self.write_readme(tmp_path, "ok")
+        (tmp_path / "docs" / "readme").mkdir(parents=True)
+        copy = tmp_path / "docs" / "readme" / "out.ansi"
+        copy.write_text("ok\n", encoding="utf-8")
+        monkeypatch.setattr(cli_examples, "ROOT", tmp_path)
+        assert main(["--check"]) == 1
+        assert capsys.readouterr().out == (
+            f"docs/readme/out.ansi:1\n{self.COLORED}\n"
+            "--- documented\n+++ printed\n@@ -1 +1 @@\n"
+            "-ok\n+\N{SYMBOL FOR ESCAPE}[32mok\N{SYMBOL FOR ESCAPE}[0m\n\n"
+        )
+        assert copy.read_text(encoding="utf-8") == "ok\n"
+
+
+@pytest.mark.parametrize(
+    "path", pages(ROOT), ids=lambda path: path.relative_to(ROOT).as_posix()
+)
+def test_output_with_color_shows_it_on_the_site(path: Path) -> None:
+    """A block of output that the CLI colors is an ansi block or names a copy."""
+    plain = [
+        f"{path.relative_to(ROOT).as_posix()}:{result.output.start + 1}"
+        for result in run_page(path.read_text(encoding="utf-8").split("\n"))
+        if result.output is not None
+        and result.output.language != "ansi"
+        and "data-ansi" not in result.output.attributes
+        and strip_ansi(result.text) != result.text
+    ]
+    assert plain == []
 
 
 def test_the_path_of_the_run_does_not_change_the_output(

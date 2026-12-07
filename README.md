@@ -176,7 +176,7 @@ That post never closes its `[quote]`, and `convert` closes it at the end of the 
 bbcodex validate post.bbcode
 ```
 
-```text
+```text { data-ansi="docs/readme/validate.ansi" }
 ✗ post.bbcode:1  Unclosed tag [quote]
 
 1 issue found
@@ -189,7 +189,7 @@ bbcodex fix post.bbcode -o fixed.bbcode
 cat fixed.bbcode
 ```
 
-```text
+```text { data-ansi="docs/readme/fix.ansi" }
 ✓ Fixed 1 issue
 [quote]See [b]this[/b][/quote]
 ```
