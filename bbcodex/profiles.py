@@ -54,10 +54,12 @@ _REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
 class Profile(StrEnum):
     """The names of the built-in profiles.
 
-    A member is a string equal to the profile's name, so it goes wherever a
-    profile name does: ``BBCode(Profile.PHPBB)`` is ``BBCode("phpbb")``.
-    Like the name, it loads a profile of that name from ``profile_dirs``
-    when one is there.
+    Each member is named for a profile in upper case, such as
+    ``Profile.BBCODE_ORG`` for ``bbcode_org``. [Built-in
+    profiles][built-in-profiles] lists them. A member is a string equal to
+    the profile's name, so it goes wherever a profile name does:
+    ``BBCode(Profile.PHPBB)`` is ``BBCode("phpbb")``. Like the name, it
+    loads a profile of that name from ``profile_dirs`` when one is there.
     """
 
     COMMON = "common"
@@ -72,9 +74,11 @@ class Profile(StrEnum):
 class Preset(StrEnum):
     """The names of the built-in presets.
 
-    A member is a string equal to the preset's name, so it goes wherever a
-    preset name does: ``BBCode(preset=Preset.REDDIT)`` is
-    ``BBCode(preset="reddit")``.
+    Each member is named for a preset in upper case, such as
+    ``Preset.COMMONMARK`` for ``commonmark``. [Built-in
+    presets][built-in-presets] lists them. A member is a string equal to the
+    preset's name, so it goes wherever a preset name does:
+    ``BBCode(preset=Preset.REDDIT)`` is ``BBCode(preset="reddit")``.
     """
 
     COMMONMARK = "commonmark"
