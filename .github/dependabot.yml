@@ -3,9 +3,10 @@ updates:
   - package-ecosystem: "uv"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
       default-days: 7
+    versioning-strategy: "lockfile-only"
     commit-message:
       prefix: "build"
       prefix-development: "build"
@@ -15,39 +16,15 @@ updates:
         applies-to: security-updates
         patterns:
           - "*"
-      ty:
+      python:
         applies-to: version-updates
         patterns:
-          - "ty"
-      ruff:
-        applies-to: version-updates
-        patterns:
-          - "ruff"
-      runtime-extras:
-        applies-to: version-updates
-        patterns:
-          - "rich"
-          - "typer"
-      dev-tooling:
-        applies-to: version-updates
-        patterns:
-          - "prek"
-          - "pydoclint"
-          - "pytest"
-          - "pytest-cov"
-      docs:
-        applies-to: version-updates
-        patterns:
-          - "mkdocs"
-          - "mkdocs-*"
-          - "mkdocstrings*"
-          - "pymdown-extensions"
-          - "rumdl"
+          - "*"
 
   - package-ecosystem: "github-actions"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
       default-days: 7
     commit-message:
@@ -60,7 +37,7 @@ updates:
   - package-ecosystem: "pre-commit"
     directory: "/"
     schedule:
-      interval: "weekly"
+      interval: "monthly"
     cooldown:
       default-days: 7
     commit-message:
