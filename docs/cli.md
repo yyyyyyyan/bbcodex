@@ -220,7 +220,7 @@ bbcodex help profiles nope
 
 ## `bbcodex profiles list`
 
-List the available profiles and presets, and show which are the defaults. `bbcodex profiles` with no subcommand runs `profiles list`.
+List the available profiles and presets, and show which are the defaults and which profiles are custom: those that load from a file in `--profile-dir` or in `bbcodex/profiles/` of the [configuration directory](guide/configuration.md#profile-directory). `bbcodex profiles` with no subcommand runs `profiles list`.
 
 ```text { .no-copy }
 bbcodex profiles list [OPTIONS]
@@ -230,10 +230,19 @@ bbcodex profiles list [OPTIONS]
 |--------|-------------|
 | `--profile-dir DIR` | Extra directory to search for profiles |
 
+A custom profile that has the name of a built-in profile replaces it, because bbcodex searches your directories first. The list shows the name once, as custom, with the description of your file.
+
 ### Examples
 
+List the profiles with one of your own in `profiles/myforum.toml`:
+
+```toml { .cli data-path="profiles/myforum.toml" }
+description = "My forum"
+layers = ["common"]
+```
+
 ```bash { .cli }
-bbcodex profiles list
+bbcodex profiles list --profile-dir profiles
 ```
 
 ```ansi
@@ -241,6 +250,7 @@ bbcodex profiles list
   [36mbbcode_org[0m        [2mTags defined by the bbcode.org specification[0m
   [36mcommon[0m[2m (default)[0m  [2mThe BBCode tags that most platforms share[0m
   [36mgazelle[0m           [2mGazelle-based music trackers[0m
+  [36mmyforum[0m[2m (custom)[0m  [2mMy forum[0m
   [36mphpbb[0m             [2mphpBB forum software[0m
   [36munit3d[0m            [2mUNIT3D-based torrent trackers[0m
   [36mvbulletin[0m         [2mvBulletin forum software[0m
@@ -256,7 +266,7 @@ bbcodex profiles list
 
 ## `bbcodex profiles show`
 
-Show a summary of a profile or a preset. For a profile, the command shows the metadata and each tag, with the tag's role and its main template. For a preset, it shows the metadata and each role. The summary leaves out the other templates, the variants and the pipe-table form, which can change the Markdown of a given tag. To see the Markdown for a post, convert it, as [Inspecting presets](guide/presets.md#inspecting-presets) shows.
+Show a summary of a profile or a preset. For a profile, the command shows the metadata, where the profile comes from (`built in`, or the path of its file) and each tag, with the tag's role and its main template. For a preset, it shows the metadata and each role. The summary leaves out the other templates, the variants and the pipe-table form, which can change the Markdown of a given tag. To see the Markdown for a post, convert it, as [Inspecting presets](guide/presets.md#inspecting-presets) shows.
 
 ```text { .no-copy }
 bbcodex profiles show [OPTIONS] {name}
@@ -289,6 +299,7 @@ bbcodex profiles show myforum --profile-dir profiles
 [1;36mmyforum[0m
 [2mMy forum[0m
 
+[1mSource: [0mprofiles/myforum.toml
 [1mUnknown tags: [0mpassthrough
 
 [1mRole mappings rendered with preset: [0mgfm

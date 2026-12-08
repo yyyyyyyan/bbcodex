@@ -91,6 +91,8 @@ The CLI also finds profiles in `bbcodex/profiles/` next to the configuration fil
 2. `bbcodex/profiles/` in the configuration directory.
 3. The built-in profiles.
 
+[`bbcodex profiles list`](../cli.md#bbcodex-profiles-list) marks a profile from the first two as custom.
+
 The [profiles guide](profiles.md#custom-profiles) shows how to write a profile.
 
 ## Environment variables

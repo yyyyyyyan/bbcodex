@@ -824,7 +824,57 @@ class TestProfilesList:
         )
         assert result.exit_code == 0
         assert any(
-            re.fullmatch(r"  myprofile +My custom profile", line)
+            re.fullmatch(r"  myprofile \(custom\) +My custom profile", line)
+            for line in result.output.splitlines()
+        )
+
+    def test_config_dir_profile_is_custom(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Mark a profile from the config directory as custom."""
+        profiles = tmp_path / "config" / "bbcodex" / "profiles"
+        profiles.mkdir(parents=True)
+        (profiles / "mine.toml").write_text('description = "Mine"\n', encoding="utf-8")
+        monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "config"))
+        result = runner.invoke(app, ["profiles", "list"])
+        assert result.exit_code == 0
+        assert any(
+            re.fullmatch(r"  mine \(custom\) +Mine", line)
+            for line in result.output.splitlines()
+        )
+
+    def test_builtins_and_presets_are_not_marked_custom(self) -> None:
+        """Print no custom marker when there are no custom profiles."""
+        result = runner.invoke(app, ["profiles", "list"])
+        assert (result.exit_code, "(custom)" in result.output) == (0, False)
+
+    def test_custom_profile_shadowing_a_builtin_is_listed_once_as_custom(
+        self, tmp_path: Path
+    ) -> None:
+        """List a custom profile named like a built-in once, with its description."""
+        (tmp_path / "xenforo.toml").write_text(
+            'description = "My xenforo"\n', encoding="utf-8"
+        )
+        result = runner.invoke(
+            app, ["profiles", "list", "--profile-dir", str(tmp_path)]
+        )
+        rows = [line for line in result.output.splitlines() if "xenforo" in line]
+        assert result.exit_code == 0
+        assert len(rows) == 1
+        assert re.fullmatch(r"  xenforo \(custom\) +My xenforo", rows[0])
+
+    def test_custom_default_profile_has_both_markers(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Show the default marker, then the custom one, on a custom default."""
+        _write_config(tmp_path, monkeypatch, 'default_profile = "mine"\n')
+        (tmp_path / "mine.toml").write_text('description = "Mine"\n', encoding="utf-8")
+        result = runner.invoke(
+            app, ["profiles", "list", "--profile-dir", str(tmp_path)]
+        )
+        assert result.exit_code == 0
+        assert any(
+            re.fullmatch(r"  mine \(default\) \(custom\) +Mine", line)
             for line in result.output.splitlines()
         )
 
@@ -838,7 +888,7 @@ class TestProfilesList:
         result = runner.invoke(app, ["profiles", "list", "--profile-dir", "."])
         lines = result.output.splitlines()
         assert result.exit_code == 0
-        assert any(re.fullmatch(r"  fine +Ok", line) for line in lines)
+        assert any(re.fullmatch(r"  fine \(custom\) +Ok", line) for line in lines)
         assert not any(line.startswith("  broken") for line in lines)
         assert (
             "! Skipped broken.toml: Invalid value (at line 1, column 16)"
@@ -854,7 +904,7 @@ class TestProfilesList:
         rows = [
             match
             for line in result.output.splitlines()
-            if (match := re.match(r"  (\S+(?: \(default\))?) +(\S.*)", line))
+            if (match := re.match(r"  (\S+(?: \((?:default|custom)\))*) +(\S.*)", line))
         ]
         assert result.exit_code == 0
         assert len(rows) > len(ALL_PROFILES)
@@ -863,6 +913,36 @@ class TestProfilesList:
 
 class TestProfilesShow:
     """Test the ``profiles show`` command."""
+
+    def test_builtin_profile_says_it_is_built_in(self) -> None:
+        """Print ``Source: built in`` for a built-in profile."""
+        result = runner.invoke(app, ["profiles", "show", "common"])
+        assert result.exit_code == 0
+        assert "Source: built in" in result.output.splitlines()
+
+    @pytest.mark.parametrize(
+        "name",
+        [
+            pytest.param("mine", id="custom"),
+            pytest.param("xenforo", id="shadows-a-built-in"),
+        ],
+    )
+    def test_custom_profile_shows_its_file(
+        self, name: str, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Print a custom profile's file, also when it shadows a built-in one."""
+        monkeypatch.chdir(tmp_path)
+        (tmp_path / f"{name}.toml").write_text(
+            'description = "Mine"\n', encoding="utf-8"
+        )
+        result = runner.invoke(app, ["profiles", "show", name, "--profile-dir", "."])
+        assert result.exit_code == 0
+        assert f"Source: {name}.toml" in result.output.splitlines()
+
+    def test_preset_has_no_source(self) -> None:
+        """Print no source line for a preset, which is always built in."""
+        result = runner.invoke(app, ["profiles", "show", "gfm"])
+        assert (result.exit_code, "Source:" in result.output) == (0, False)
 
     @pytest.mark.parametrize(
         ("name", "header"),

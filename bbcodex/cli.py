@@ -81,6 +81,7 @@ _PIPE_TABLE_LABELS = {
     "cell": "pipe table cell",
 }
 _DEFAULT_MARK = " (default)"
+_CUSTOM_MARK = " (custom)"
 
 _SETUP_ERRORS = (BBCodexError, ValueError, TypeError, OSError)
 
@@ -607,27 +608,34 @@ def help_command(
     root.main(args=[*path, "--help"], prog_name=root_ctx.command_path)
 
 
-def _listing_label(name: str, default: str) -> str:
-    """Return the name, followed by the default marker when it is the default."""
-    return f"{name}{_DEFAULT_MARK}" if name == default else name
+def _marks(name: str, default: str, custom: frozenset[str]) -> str:
+    """Return the markers that follow a name in a listing: default, then custom."""
+    return (_DEFAULT_MARK if name == default else "") + (
+        _CUSTOM_MARK if name in custom else ""
+    )
 
 
 def _print_listing(
-    title: str, descriptions: dict[str, str], default: str, width: int
+    title: str,
+    descriptions: dict[str, str],
+    default: str,
+    custom: frozenset[str],
+    width: int,
 ) -> None:
-    """Print a titled list of names, marking the default, with descriptions aligned.
+    """Print a titled list of names, marking the default and the custom ones.
 
-    ``width`` is the width of the longest label in every list that is printed.
+    ``width`` is the width of the longest name with its markers in every list
+    that is printed, so the descriptions line up.
     """
     out_console.print(Text(title, style="bold"))
     for name, description in descriptions.items():
-        mark = _DEFAULT_MARK if name == default else ""
-        padding = " " * (width - len(name) - len(mark))
+        marks = _marks(name, default, custom)
+        padding = " " * (width - len(name) - len(marks))
         out_console.print(
             Text.assemble(
                 ("  ", ""),
                 (name, "cyan"),
-                (mark, "dim"),
+                (marks, "dim"),
                 (f"{padding}  ", ""),
                 (description, "dim"),
             )
@@ -695,23 +703,26 @@ def profiles_list(
     default_profile = config.get(_KEY_DEFAULT_PROFILE, _DEFAULT_PROFILE)
     default_preset = config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 
-    profiles = _read_descriptions(
-        _discover_toml_files([*dirs, builtin_profiles_path()], "profile")
+    builtin_dir = builtin_profiles_path()
+    profile_files = _discover_toml_files([*dirs, builtin_dir], "profile")
+    custom = frozenset(
+        name for name, path in profile_files.items() if path.parent != builtin_dir
     )
+    profiles = _read_descriptions(profile_files)
     presets = _read_descriptions(
         _discover_toml_files([builtin_presets_path()], "preset")
     )
     width = max(
-        len(_listing_label(name, default))
-        for names, default in (
-            (profiles, default_profile),
-            (presets, default_preset),
+        len(name) + len(_marks(name, default, marked))
+        for names, default, marked in (
+            (profiles, default_profile, custom),
+            (presets, default_preset, frozenset[str]()),
         )
         for name in names
     )
-    _print_listing("PROFILES", profiles, default_profile, width)
+    _print_listing("PROFILES", profiles, default_profile, custom, width)
     out_console.print()
-    _print_listing("PRESETS", presets, default_preset, width)
+    _print_listing("PRESETS", presets, default_preset, frozenset(), width)
 
 
 def _find_profile_or_preset(name: str, dirs: list[Path]) -> tuple[Path, bool]:
@@ -733,8 +744,12 @@ def _print_profile_metadata(
     *,
     is_preset: bool,
     unknown_tags: str,
+    source: str,
 ) -> None:
-    """Print the description, layers, default preset and ``unknown_tags``."""
+    """Print the description, source, layers, default preset and ``unknown_tags``.
+
+    ``source`` is where a profile comes from, and is not printed for a preset.
+    """
     description = raw.get("description", "")
     layers = cast("list[str]", raw.get("layers", []))
     markdown_preset = raw.get("markdown_preset", "")
@@ -744,6 +759,8 @@ def _print_profile_metadata(
         out_console.print(Text(description, style="dim"))
     out_console.print()
 
+    if not is_preset:
+        out_console.print(Text.assemble(("Source: ", "bold"), (source, "")))
     if layers:
         chain = [*layers, name]
         out_console.print(
@@ -800,7 +817,10 @@ def profiles_show(
     except _SETUP_ERRORS as exc:
         _fail(str(exc))
 
-    _print_profile_metadata(name, raw, is_preset=is_preset, unknown_tags=unknown_tags)
+    source = "built in" if path.parent == builtin_profiles_path() else str(path)
+    _print_profile_metadata(
+        name, raw, is_preset=is_preset, unknown_tags=unknown_tags, source=source
+    )
     if not is_preset:
         out_console.print(
             Text.assemble(("Role mappings rendered with preset: ", "bold"), preset_name)

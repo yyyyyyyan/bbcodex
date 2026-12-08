@@ -118,6 +118,8 @@ print(converter.convert("[strike]old[/strike] [rainbow]hi[/rainbow]"))
 
 The CLI also finds a profile in `bbcodex/profiles/` in your configuration directory, such as `~/.config/bbcodex/profiles/myforum.toml`, so there you can leave out `--profile-dir`. The library reads only the directories that you pass.
 
+To see which profiles are yours, and which file a profile loads from, run [`bbcodex profiles list`](../cli.md#bbcodex-profiles-list) and [`bbcodex profiles show`](../cli.md#bbcodex-profiles-show).
+
 To give the profile a default preset or a policy for unknown tags, set `markdown_preset` or `unknown_tags` at the top of the file, with `description` and `layers`. A TOML key belongs to the last table above it, so a key written after `[tags.rainbow]` would be a field of that tag, and bbcodex would reject it as an unknown key of `rainbow`. This is the whole file with both keys:
 
 ```toml
