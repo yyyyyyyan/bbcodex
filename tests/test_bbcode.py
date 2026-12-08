@@ -300,7 +300,70 @@ class TestConstructor:
             "max_output_ratio": inspect.Parameter.KEYWORD_ONLY,
             "escape": inspect.Parameter.KEYWORD_ONLY,
             "html_entities": inspect.Parameter.KEYWORD_ONLY,
+            "stored": inspect.Parameter.KEYWORD_ONLY,
         }
+
+
+_STORED_POST = "[quote=&quot;a&quot;:1abcd2ef]x<br />[b:1abcd2ef]y[/b:1abcd2ef]"
+_TYPED_POST = '[quote="a"]x\n[b]y[/b]'
+
+
+class TestStored:
+    """Read text in the form in which the profile's platform stores it."""
+
+    def test_convert_decodes_first(self) -> None:
+        """Convert the text as typed."""
+        bb = BBCode(profile="phpbb", stored=True)
+        assert bb.convert(_STORED_POST) == BBCode(profile="phpbb").convert(_TYPED_POST)
+
+    @pytest.mark.parametrize(
+        ("stored", "expected"),
+        [
+            pytest.param(True, _TYPED_POST, id="on"),
+            pytest.param(False, _STORED_POST, id="off"),
+        ],
+    )
+    def test_decode_stored(self, *, stored: bool, expected: str) -> None:
+        """Return the text as typed, or unchanged when ``stored`` is off."""
+        bb = BBCode(profile="phpbb", stored=stored)
+        assert bb.decode_stored(_STORED_POST) == expected
+
+    def test_validate_positions_are_in_the_decoded_text(self) -> None:
+        """Give each position as an offset into what ``decode_stored`` returns."""
+        bb = BBCode(profile="phpbb", stored=True)
+        stored = "x<br />[b:1abcd2ef]y[/b:1abcd2ef][quote:1abcd2ef]z"
+        assert bb.validate(stored) == [
+            ValidationIssue("quote", "Unclosed tag", len("x\n[b]y[/b]"))
+        ]
+
+    def test_fix_returns_typed_bbcode(self) -> None:
+        """Return the fixed BBCode as typed, not in the stored form."""
+        bb = BBCode(profile="phpbb", stored=True)
+        assert bb.fix(_STORED_POST) == f"{_TYPED_POST}[/quote]"
+
+    def test_stored_form_comes_from_a_layer(self, tmp_path: Path) -> None:
+        """Decode with the ``stored_form`` of the profile's layer."""
+        (tmp_path / "site.toml").write_text('layers = ["phpbb"]\n', encoding="utf-8")
+        bb = BBCode(profile="site", profile_dirs=[tmp_path], stored=True)
+        assert bb.decode_stored(_STORED_POST) == _TYPED_POST
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            pytest.param(
+                {}, "^Profile 'common' has no stored_form to decode$", id="no-form"
+            ),
+            pytest.param(
+                {"profile": "phpbb", "html_entities": True},
+                "^Stored form 'phpbb' decodes HTML entities; turn html_entities off$",
+                id="html-entities",
+            ),
+        ],
+    )
+    def test_rejected(self, kwargs: dict[str, Any], match: str) -> None:
+        """Refuse a profile with no decoder, and a second decode of the entities."""
+        with pytest.raises(ValueError, match=match):
+            BBCode(stored=True, **kwargs)
 
 
 class TestHtmlEntities:
