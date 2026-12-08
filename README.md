@@ -8,7 +8,7 @@
 
 bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It is a Python library with no runtime dependencies, and it comes with an optional command-line tool.
 
-bbcodex is for moving posts from a forum or a tracker to a place that reads Markdown, such as GitHub, Reddit or Obsidian. It reads BBCode as its author typed it, which is not always how a platform stores it. The `gazelle` profile is the exception: it expects text as a Gazelle site stores it, HTML-escaped. To convert typed text with it, pass `html_entities=False`, or `--no-html-entities` on the command line. For a phpBB database, [get the typed text back first][phpbb].
+Choose a BBCode profile for the forum your post came from and a Markdown preset for where it's going. The same spoiler can become `>!hidden text!<` on Reddit or a collapsible section on GitHub.
 
 <!-- --8<-- [end:intro] -->
 
@@ -112,6 +112,8 @@ A profile lists the tags of one platform and what each becomes. Pass its name as
 | `vbulletin` | vBulletin |
 | `gazelle` | Gazelle |
 | `unit3d` | UNIT3D |
+
+Most profiles expect BBCode as it appears in the post editor. The `gazelle` profile expects HTML-escaped text from storage. If you copied the BBCode from the editor instead, pass `html_entities=False` in Python or `--no-html-entities` on the command line. For posts from a phpBB database, [recover the editor text before converting][phpbb].
 
 When a post uses a tag that the profile lacks, add it with `with_tags()`, which returns a new converter:
 
