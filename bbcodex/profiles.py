@@ -52,7 +52,7 @@ _REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
 
 
 class Profile(StrEnum):
-    """The names of the built-in profiles.
+    """Names that match the built-in profiles.
 
     Each member is named for a profile in upper case, such as
     ``Profile.BBCODE_ORG`` for ``bbcode_org``. [Built-in

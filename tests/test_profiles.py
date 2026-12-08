@@ -1211,6 +1211,11 @@ class TestBuiltinProfilesAndPresets:
         """Have one enum member for each built-in TOML file, and no other."""
         assert sorted(names) == builtins
 
+    @pytest.mark.parametrize("names", [Profile, Preset], ids=["profiles", "presets"])
+    def test_enum_member_is_named_for_its_value(self, names: type[StrEnum]) -> None:
+        """Name each member for its built-in in upper case, as the docstrings say."""
+        assert [m.name for m in names] == [m.value.upper() for m in names]
+
     @pytest.mark.parametrize(
         ("name", "present", "absent"),
         [
