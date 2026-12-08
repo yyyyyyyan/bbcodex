@@ -126,7 +126,7 @@ jobs:
           repository-url: https://test.pypi.org/legacy/
 
   tag:
-    if: ${{ github.ref_type == 'branch' && needs.build.outputs.tag != '' }}
+    if: ${{ github.ref_type == 'branch' && needs.build.outputs.tag != '' && vars.PYPI_PUBLISH == 'true' }}
     needs: build
     runs-on: ubuntu-24.04
     timeout-minutes: 5
