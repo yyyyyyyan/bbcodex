@@ -21,11 +21,10 @@ def emit_bbcode(
 ) -> str:
     """Reconstruct BBCode source text from AST nodes.
 
-    Emit a canonical form: attributes are always written with ``=``
-    syntax (e.g. ``[tag=value]``), even if the original source used
-    space-separated attributes. The tree is walked with an explicit
-    stack, so input nested thousands of levels deep is emitted without
-    exhausting Python's recursion limit.
+    An attribute is written as the source had it: after ``=`` in
+    ``[tag=value]``, and after a space in ``[tag name=value]``. The tree
+    is walked with an explicit stack, so input nested thousands of levels
+    deep is emitted without exhausting Python's recursion limit.
 
     An item gets its closing tag only where the text needs it to end the
     item there: not before an item of the same container, nor at the end
@@ -91,9 +90,12 @@ def _ends_by_itself(
 
 
 def open_tag(node: TagNode) -> str:
-    """Return the opening tag of a tag node: ``[name]`` or ``[name=attr]``."""
+    """Return the opening tag of a tag node, with its attribute as written.
+
+    The result is ``[name]``, ``[name=attr]`` or ``[name attr]``.
+    """
     if node.attr is not None:
-        return f"[{node.name}={node.attr}]"
+        return f"[{node.name}{' ' if node.spaced else '='}{node.attr}]"
     return f"[{node.name}]"
 
 

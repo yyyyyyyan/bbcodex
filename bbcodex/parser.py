@@ -87,6 +87,7 @@ class _TagMatch:
     closing: bool
     name: str
     attr: str | None
+    spaced: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -359,7 +360,9 @@ class _TagScanner:
             return None
         if separator == " " and not self._holds_named_pair(head.end(), end):
             return None
-        return _TagMatch(pos, end + 1, closing, name, self._text[head.end() : end])
+        return _TagMatch(
+            pos, end + 1, closing, name, self._text[head.end() : end], separator == " "
+        )
 
     def _holds_named_pair(self, start: int, end: int) -> bool:
         """Say whether the attribute from ``start`` to ``end`` holds a named pair.
@@ -456,14 +459,17 @@ class Token:
     :param name: Tag name (lowercase) for OPEN/CLOSE/END, or text content
         for TEXT. An END token ends the raw tag of that name, which has no
         closing tag, at a closing tag that is text.
-    :param attr: Attribute value for OPEN tokens with ``=``, otherwise ``None``.
+    :param attr: Attribute for OPEN tokens with one, otherwise ``None``.
     :param position: Character offset in the source text.
+    :param spaced: Whether the attribute follows a space, as in
+        ``[img alt=x]``, instead of ``=``.
     """
 
     kind: TokenKind
     name: str
     attr: str | None
     position: int
+    spaced: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -516,6 +522,7 @@ class _StackEntry:
     :param name: Tag name (lowercase).
     :param attr: Attribute value, or ``None``.
     :param position: Character offset of the opening tag.
+    :param spaced: Whether the attribute follows a space instead of ``=``.
     :param children: Child nodes accumulated so far.
     :param reopened: Whether the tag was opened again after a closing tag
         ended it early, so an empty one is dropped instead of emitted. Its
@@ -527,6 +534,7 @@ class _StackEntry:
     name: str
     attr: str | None
     position: int
+    spaced: bool = False
     children: list[Node] = field(default_factory=list)
     reopened: bool = False
     gap: _Gap | None = None
@@ -669,7 +677,9 @@ class _OpenTags:
         """Return how a tag ends if it is an item, else ``None``."""
         return self.scopes.rules.get(name)
 
-    def reopen_after(self, name: str, attr: str | None, position: int) -> None:
+    def reopen_after(
+        self, name: str, attr: str | None, position: int, *, spaced: bool = False
+    ) -> None:
         """Open a tag again after a closing tag ended it early, if it may be.
 
         A tag in ``no_reopen`` stays closed, and its own closing tag, when
@@ -684,7 +694,7 @@ class _OpenTags:
         cost = _reopen_cost(name, attr)
         if self.reopen_budget >= cost:
             self.reopen_budget -= cost
-            self.push(_StackEntry(name, attr, position, reopened=True))
+            self.push(_StackEntry(name, attr, position, spaced, reopened=True))
 
     def drop_ended(self, name: str, live: int | None) -> bool:
         """Report whether a closing tag belongs to a tag ended early and kept closed.
@@ -1068,7 +1078,7 @@ def _tokenize_tag(
             state.close(name)
         return m.end
 
-    tokens.append(Token(TokenKind.OPEN, name, m.attr, m.start))
+    tokens.append(Token(TokenKind.OPEN, name, m.attr, m.start, m.spaced))
     if name in state.self_closing_tags:
         return m.end
     if name in state.raw_tags:
@@ -1328,7 +1338,13 @@ def _close_top(
     if on_recovery is not None:
         _check_items(entry, stack.scopes, on_recovery)
     stack.children_or(root).append(
-        TagNode(entry.name, entry.attr, tuple(entry.children), position=entry.position)
+        TagNode(
+            entry.name,
+            entry.attr,
+            tuple(entry.children),
+            position=entry.position,
+            spaced=entry.spaced,
+        )
     )
 
 
@@ -1383,14 +1399,14 @@ def _auto_close_above(
     match_index: int,
     root: list[Node],
     on_recovery: Callable[[RecoveryInfo], None] | None = None,
-) -> list[tuple[str, str | None]]:
+) -> list[tuple[str, str | None, bool]]:
     """Close the tags above ``match_index``, and return their names and attributes.
 
     The result is outermost first.
     """
-    closed: list[tuple[str, str | None]] = []
+    closed: list[tuple[str, str | None, bool]] = []
     while len(stack) - 1 > match_index:
-        closed.append((stack[-1].name, stack[-1].attr))
+        closed.append((stack[-1].name, stack[-1].attr, stack[-1].spaced))
         _close_top(stack, root, on_recovery)
     closed.reverse()
     return closed
@@ -1449,8 +1465,8 @@ def _handle_close_token(
         _notify_mismatched(stack, match_index, token.name, on_recovery)
     closed = _auto_close_above(stack, match_index, root, on_recovery)
     _close_top(stack, root, on_recovery)
-    for name, attr in closed:
-        stack.reopen_after(name, attr, token.position)
+    for name, attr, spaced in closed:
+        stack.reopen_after(name, attr, token.position, spaced=spaced)
     return True
 
 
@@ -1538,7 +1554,13 @@ def _close_at_gap(
         if on_recovery is not None:
             _check_items(replace(entry, children=before), stack.scopes, on_recovery)
         stack.children_or(root).append(
-            TagNode(entry.name, entry.attr, tuple(before), position=entry.position)
+            TagNode(
+                entry.name,
+                entry.attr,
+                tuple(before),
+                position=entry.position,
+                spaced=entry.spaced,
+            )
         )
     return after
 
@@ -1759,7 +1781,7 @@ def _open_tag(
             overflow.open_as_text(token, text, on_recovery, item=rule is not None)
         )
     else:
-        stack.push(_StackEntry(token.name, token.attr, token.position))
+        stack.push(_StackEntry(token.name, token.attr, token.position, token.spaced))
 
 
 def parse(
@@ -1836,6 +1858,7 @@ def parse(
                         (),
                         self_closing=True,
                         position=token.position,
+                        spaced=token.spaced,
                     )
                 )
 

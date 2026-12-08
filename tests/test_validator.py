@@ -12,7 +12,7 @@ from bbcodex.emit import emit_bbcode
 from bbcodex.parser import ItemRule, parse, RecoveryInfo, Repair, TagEnds
 from bbcodex.transform import TagDef
 from bbcodex.validator import fix, validate, ValidationIssue
-from tests.conftest import assert_scales_linearly
+from tests.conftest import ALL_PROFILES, assert_scales_linearly
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -324,6 +324,77 @@ def _closes_more_than_opened(pieces: list[str]) -> bool:
     return False
 
 
+_NAMED_ATTR_POSTS = (
+    pytest.param('[img width="100"]http://x/a.png[/img]', id="quoted"),
+    pytest.param("[img width=100]http://x/a.png[/img]", id="unquoted"),
+    pytest.param("[url href='http://x']t[/url]", id="single-quoted"),
+    pytest.param('[img width="100" height=50 alt="a b"]u[/img]', id="several"),
+    pytest.param('[quote="bob" post=1]text[/quote]', id="value-and-named"),
+    pytest.param('[quote name="bob" post=1]text[/quote]', id="named-only-quote"),
+    pytest.param("[img=width=100]u[/img]", id="value-that-looks-named"),
+    pytest.param('[b][i width="1"]x[/i][/b]', id="nested"),
+)
+
+
+class TestFixKeepsNamedAttributes:
+    """Write a tag with named attributes back as the post had it."""
+
+    @pytest.mark.parametrize("text", _NAMED_ATTR_POSTS)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_valid_post_is_returned_unchanged(self, profile: str, text: str) -> None:
+        """Return a post whose tags are all closed exactly as it came."""
+        assert BBCode(profile=profile).fix(text) == text
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            pytest.param(
+                '[img width="100"]u',
+                '[img width="100"]u[/img]',
+                id="unclosed",
+            ),
+            pytest.param(
+                '[quote="bob" post=1]x',
+                '[quote="bob" post=1]x[/quote]',
+                id="unclosed-value-and-named",
+            ),
+            pytest.param(
+                '[b][url href="http://x"]t[/b][/url]',
+                '[b][url href="http://x"]t[/url][/b]',
+                id="reopened-after-misnesting",
+            ),
+            pytest.param(
+                '[b][i width="1"]t[/b] more',
+                '[b][i width="1"]t[/i][/b][i width="1"] more[/i]',
+                id="reopened-tag-keeps-its-form",
+            ),
+        ],
+    )
+    def test_repair_keeps_the_form(self, text: str, expected: str) -> None:
+        """Close and reopen a tag with the attribute written as it was."""
+        assert BBCode(profile="common").fix(text) == expected
+
+    @pytest.mark.parametrize("text", _NAMED_ATTR_POSTS)
+    def test_validate_reports_nothing(self, text: str) -> None:
+        """Report no issue for a valid post, as ``fix`` leaves it as it is."""
+        bb = BBCode(profile="common")
+        assert bb.validate(text) == []
+
+    @pytest.mark.parametrize("text", _NAMED_ATTR_POSTS)
+    def test_fixed_text_converts_the_same(self, text: str) -> None:
+        """Convert the fixed text as the original, for every profile."""
+        for profile in ALL_PROFILES:
+            bb = BBCode(profile=profile)
+            assert bb.convert(bb.fix(text)) == bb.convert(text)
+
+    @pytest.mark.parametrize("text", _NAMED_ATTR_POSTS)
+    def test_the_forms_parse_to_different_trees(self, text: str) -> None:
+        """Keep the separator in the tree, so a space is never read as ``=``."""
+        node = parse(text)[0]
+        assert isinstance(node, TagNode)
+        assert node.spaced == (text[len(node.name) + 1] == " ")
+
+
 class TestFixDeepMisnesting:
     """Fix ordinary deep misnesting completely, and stay stable at the nesting cap."""
 
@@ -478,6 +549,33 @@ class TestEmit:
                 (TagNode("hr", None, (), self_closing=True, position=0),),
                 "[hr]",
                 id="self-closing",
+            ),
+            pytest.param(
+                (
+                    TagNode(
+                        "img",
+                        'width="100"',
+                        (TextNode("a.png", 18),),
+                        position=0,
+                        spaced=True,
+                    ),
+                ),
+                '[img width="100"]a.png[/img]',
+                id="tag-with-named-attr",
+            ),
+            pytest.param(
+                (
+                    TagNode(
+                        "img", "alt=x", (), self_closing=True, position=0, spaced=True
+                    ),
+                ),
+                "[img alt=x]",
+                id="self-closing-with-named-attr",
+            ),
+            pytest.param(
+                (TagNode("img", "alt=x", (), self_closing=True, position=0),),
+                "[img=alt=x]",
+                id="value-that-looks-like-a-named-attr",
             ),
             pytest.param(
                 (TagNode("img", "photo.jpg", (), self_closing=True, position=0),),
