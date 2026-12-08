@@ -1,13 +1,13 @@
 # Release bbcodex
 
-Pushing a `vX.Y.Z` tag runs `.github/workflows/release.yml`. The workflow builds the package once, checks it, publishes the same files to PyPI with Trusted Publishing, and creates the GitHub release from the matching `CHANGELOG.md` section. Publishing runs only when the repository variable `PYPI_PUBLISH` is `true`. Without it, a tag push still builds and checks the package.
+Merging a pull request that changes the version in `pyproject.toml` runs `.github/workflows/release.yml`. When the tag `vX.Y.Z` for that version doesn't exist yet, the workflow tags the merge commit, builds the package once, checks it, publishes the same files to PyPI with Trusted Publishing, and creates the GitHub release from the matching `CHANGELOG.md` section. Publishing runs only when the repository variable `PYPI_PUBLISH` is `true`. Without it, the workflow still builds and checks the package, and creates no tag.
 
 ## What you need
 
 - Maintainer rights on the repository, and an account on PyPI and on TestPyPI.
 - For the first release, a pending publisher on each index. The project `bbcodex` doesn't exist on either index yet, and a pending publisher lets Trusted Publishing create it with the first upload. Register it under your account, at `https://pypi.org/manage/account/publishing/` and `https://test.pypi.org/manage/account/publishing/`. Use the project `bbcodex`, the owner `yyyyyyyan`, the repository `bbcodex` and the workflow `release.yml`. Use the environment `pypi` on PyPI and `testpypi` on TestPyPI.
 - For every later release, nothing to register. The first upload turns the pending publisher into a normal publisher of the project. To change it afterwards, open the project under Your projects on the index, then its Publishing settings.
-- The GitHub environments `pypi` and `testpypi`. Restrict `pypi` to the tags `v*` and add a required reviewer.
+- The GitHub environments `pypi` and `testpypi`. Restrict `pypi` to the branch `main` and the tags `v*`, and add a required reviewer.
 - A clean `main` that passes CI.
 - The uv version that the workflows pin, inside the range that `[build-system]` in `pyproject.toml` gives `uv_build`. When you change one, change the other. If uv falls outside that range, the build downloads `uv_build` from PyPI instead of using the one built into uv. Dependabot doesn't update either of them.
 
@@ -61,28 +61,23 @@ The dry run publishes to TestPyPI only. It creates no tag and no GitHub release.
     - For the first release, rename the `[Unreleased]` heading to `## [0.1.0] - YYYY-MM-DD`.
     - For every later release, run `make changelog TAG=vX.Y.Z`. The command prepends the section that git-cliff generates from the commit subjects since the last final tag. Edit the section by hand: a dependency bump that users must know about is hidden by default, so add it yourself.
 
-3. Open a pull request titled `chore: release vX.Y.Z` and squash-merge it.
+3. Open a pull request titled `chore: release vX.Y.Z` and squash-merge it. The merge starts the Release workflow, which tags the merge commit `vX.Y.Z` once the build passes.
 
-4. Tag the merge commit on an updated `main` and push the tag:
+4. Approve the `pypi` deployment in the Actions run when the environment has a required reviewer. When you reject it, the tag stays; delete it with `git push --delete origin vX.Y.Z` before you release that version again.
 
-    ```bash
-    git tag -a vX.Y.Z -m vX.Y.Z
-    git push origin vX.Y.Z
-    ```
+You can also tag a commit on `main` and push the tag yourself, with `git tag -a vX.Y.Z -m vX.Y.Z` and `git push origin vX.Y.Z`. The pushed tag starts the same workflow, without the tagging step.
 
-5. Approve the `pypi` deployment in the Actions run when the environment has a required reviewer.
-
-The `build` job runs these gates before anything is uploaded, and fails when one of them does not hold:
+The `build` job runs these gates before anything is tagged or uploaded, and fails when one of them does not hold:
 
 | Gate | Fails when |
 |---|---|
-| On `main` | The tagged commit is not an ancestor of `origin/main`. |
-| Version | The tag differs from `v` plus `project.version`. |
+| On `main` | A pushed tag points at a commit that is not an ancestor of `origin/main`. |
+| Version | A pushed tag differs from `v` plus `project.version`. |
 | Changelog | `CHANGELOG.md` has no `## [X.Y.Z]` section with content. |
 | Contents | `scripts/check_dist.py`, `twine` or `check-wheel-contents` reports a problem. |
 | Smoke test | The wheel does not install, run `bbcodex --version` or convert in a fresh venv. |
 
-Only a tag push publishes to PyPI. Running the workflow by hand, on a branch or on a tag, can publish to TestPyPI and never to PyPI.
+Only a push to `main` that changes the version, or a pushed tag, publishes to PyPI. A push to `main` whose version already has a tag releases nothing. Running the workflow by hand, on a branch or on a tag, can publish to TestPyPI and never to PyPI.
 
 ## Check the release
 
@@ -98,5 +93,5 @@ PyPI never accepts a filename a second time, even after a deletion. A bad releas
 2. Yank the version on PyPI, with a reason. Pinned installs keep working, and `pip install bbcodex` skips the version.
 3. Fix `main`, bump the patch version and release again.
 4. Edit the notes of the bad GitHub release to say that it was yanked, and why.
-5. When an upload stops halfway, re-run the failed `publish-pypi` job. It skips the files PyPI already has. When PyPI has the files but the GitHub release is missing, re-run the failed `github-release` job. When the build failed before publishing, delete the tag with `git push --delete origin vX.Y.Z`, fix the problem and tag again.
+5. When an upload stops halfway, re-run the failed `publish-pypi` job. It skips the files PyPI already has. When PyPI has the files but the GitHub release is missing, re-run the failed `github-release` job. When the build fails after a merge, it creates no tag. Fix `main`, then tag the fixed commit and push the tag yourself: the fix doesn't change the version, so merging it doesn't start a release. When the build fails on a tag you pushed, delete the tag with `git push --delete origin vX.Y.Z`, fix the problem and tag again.
 6. When the files hold a secret, revoke the credential first, as in step 1. Then delete the release from its management page on PyPI, so the files don't stay online. The filenames stay used, so the fixed release still needs a new version.
