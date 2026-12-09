@@ -30,7 +30,13 @@ from bbcodex.exceptions import (
 )
 from bbcodex.parser import ItemRule, parse, Repair, TagEnds
 from bbcodex.postprocess import normalize_block_spacing
-from bbcodex.profiles import load_profile, resolve_preset, validate_unknown_tags
+from bbcodex.profiles import (
+    load_profile,
+    Preset,
+    Profile,
+    resolve_preset,
+    validate_unknown_tags,
+)
 from bbcodex.transform import (
     apply_regex_tags,
     item_rules,
@@ -71,7 +77,9 @@ __all__ = [
     "CircularLayerError",
     "InvalidNameError",
     "OutputTooLargeError",
+    "Preset",
     "PresetNotFoundError",
+    "Profile",
     "ProfileNotFoundError",
     "TagDef",
     "UnknownTagError",
@@ -264,10 +272,11 @@ class BBCode:
     file that can't be read raises ``OSError``, and one that is not valid
     raises ``ValueError`` or ``TypeError``.
 
-    :param profile: Name of the profile that lists the tags (default
-        ``"common"``).
-    :param preset: Name of the preset that renders the roles (default: the
-        profile's ``markdown_preset``, else ``"gfm"``).
+    :param profile: Name of the profile that lists the tags, such as
+        ``"phpbb"`` or ``Profile.PHPBB`` (default ``"common"``).
+    :param preset: Name of the preset that renders the roles, such as
+        ``"reddit"`` or ``Preset.REDDIT`` (default: the profile's
+        ``markdown_preset``, else ``"gfm"``).
     :param profile_dirs: Directories to search for a profile before the
         built-in profiles.
     :param unknown_tags: What to do with a tag that the profile doesn't

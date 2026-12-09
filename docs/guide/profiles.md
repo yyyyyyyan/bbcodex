@@ -35,6 +35,18 @@ from bbcodex import BBCode
 converter = BBCode(profile="phpbb")
 ```
 
+`Profile` holds the names of the built-in profiles, so an editor can complete them. Each member is a string equal to the profile's name, so `Profile.PHPBB` selects the same profile as `"phpbb"`:
+
+```python
+from bbcodex import BBCode, Profile
+
+print(BBCode(profile=Profile.PHPBB).convert("[b]bold[/b]"))
+```
+
+```markdown
+**bold**
+```
+
 From the CLI, pass `--profile`:
 
 ```bash
