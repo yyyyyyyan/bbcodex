@@ -1,5 +1,6 @@
 description = "phpBB forum software"
 layers = ["common"]
+stored_form = "phpbb"
 
 # The editor writes an inline attachment as [attachment=0]file.png[/attachment].
 # The file is stored on the forum, so the Markdown names it.

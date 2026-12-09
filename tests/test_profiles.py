@@ -151,6 +151,26 @@ class TestSingleProfile:
             _write_toml(tmp_path / f"{name}.toml", content)
         assert load_profile("top", [tmp_path]).html_entities is expected
 
+    @pytest.mark.parametrize(
+        ("files", "expected"),
+        [
+            pytest.param({"top": _B_TOML}, None, id="default"),
+            pytest.param({"top": 'stored_form = "phpbb"\n'}, "phpbb", id="own"),
+            pytest.param({"top": 'layers = ["phpbb"]\n'}, "phpbb", id="from-phpbb"),
+            pytest.param(
+                {"base": 'stored_form = "phpbb"\n', "top": 'layers = ["base"]\n'},
+                "phpbb",
+                id="from-a-layer",
+            ),
+        ],
+    )
+    def test_stored_form(
+        self, tmp_path: Path, files: dict[str, str], expected: str | None
+    ) -> None:
+        """Read ``stored_form`` from the profile or its layers, else ``None``."""
+        _write_files(tmp_path, files)
+        assert load_profile("top", [tmp_path]).stored_form == expected
+
     def test_entities_stay_as_written_over_gazelle(self, tmp_path: Path) -> None:
         """Keep an entity as written in a profile that turns decoding off."""
         _write_toml(
@@ -458,6 +478,24 @@ class TestInvalidProfile:
                 TypeError,
                 "'html_entities' must be a boolean, got str: 'yes'",
                 id="html-entities-string-in-a-replaced-layer",
+            ),
+            pytest.param(
+                {"top": "stored_form = 1\n"},
+                TypeError,
+                "'stored_form' must be a string, got int: 1",
+                id="stored-form-int",
+            ),
+            pytest.param(
+                {"top": 'stored_form = "smf"\n'},
+                ValueError,
+                "Unknown stored_form 'smf'; valid values are 'phpbb'",
+                id="stored-form-unknown",
+            ),
+            pytest.param(
+                {"base": 'stored_form = "smf"\n', "top": 'layers = ["base"]\n'},
+                ValueError,
+                "Unknown stored_form 'smf'",
+                id="stored-form-unknown-in-a-layer",
             ),
             pytest.param(
                 {

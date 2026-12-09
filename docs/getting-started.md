@@ -240,7 +240,8 @@ bbcodex reads BBCode as the platform's editor shows it. A post that you take fro
 | A post as a Gazelle site stores it, HTML-escaped once | Convert it with the `gazelle` profile. The profile decodes the entities itself, after bbcodex has read the tags. Don't unescape the post first. |
 | A post from a Gazelle site that shows each entity as written | Convert it with the `gazelle` profile and `html_entities=False`, so that the entities stay text. |
 | An export that escaped the whole post to carry it, as an XML or HTML file does | Undo that one encoding, with the parser for the format or with `html.unescape`. Then find the result in this table. |
-| A post as phpBB stores it | bbcodex can't convert it as it is. [The `phpbb` profile](guide/profiles.md#built-in-profiles) shows the stored forms and says how to get the typed text back. |
+| A post as phpBB 3.0 or 3.1 stores it | Convert it with the `phpbb` profile and `stored=True`, or `--stored`. bbcodex decodes the post itself, so don't unescape it first. [The `phpbb` profile](guide/profiles.md#built-in-profiles) says what the decoding does. |
+| A post as phpBB 3.2 or later stores it, as XML | bbcodex can't convert it as it is. [The `phpbb` profile](guide/profiles.md#built-in-profiles) says how to get the typed text back. |
 
 When the decoding happens matters, because an entity can spell a tag. A Gazelle site shows `&#91;b&#93;` as the text `[b]`, not as bold:
 

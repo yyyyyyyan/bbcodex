@@ -38,6 +38,7 @@ from bbcodex.profiles import (
     resolve_preset,
     validate_unknown_tags,
 )
+from bbcodex.stored import STORED_FORMS
 from bbcodex.transform import (
     apply_regex_tags,
     item_rules,
@@ -127,6 +128,8 @@ class _ResolvedConfig:
     :param escape: Whether ``convert`` escapes plain text.
     :param html_entities: Whether ``convert`` decodes the HTML entities of
         the text, after it is parsed.
+    :param stored_form: The stored form that every method decodes the
+        text from first, or ``None`` when the text is as typed.
     :param tags: Tag definitions, with every role bound.
     :param self_closing_tags: Names of the self-closing tags.
     :param raw_tags: Names of the tags whose content is not parsed as BBCode.
@@ -151,6 +154,7 @@ class _ResolvedConfig:
     hard_break: str
     escape: bool
     html_entities: bool = False
+    stored_form: str | None = None
     tags: dict[str, TagDef] = dataclasses.field(default_factory=dict)
     self_closing_tags: set[str] = dataclasses.field(default_factory=set)
     raw_tags: set[str] = dataclasses.field(default_factory=set)
@@ -187,6 +191,20 @@ def _check_output_ratio(ratio: object) -> None:
         raise TypeError(msg)
     if (isinstance(ratio, float) and not math.isfinite(ratio)) or ratio <= 0:
         msg = f"max_output_ratio must be a positive, finite number, not {ratio!r}"
+        raise ValueError(msg)
+
+
+def _check_stored(
+    profile: str, stored_form: str | None, *, html_entities: bool
+) -> None:
+    """Reject ``stored=True`` without a decoder, or with a second entity decode."""
+    if stored_form is None:
+        msg = f"Profile '{profile}' has no stored_form to decode"
+        raise ValueError(msg)
+    if html_entities:
+        msg = (
+            f"Stored form '{stored_form}' decodes HTML entities; turn html_entities off"
+        )
         raise ValueError(msg)
 
 
@@ -310,6 +328,13 @@ class BBCode:
         for a platform that stores it HTML-escaped once (default: the
         profile's ``html_entities``).
         [What bbcodex reads][what-bbcodex-reads] says when to set it.
+    :param stored: Whether the text is in the form in which the platform
+        stores its posts, which the profile's ``stored_form`` names, such
+        as a post from a phpBB database. Every method then decodes the text
+        to what its author typed first, with ``decode_stored()``. A profile
+        with no ``stored_form`` raises ``ValueError``, and so does
+        ``html_entities``, as the stored form's decoder decodes the
+        entities already.
     """
 
     _config: _ResolvedConfig
@@ -325,6 +350,7 @@ class BBCode:
         max_output_ratio: float = DEFAULT_MAX_OUTPUT_RATIO,
         escape: bool = True,
         html_entities: bool | None = None,
+        stored: bool = False,
     ) -> None:
         _check_output_ratio(max_output_ratio)
         if unknown_tags is not None:
@@ -333,9 +359,16 @@ class BBCode:
             [Path(d) for d in profile_dirs] if profile_dirs is not None else []
         )
 
-        resolved_profile = load_profile(
-            "common" if profile is None else profile, resolved_dirs
-        )
+        profile_name = "common" if profile is None else profile
+        resolved_profile = load_profile(profile_name, resolved_dirs)
+        if html_entities is None:
+            html_entities = resolved_profile.html_entities
+        if stored:
+            _check_stored(
+                profile_name,
+                resolved_profile.stored_form,
+                html_entities=html_entities,
+            )
 
         if preset is None:
             preset = resolved_profile.default_preset
@@ -354,11 +387,8 @@ class BBCode:
             syntax=flavor.syntax,
             hard_break=flavor.hard_break,
             escape=escape,
-            html_entities=(
-                resolved_profile.html_entities
-                if html_entities is None
-                else html_entities
-            ),
+            html_entities=html_entities,
+            stored_form=resolved_profile.stored_form if stored else None,
             ends=TagEnds(raw_ends_at_parent=resolved_profile.raw_ends_at_parent),
         )
         self._config = config.with_tags(
@@ -418,7 +448,7 @@ class BBCode:
         escape = self._config.escape
         html_entities = self._config.html_entities
         protect_output = escape or html_entities
-        text = _LINE_ENDING_RE.sub("\n", text)
+        text = _LINE_ENDING_RE.sub("\n", self.decode_stored(text))
         if protect_output:
             text = strip_markers(text)
         limit = _output_limit(self._config.max_output_ratio, len(text))
@@ -472,7 +502,8 @@ class BBCode:
 
         An issue is an unclosed or misnested tag, for example. An unknown
         tag is one too when ``unknown_tags`` is ``"error"``. Every position
-        is an offset into ``text``.
+        is an offset into ``text``, or with ``stored=True`` into the text
+        that ``decode_stored(text)`` returns.
 
         ```python
         >>> BBCode().validate("[b]bold")
@@ -483,7 +514,7 @@ class BBCode:
         :param text: The BBCode to check.
         :returns: The issues, sorted by position.
         """
-        text, _, _ = self._mask_regex_tags(text)
+        text, _, _ = self._mask_regex_tags(self.decode_stored(text))
         validator_strategy: Literal["passthrough", "error"] = (
             "passthrough"
             if self._config.unknown_tags in ("passthrough", "strip")
@@ -518,6 +549,11 @@ class BBCode:
           is dropped.
         - A closing tag that matches no opening tag stays, as text.
 
+        With ``stored=True``, ``fix`` fixes the text that
+        ``decode_stored()`` returns, and the result is BBCode as typed, not
+        the stored form. Check or fix the result again with a converter
+        without ``stored``, because this one would decode it a second time.
+
         ```python
         >>> BBCode().fix("[b][i]x[/b][/i]")
         '[b][i]x[/i][/b]'
@@ -527,7 +563,7 @@ class BBCode:
         :param text: The BBCode to fix.
         :returns: The fixed BBCode.
         """
-        text, saved, fillers = self._mask_regex_tags(text)
+        text, saved, fillers = self._mask_regex_tags(self.decode_stored(text))
         fixed = _validator_fix(
             text,
             self._config.self_closing_tags,
@@ -537,6 +573,27 @@ class BBCode:
             items=self._config.items,
         )
         return restore_regex_tags(fixed, saved, fillers)
+
+    def decode_stored(self, text: str) -> str:
+        """Return the text as its author typed it.
+
+        With ``stored=True``, this decodes the text from the profile's
+        ``stored_form``, as ``convert``, ``validate`` and ``fix`` do first.
+        The positions that ``validate`` gives are offsets into the result.
+        Without it, the text comes back as it is.
+
+        ```python
+        >>> stored = "[b:1abcd2ef]&quot;Hi&quot;[/b:1abcd2ef]"
+        >>> BBCode(profile="phpbb", stored=True).decode_stored(stored)
+        '[b]"Hi"[/b]'
+
+        ```
+
+        :param text: The text, as the platform stores it.
+        :returns: The text as typed.
+        """
+        form = self._config.stored_form
+        return text if form is None else STORED_FORMS[form](text)
 
     def _mask_regex_tags(self, text: str) -> tuple[str, list[str], tuple[str, str]]:
         """Hide the text that regex tags match, for ``validate`` and ``fix``."""
