@@ -1551,6 +1551,50 @@ class TestGazelleHeadings:
         assert bb.fix(source) == fixed
         assert bb.convert(fixed) == bb.convert(source)
 
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[b]==x==[/b]", "## **x**", id="bold"),
+            pytest.param("[i]==x==[/i]", "## *x*", id="italic"),
+            pytest.param("[u]==x==[/u]", "## <u>x</u>", id="underline"),
+            pytest.param("[s]==x==[/s]", "## <del>x</del>", id="strikethrough"),
+            pytest.param("[size=5]==x==[/size]", "## x", id="size"),
+            pytest.param("[b][headline=2]x[/headline][/b]", "## **x**", id="headline"),
+        ],
+    )
+    def test_heading_in_inline_markup_stays_a_heading(
+        self, source: str, expected: str
+    ) -> None:
+        """Keep the heading's marker at the start of the line, outside the markup."""
+        bb = BBCode(profile="gazelle", preset="commonmark")
+        assert bb.convert(source) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[[a[b]]", "a\\[b", id="bracket-in-the-name"),
+            pytest.param("[[[Page]]]", "\\[Page\\]", id="brackets-around"),
+            pytest.param("[[a [[b]]", "\\[\\[a b", id="innermost"),
+            pytest.param("[[==x==]]", "==x==", id="heading-in-the-name-is-text"),
+            pytest.param("== ==", "\\== ==", id="blank-heading-is-text"),
+        ],
+    )
+    def test_wiki_link_and_blank_heading(self, source: str, expected: str) -> None:
+        """Read a wiki link's name as text, and a heading with no text as text."""
+        assert (
+            BBCode(profile="gazelle", preset="commonmark").convert(source) == expected
+        )
+
+    @pytest.mark.parametrize(
+        "source", ["[b]==[/b]==", "[b]==[/b]x==", "a[u]===[/u]===b"]
+    )
+    def test_fix_leaves_out_an_empty_heading(self, source: str) -> None:
+        """Write no empty heading, whose strings would not read back as one."""
+        bb = BBCode(profile="gazelle")
+        fixed = bb.fix(source)
+        assert "==" not in fixed
+        assert bb.convert(fixed) == bb.convert(source)
+
     def test_heading_holds_no_tag_left_open(self) -> None:
         """End a ``[b]`` left open in a heading with it, not on the next line."""
         assert BBCode(profile="gazelle").convert("==[b]x==\nmore") == "## **x**\n\nmore"
@@ -1565,6 +1609,10 @@ class TestGazelleHeadings:
             pytest.param(lambda n: "==" + "x" * (8 * n), id="long-content"),
             pytest.param(lambda n: "a == b [code]x == y[/code]\n" * n, id="raw-lines"),
             pytest.param(lambda n: "[b]==x[/b]==" * n, id="misnests"),
+            pytest.param(lambda n: "[[==x" * n, id="heading-openers-in-wiki-openers"),
+            pytest.param(lambda n: "==[[x" * n, id="wiki-openers-in-heading-openers"),
+            pytest.param(lambda n: "==[[x]]" * n, id="wiki-links-in-heading-openers"),
+            pytest.param(lambda n: "[[" * (4 * n), id="wiki-openers"),
         ],
     )
     def test_time_is_linear(self, operation: str, build: Callable[[int], str]) -> None:

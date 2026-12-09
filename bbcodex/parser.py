@@ -94,11 +94,14 @@ class _TagMatch:
 class Delimiters:
     """The strings that write a tag in place of ``[name]`` and ``[/name]``.
 
-    The tag holds what is between them, on one line, and the content holds
-    no character of either string, outside the content of a raw tag that
-    closes on the line. When both are the same run of one character, as
-    ``==`` is, a run of that character delimits the tag only when it is the
-    whole run, so ``===x===`` is not a ``==`` tag.
+    The tag holds what is between them, on one line, and the content is not
+    only whitespace. It holds no character of either string, outside the
+    content of a raw tag that closes on the line. A raw tag's content holds
+    text only, so there only the closing string's characters end it, and
+    the content may not hold the whole opening string. When both are the
+    same run of one character, as ``==`` is, a run of that character
+    delimits the tag only when it is the whole run, so ``===x===`` is not a
+    ``==`` tag.
 
     :param open: The string that opens the tag, such as ``==`` or ``[[``.
     :param close: The string that closes it, such as ``==`` or ``]]``.
@@ -133,8 +136,11 @@ class _DelimitedScanner:
     or at the line break, so a failed opener costs the distance to it, and
     each stretch of a line is read once per kind of opener. The content of a
     raw tag in the way is skipped when the raw tag closes on the line. The
-    next tag found is kept, and a later search that starts before it
-    returns it again without a scan.
+    content of a raw delimited tag stops only at the closing string's
+    characters, and where that scan ended is kept, so that the openers
+    before it don't scan the same stretch again. The next tag found is
+    kept, and a later search that starts before it returns it again
+    without a scan.
     """
 
     __slots__ = (
@@ -143,6 +149,8 @@ class _DelimitedScanner:
         "_from",
         "_kinds",
         "_opener_re",
+        "_raw",
+        "_raw_ends",
         "_raw_re",
         "_stops",
         "_tags",
@@ -161,10 +169,12 @@ class _DelimitedScanner:
         self._kinds = {d.open: (name, d) for name, d in delimited.items()}
         openers = sorted(self._kinds, key=len, reverse=True)
         self._opener_re = re.compile("|".join(map(re.escape, openers)))
+        self._raw = frozenset(name for name in delimited if name in raw_tags)
         self._stops = {
-            name: re.compile(f"[{re.escape(''.join(sorted(set(d.open + d.close))))}]")
+            name: _char_class(d.close if name in self._raw else d.open + d.close)
             for name, d in delimited.items()
         }
+        self._raw_ends: dict[str, tuple[int, int | None]] = {}
         names = "|".join(re.escape(name) for name in sorted(raw_tags))
         self._raw_re = (
             re.compile(rf"\[(?:{names})[\]= ]", re.IGNORECASE) if raw_tags else None
@@ -205,11 +215,19 @@ class _DelimitedScanner:
                     continue
                 name, delimiters = kind
             content_start = start + len(delimiters.open)
-            stop = self._stop(name, content_start)
+            stop = (
+                self._raw_stop(name, content_start)
+                if name in self._raw
+                else self._stop(name, content_start)
+            )
             if (
                 stop is not None
-                and stop > content_start
+                and _NON_SPACE_RE.search(text, content_start, stop) is not None
                 and self._closes_at(delimiters, stop)
+                and (
+                    name not in self._raw
+                    or text.find(delimiters.open, content_start, stop) == -1
+                )
             ):
                 return _Delimited(
                     name, start, content_start, stop, stop + len(delimiters.close)
@@ -254,6 +272,28 @@ class _DelimitedScanner:
                 return None
             pos = close + len(raw_name) + _CLOSING_TAG_OVERHEAD
 
+    def _raw_stop(self, name: str, start: int) -> int | None:
+        """Return where a raw delimited tag's content from ``start`` meets its closer.
+
+        Return ``None`` when the line ends first. A search that starts
+        inside the stretch that the last one read gives the same answer.
+        """
+        cached = self._raw_ends.get(name)
+        if cached is not None and cached[0] <= start:
+            last = cached[1]
+            eol = self._text.find("\n", cached[0])
+            end = len(self._text) if eol == -1 else eol
+            if last is not None and start <= last:
+                return last
+            if last is None and start <= end:
+                return None
+        text = self._text
+        eol = text.find("\n", start)
+        found = self._stops[name].search(text, start, len(text) if eol == -1 else eol)
+        stop = None if found is None else found.start()
+        self._raw_ends[name] = (start, stop)
+        return stop
+
     def _raw_close(self, name: str, start: int) -> int:
         """Find a raw tag's closing tag from ``start``, reusing the last search."""
         cached = self._closes.get(name)
@@ -266,6 +306,11 @@ class _DelimitedScanner:
         found = _find_raw_close(self._text, name, start)
         self._closes[name] = (start, found)
         return found
+
+
+def _char_class(chars: str) -> re.Pattern[str]:
+    """Return a pattern that matches any one of ``chars``."""
+    return re.compile(f"[{re.escape(''.join(sorted(set(chars))))}]")
 
 
 def _run_end(text: str, start: int, char: str) -> int:
@@ -1412,11 +1457,14 @@ def _tokenize(
     )
     closers: list[_Delimited] = []
 
+    ahead: _TagMatch | None = None
+    searched = len(text) + 1
     while True:
         limit = closers[-1].content_end if closers else len(text)
-        m = scanner.search(last_end)
-        if m is not None and m.end > limit:
-            m = None
+        if not (searched <= last_end and (ahead is None or ahead.start >= last_end)):
+            ahead = scanner.search(last_end)
+            searched = last_end
+        m = ahead if ahead is not None and ahead.end <= limit else None
         d = None if found is None else found.search_within(last_end, limit)
         if d is not None and (m is None or d.start <= m.start):
             _add_text_token(tokens, state, text, last_end, d.start)

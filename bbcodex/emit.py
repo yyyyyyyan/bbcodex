@@ -34,7 +34,9 @@ def emit_bbcode(
     of its parent, nor before a line break for an item outside its
     container.
 
-    A delimited tag is written between its strings, such as ``==x==``.
+    A delimited tag is written between its strings, such as ``==x==``. One
+    with no content is left out: it renders nothing, and its strings with
+    nothing between them don't read back as the tag.
 
     :param nodes: The AST nodes to emit.
     :param items: How each item tag ends, as for ``parse``.
@@ -64,6 +66,8 @@ def emit_bbcode(
             parts.append(node.text)
             continue
         delimiters = strings.get(node.name)
+        if delimiters is not None and not node.children:
+            continue
         parts.append(open_tag(node) if delimiters is None else delimiters.open)
         if node.self_closing:
             continue

@@ -286,6 +286,13 @@ def _bind_roles(
                 "attr_as_text or use another role"
             )
             raise ValueError(msg)
+        if tag_def.open is not None and role_def.self_closing:
+            msg = (
+                f"Tag '{name}' sets open and close, but role '{tag_def.role}' is "
+                f"self-closing in {preset}, so it holds nothing between them; "
+                "remove open and close or use another role"
+            )
+            raise ValueError(msg)
         if tag_def.variant is not None:
             role_def = dataclasses.replace(
                 pick_variant(role_def, tag_def.variant),

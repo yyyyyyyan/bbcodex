@@ -555,15 +555,15 @@ The rest.
 
 bbcodex reads such a tag by these rules:
 
-- The content is on one line and holds at least one character.
+- The content is on one line and holds a character that is not whitespace, so `== ==` is text.
 - The content holds no character of either string, so `==` can't close at an `=` inside `[url=...]`. The content of a raw tag that closes on the same line doesn't count, so `==[code]a == b[/code]==` is a heading, and `a == b [code]x == y[/code]` is not.
 - When both strings are the same run of one character, as `==` is, only a whole run counts. `===x===` is not a `==` tag, and a profile can define `===` as a tag of its own.
 - Where an opening string and a tag start at the same place, as `[[` and `[b]` can, the opening string is read first.
 - The tag has no `[name]` form: `[heading_2]` is an unknown tag.
 
-The closing string ends the tag and the tags left open in it, as a closing tag does, and `validate()` reports them as `Misnested tag: closed by ==`. A closing tag of a tag around it ends the tag too, and then its own closing string is dropped, as for a tag that sets `reopen = false`. `fix()` writes the tag back between its strings, so `==Track [i]list==` becomes `==Track [i]list[/i]==`.
+The closing string ends the tag and the tags left open in it, as a closing tag does, and `validate()` reports them as `Misnested tag: closed by ==`. A closing tag of a tag around it ends the tag too, and then its own closing string is dropped, as for a tag that sets `reopen = false`. `fix()` writes the tag back between its strings, so `==Track [i]list==` becomes `==Track [i]list[/i]==`, and leaves out one that a misnest left empty. A heading in bold, italics, underline or strikethrough keeps its marker at the start of the line, so `[b]==x==[/b]` is `## **x**`.
 
-A raw tag between two strings holds text only, as Gazelle's wiki link does. Two tags may not open with the same string, and neither string may hold a letter, a digit or whitespace. `open` may not start as a `[name]` tag does, so `[[` is a valid opening string and `[` or `[*` is not.
+A raw tag between two strings holds text only, as Gazelle's wiki link does: `[[==x==]]` links to the page `==x==`. Its content may hold the characters of its opening string, but not the whole string, so `[[a[b]]` links to `a[b`, and `[[a [[b]]` links only to `b`. Two tags may not open with the same string, and neither string may hold a letter, a digit or whitespace. A tag between two strings can't be self-closing, an item or a regex tag, nor set `attr_as_text`, and its role may not be one that the preset makes self-closing. `open` may not start as a `[name]` tag does, so `[[` is a valid opening string and `[` or `[*` is not.
 
 ### Lists
 

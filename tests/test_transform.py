@@ -3013,6 +3013,14 @@ class TestDelimiterFields:
                 "with 'pattern', 'replace'",
                 id="regex-mode",
             ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{text}", attr_as_text=r"\d+", open="~~", close="~~"
+                ),
+                ValueError,
+                "with 'attr_as_text'",
+                id="attr-as-text",
+            ),
         ],
     )
     def test_invalid_definitions_raise(
@@ -3021,6 +3029,13 @@ class TestDelimiterFields:
         """Reject strings that can't delimit a tag, and tags they don't suit."""
         with pytest.raises(error, match=message):
             make()
+
+    def test_a_self_closing_role_raises(self) -> None:
+        """Name the tag and the role when the preset's role holds nothing."""
+        with pytest.raises(
+            ValueError, match=r"Tag 'line' sets open and close, but role 'hr'"
+        ):
+            BBCode(extra_tags={"line": TagDef(role="hr", open="%%", close="%%")})
 
     def test_two_tags_may_not_share_an_opener(self) -> None:
         """Reject two tags that open with the same string."""

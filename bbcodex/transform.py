@@ -101,6 +101,8 @@ _NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
 _BLOCK_TEMPLATE_RE = re.compile(
     r"(?:[`~]{3,}|[-*_]{3,}$|#{1,6}[ ]|</?(?:table|details)\b)", re.IGNORECASE
 )
+_HEADING_MARKER_RE = re.compile(r"#{1,6} ")
+"""A heading's marker, which a distributed tag such as bold keeps outside it."""
 _BLOCK_ONLY_RE = re.compile(
     r"(?:</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[![A-Za-z]+\]|[-*_]{3,}$"
     r"|#{1,6}[ ])"
@@ -498,7 +500,8 @@ def _check_delimiters(tag_def: TagDef, regex: list[str]) -> None:
     :raises TypeError: If ``open`` or ``close`` is not a string.
     :raises ValueError: If only one of them is set, either is empty or holds
         a letter, a digit or whitespace, ``open`` starts as a tag does, or
-        the tag is self-closing, an item or a regex tag.
+        the tag is self-closing, an item, a regex tag or one that sets
+        ``attr_as_text``.
     """
     opening, closing = tag_def.open, tag_def.close
     if opening is None and closing is None:
@@ -529,6 +532,7 @@ def _check_delimiters(tag_def: TagDef, regex: list[str]) -> None:
         for name, value in (
             ("self_closing", tag_def.self_closing),
             ("item_of", tag_def.item_of is not None),
+            ("attr_as_text", tag_def.attr_as_text is not None),
         )
         if value
     ] + regex
@@ -2509,7 +2513,10 @@ def _render_tag(
         the output before it ends with a line break or is empty, and a space
         moved out of the content is dropped after whitespace.
     :returns: The rendered Markdown and the text that the tag adds to its
-        parent's ``{text}``, or ``None`` when the tag is unknown.
+        parent's ``{text}``, or ``None`` when the tag is unknown. A
+        distributed tag whose content starts with a heading's marker, as
+        ``[b]==x==[/b]`` does, writes the marker before its own markup, so
+        the line stays a heading: ``## **x**``.
     """
     tag_def = _definition(walk.tags, node)
     if tag_def is not None and tag_def.item_of is not None:
@@ -2531,13 +2538,17 @@ def _render_tag(
     lead, stripped, trail = _split_edges(content)
     if not _last_char(parent.parts).strip():
         lead = ""
-    rendered = _render_template(node, stripped, text, walk, parent=parent)
+    marker = _HEADING_MARKER_RE.match(stripped)
+    heading = "" if marker is None else marker.group()
+    rendered = _render_template(
+        node, stripped[len(heading) :], text, walk, parent=parent
+    )
     if rendered is None:
         return None
     markdown, parent_text = rendered
-    walk.budget.check(len(markdown) + len(lead) + len(trail))
+    walk.budget.check(len(markdown) + len(lead) + len(heading) + len(trail))
     parent.trailing_space[:] = [True] if trail else []
-    return lead + markdown + trail, parent_text
+    return lead + heading + markdown + trail, parent_text
 
 
 def _render_template(
