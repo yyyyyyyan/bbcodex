@@ -31,6 +31,7 @@ from bbcodex.exceptions import (
 from bbcodex.parser import ItemRule, parse, Repair, TagEnds
 from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import (
+    check_tag_mapping,
     checked_tags,
     load_profile,
     Preset,
@@ -317,11 +318,13 @@ class BBCode:
         raises ``TypeError``.
     :param extra_tags: Tag definitions to add to the profile's. A
         definition replaces the profile's tag of the same name. One that a
-        profile file would reject raises ``ValueError``, with that file's
-        message: a definition with no template, regex or ``role`` field
-        that is not ``self_closing``, one that sets half of a regex pair,
-        and one that names a role that the preset doesn't define. A value
-        that is not a ``TagDef`` raises ``TypeError``.
+        profile file would reject raises the error that the file gets.
+        ``ValueError`` is for a definition with no template, regex or
+        ``role`` field that is not ``self_closing``, one that sets half of a
+        regex pair, and one that names a role that the preset doesn't
+        define. ``TypeError`` is for a ``role`` that is not a string, a
+        value that is not a ``TagDef``, and ``extra_tags`` that is not a
+        mapping.
     :param max_output_ratio: Output characters that ``convert`` allows per
         input character, 250 by default. The limit is this ratio times the
         length of the input, or 1,000,000 characters when that is more.
@@ -425,9 +428,10 @@ class BBCode:
         A definition replaces the tag of the same name, and this instance
         stays as it was. Pass a name that is not a Python identifier, such
         as ``*``, in ``tags``. A keyword argument wins over ``tags`` for the
-        same name. A definition that a profile file would reject raises
-        ``ValueError``, as in ``extra_tags``, and a value that is not a
-        ``TagDef`` raises ``TypeError``.
+        same name, and only the definition that wins is checked. A
+        definition that a profile file would reject raises ``ValueError`` or
+        ``TypeError``, as in ``extra_tags``, and so does ``tags`` when it is
+        not a mapping.
 
         ```python
         >>> bb = BBCode().with_tags(kbd=TagDef(template="<kbd>{content}</kbd>"))
@@ -441,11 +445,10 @@ class BBCode:
         :returns: The new instance.
         """
         config = self._config
-        given = {
-            **checked_tags({} if tags is None else tags, "with_tags"),
-            **checked_tags(kw_tags, "with_tags"),
-        }
-        added = _bind_roles(given, config.roles, config.preset)
+        if tags is not None:
+            check_tag_mapping(tags, "with_tags tags")
+        given = checked_tags({**(tags or {}), **kw_tags}, "with_tags")
+        added = _bind_roles(dict(given), config.roles, config.preset)
         new: BBCode = object.__new__(BBCode)
         new._config = config.with_tags({**config.tags, **added})
         return new

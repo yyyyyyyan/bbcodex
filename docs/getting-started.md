@@ -190,7 +190,7 @@ A broken post is not an error: `convert` recovers from it, and `validate` report
 | When you | bbcodex | Read more |
 |---|---|---|
 | Create the converter with `BBCode(...)` | Raises a subclass of `BBCodexError` for a profile, preset or layer name that it can't find or doesn't accept. `ProfileNotFoundError` is one. | [API reference](api.md#bbcodex.BBCode) |
-| Add tags with `extra_tags` or `with_tags()` | Raises `ValueError` for a tag definition that a profile file would reject, such as `TagDef()`, which renders nothing, and `TypeError` for a value that is not a `TagDef`. | [Tag definition fields](guide/profiles.md#tag-definition-fields) |
+| Add tags with `extra_tags` or `with_tags()` | Raises `ValueError` for a tag definition that a profile file would reject, such as `TagDef()`, which renders nothing. Raises `TypeError` for a `role` that is not a string and for a value that is not a `TagDef`. | [Tag definition fields](guide/profiles.md#tag-definition-fields) |
 | Create it with a profile of your own | Raises `ValueError` or `TypeError` when the profile file is not valid, and `OSError` when the file can't be read. None of the three is a `BBCodexError`. | [Custom profiles](guide/profiles.md#custom-profiles) |
 | Convert with `convert()` | Recovers from an unclosed or misnested tag. Raises `UnknownTagError` for an unknown tag when `unknown_tags` is `"error"`, and `OutputTooLargeError` when the output passes its size limit. | [Unknown tag handling](guide/profiles.md#unknown-tag-handling), [Output size](limits.md#output-size) |
 | Check with `validate()` | Returns the structural issues. It never raises for them. | [`validate`](api.md#bbcodex.BBCode.validate) |

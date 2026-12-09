@@ -1178,6 +1178,18 @@ class TestTagDefsAreChecked:
         """Accept each definition that a profile file accepts."""
         assert route({"z": tag_def}).convert("[z]a[/z]") == expected
 
+    def test_with_tags_checks_only_the_winning_definition(self) -> None:
+        """Accept a definition in ``tags`` that a keyword argument replaces."""
+        bb = BBCode().with_tags({"z": TagDef()}, z=TagDef(template="Z{content}"))
+        assert bb.convert("[z]a[/z]") == "Za"
+
+    def test_with_tags_tags_must_be_a_mapping(self) -> None:
+        """Reject ``tags`` that is not a mapping, naming the argument."""
+        with pytest.raises(
+            TypeError, match=r"^with_tags tags must map tag names to TagDef"
+        ):
+            BBCode().with_tags(_NOT_A_MAPPING)
+
     def test_extra_tags_must_be_a_mapping(self) -> None:
         """Reject ``extra_tags`` that is not a mapping, naming it."""
         with pytest.raises(

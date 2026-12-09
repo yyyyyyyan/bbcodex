@@ -426,6 +426,20 @@ _SELECTED_ONLY = ("markdown_preset", "unknown_tags")
 """The fields that only the profile that the caller selects may set."""
 
 
+def check_tag_mapping(tags: object, field: str) -> None:
+    """Reject tag definitions that are not a mapping, naming them ``field``.
+
+    :param tags: The value to check.
+    :param field: What the caller calls ``tags``, for the message.
+    :raises TypeError: If ``tags`` is not a mapping.
+    """
+    if not isinstance(tags, Mapping):
+        msg = (
+            f"{field} must map tag names to TagDef, got {type(tags).__name__}: {tags!r}"
+        )
+        raise TypeError(msg)
+
+
 def checked_tags(tags: object, field: str) -> MappingProxyType[str, TagDef]:
     """Check tag definitions as a profile file's are, and copy them read-only.
 
@@ -443,11 +457,7 @@ def checked_tags(tags: object, field: str) -> MappingProxyType[str, TagDef]:
     :raises TypeError: If ``tags`` is not a mapping of names to ``TagDef``,
         or a ``role`` is not a string.
     """
-    if not isinstance(tags, Mapping):
-        msg = (
-            f"{field} must map tag names to TagDef, got {type(tags).__name__}: {tags!r}"
-        )
-        raise TypeError(msg)
+    check_tag_mapping(tags, field)
     checked: dict[str, TagDef] = {}
     for name, tag_def in cast("Mapping[object, object]", tags).items():
         if not isinstance(name, str) or not isinstance(tag_def, TagDef):
