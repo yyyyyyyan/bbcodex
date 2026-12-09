@@ -466,7 +466,8 @@ class Token:
     :param end: Character offset in the source text where the token ends,
         so that ``text[position:end]`` is the token as written. An END
         token takes no text. Equality ignores it, as the kind, name and
-        position already tell two tokens of one text apart.
+        position already tell two tokens of one text apart. It is ``-1``
+        when not given, and ``source`` then raises.
     """
 
     kind: TokenKind
@@ -474,7 +475,19 @@ class Token:
     attr: str | None
     position: int
     spaced: bool = False
-    end: int = field(default=0, compare=False)
+    end: int = field(default=-1, compare=False)
+
+    def source(self, text: str) -> str:
+        """Return the token as the source text writes it.
+
+        :param text: The source text that the token was read from.
+        :returns: ``text[position:end]``.
+        :raises ValueError: If the token was built without its ``end``.
+        """
+        if self.end < self.position:
+            msg = f"Token {self!r} has no end in the source text"
+            raise ValueError(msg)
+        return text[self.position : self.end]
 
 
 @dataclass(frozen=True, slots=True)
@@ -1632,7 +1645,7 @@ class _Overflow:
             )
         if not item:
             self.stack.push(token.name)
-        return TextNode(text[token.position : token.end], token.position)
+        return TextNode(token.source(text), token.position)
 
     def close_as_text(self, token: Token, text: str) -> TextNode | None:
         """Return a closing tag as text if it matches a recorded opening tag.
@@ -1656,7 +1669,7 @@ class _Overflow:
 
 def _closing_tag_text(token: Token, text: str) -> TextNode:
     """Return a closing tag as the text that the source has."""
-    return TextNode(text[token.position : token.end], token.position)
+    return TextNode(token.source(text), token.position)
 
 
 def _close_tag(

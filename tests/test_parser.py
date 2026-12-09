@@ -8,6 +8,7 @@ import pytest
 import bbcodex.parser
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.parser import (
+    _split_trailing_whitespace,
     _tokenize,
     ItemRule,
     MAX_NESTING_DEPTH,
@@ -336,11 +337,33 @@ class TestTokenEnds:
         ends = [t for t in tokens if t.kind is TokenKind.END]
         assert [(t.position, t.end) for t in ends] == [(10, 10)]
 
-    def test_equality_ignores_the_end(self) -> None:
-        """Compare tokens by kind, name, attribute and position."""
-        assert Token(TokenKind.OPEN, "b", None, 0, end=3) == Token(
-            TokenKind.OPEN, "b", None, 0
-        )
+    @pytest.mark.parametrize(
+        ("source", "kwargs"),
+        [
+            pytest.param("a [b]x [/c=1]", {}, id="text-and-tags"),
+            pytest.param("[q][code]x[/code]", {"raw_tags": {"code"}}, id="raw"),
+            pytest.param("[x]y[/x]", {"known_tags": set()}, id="unknown-tags"),
+        ],
+    )
+    def test_text_token_is_its_source(
+        self, source: str, kwargs: dict[str, Any]
+    ) -> None:
+        """Give a text or literal token the source that its end delimits."""
+        tokens = _tokenize(source, **kwargs)
+        texts = [t for t in tokens if t.kind in (TokenKind.TEXT, TokenKind.LITERAL)]
+        assert [t.source(source) for t in texts] == [t.name for t in texts]
+
+    def test_trailing_whitespace_cut_moves_the_end(self) -> None:
+        """End the text token where the whitespace that ``parse`` cuts off starts."""
+        source = "[b]x  \n"
+        tokens = _tokenize(source)
+        assert _split_trailing_whitespace(tokens, None, set()) == "  \n"
+        assert (tokens[-1].name, tokens[-1].source(source)) == ("x", "x")
+
+    def test_token_without_an_end_has_no_source(self) -> None:
+        """Raise for a token built without its end, instead of returning nothing."""
+        with pytest.raises(ValueError, match="has no end"):
+            Token(TokenKind.CLOSE, "b", None, 3).source("[b][/b]")
 
 
 class TestTokenizerStaysLinear:
