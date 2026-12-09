@@ -255,6 +255,7 @@ bbcodex profiles list --profile-dir profiles
   [36mgazelle[0m           [2mGazelle-based music trackers[0m
   [36mmyforum[0m[2m (custom)[0m  [2mMy forum[0m
   [36mphpbb[0m             [2mphpBB forum software[0m
+  [36msteam[0m             [2mSteam store pages, Workshop, news and forums[0m
   [36munit3d[0m            [2mUNIT3D-based torrent trackers[0m
   [36mvbulletin[0m         [2mvBulletin forum software[0m
   [36mxenforo[0m           [2mXenForo forum software[0m

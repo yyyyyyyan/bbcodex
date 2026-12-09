@@ -4,7 +4,7 @@ A profile describes one platform: which BBCode tags it recognizes, how each tag 
 
 ## Built-in profiles
 
-The built-in profiles describe the BBCode that most platforms share and the BBCode of forum and tracker engines, not of single sites. For the tags of one site, write a [custom profile](#custom-profiles) that layers on the profile of its engine.
+The built-in profiles describe the BBCode that most platforms share, the BBCode of forum and tracker engines, and the BBCode of large public platforms that many people convert, such as Steam. They don't describe single communities. For the tags of one site, write a [custom profile](#custom-profiles) that layers on the profile of its engine.
 
 | Profile | Platform | Layers | What sets it apart |
 |---------|----------|--------|--------------------|
@@ -15,8 +15,10 @@ The built-in profiles describe the BBCode that most platforms share and the BBCo
 | `vbulletin` | vBulletin | `common` | `[php]`, `[noparse]`, `[indent]` and `[attach]` |
 | `gazelle` | Gazelle | `common` | `[hide]` spoilers and `[*]` lines without a `[list]`. It decodes HTML entities in the text, ends a `[code]` at the closing tag of the tag around it, and never opens a tag again after a misnest |
 | `unit3d` | UNIT3D | `common` | `[h1]` to `[h6]`, `[small]`, `[youtube]`, `[video]` and `[comparison]` |
+| `steam` | Steam | `common` | The tags of [Steam's formatting help][steam-help]: `[h1]` to `[h3]`, `[strike]`, `[olist]`, `[noparse]`, `[quote=Name;id]`, and `[hr][/hr]` as one rule |
 
 [bbcode-org]: https://www.bbcode.org/reference.php
+[steam-help]: https://steamcommunity.com/comment/Recommendation/formattinghelp
 
 The `phpbb` profile reads BBCode as its author typed it, which is what phpBB's edit box shows. phpBB stores a post in another form:
 
@@ -55,6 +57,8 @@ print(converter.convert(xml))
 ```
 
 `validate` and `fix` decode the post first too. The position of each issue that `validate` returns is an offset into the text that `decode_stored()` returns, and `fix` returns BBCode as its author would type it, not in the stored form. To check or fix that result again, use a converter without `stored`. `stored=True` with `html_entities` raises `ValueError`, because the decoding already decodes the entities. The decoding comes from the profile's `stored_form` key, so a profile that layers on `phpbb` reads the stored form too.
+
+The `steam` profile also reads the `[previewyoutube=ID;full][/previewyoutube]` tag of Steam's news announcements, as a link to the video. An announcement writes its images as `[img]{STEAM_CLAN_IMAGE}/...[/img]`, and `{STEAM_CLAN_IMAGE}` stands for the address of Steam's image server, which the post doesn't hold. Replace it with that address before you convert, or the images point nowhere.
 
 Name a profile when you create the converter:
 
