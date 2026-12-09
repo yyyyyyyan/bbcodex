@@ -25,7 +25,7 @@ The `phpbb` profile reads BBCode as its author typed it, which is what phpBB's e
 | 3.0 and 3.1 | `[b:1abcd2ef]bold[/b:1abcd2ef]`, with the post's `bbcode_uid` in every tag and its text HTML-escaped |
 | 3.2 and later | XML, such as `<r><B><s>[b]</s>bold<e>[/b]</e></B></r>` |
 
-To convert a post as phpBB 3.0 and 3.1 store it, pass `stored=True`, or `--stored` on the command line. bbcodex then turns the post back into the text that its author typed, as phpBB's edit box does, before it converts it. It takes the `bbcode_uid` off each tag, turns each smiley back into its code and each link that phpBB made into its address, and decodes the HTML entities once. `decode_stored()` returns that text:
+To convert a post as phpBB stores it, in either form, pass `stored=True`, or `--stored` on the command line. bbcodex then turns the post back into the text that its author typed, as phpBB's edit box does, before it converts it. It tells the two forms apart as phpBB does: a post that starts with an `<r>` or `<t>` tag is XML. From the XML, it removes the tags and decodes the entities once. From the older form, it takes the `bbcode_uid` off each tag, turns each smiley back into its code and each link that phpBB made into its address, and decodes the HTML entities once. `decode_stored()` returns that text:
 
 ```python
 from bbcodex import BBCode
@@ -35,13 +35,19 @@ stored = (
     '<!-- s:) --><img src="{SMILIES_PATH}/icon_e_smile.gif" alt=":)" '
     'title="Smile" /><!-- s:) -->[/quote:1abcd2ef]'
 )
+xml = (
+    '<r><QUOTE author="Ann"><s>[quote="Ann"]</s>Use <B><s>[b]</s>this<e>[/b]</e>'
+    "</B> <E>:)</E><e>[/quote]</e></QUOTE></r>"
+)
 converter = BBCode(profile="phpbb", stored=True)
 
 print(converter.decode_stored(stored))
-print(converter.convert(stored))
+print(converter.decode_stored(xml))
+print(converter.convert(xml))
 ```
 
 ```markdown
+[quote="Ann"]Use [b]this[/b] :)[/quote]
 [quote="Ann"]Use [b]this[/b] :)[/quote]
 **Ann:**
 
@@ -49,8 +55,6 @@ print(converter.convert(stored))
 ```
 
 `validate` and `fix` decode the post first too. The position of each issue that `validate` returns is an offset into the text that `decode_stored()` returns, and `fix` returns BBCode as its author would type it, not in the stored form. To check or fix that result again, use a converter without `stored`. `stored=True` with `html_entities` raises `ValueError`, because the decoding already decodes the entities. The decoding comes from the profile's `stored_form` key, so a profile that layers on `phpbb` reads the stored form too.
-
-phpBB 3.2 and later store XML, which bbcodex can't convert as it is. To convert those posts, get the typed text back first. phpBB's `generate_text_for_edit()`, in `includes/functions_content.php`, turns a stored post back into that text, with the same `decode_message()` that fills the edit box when someone edits a post. A script that runs inside phpBB can call it for each post. It returns the text HTML-escaped, as the edit box receives it, so decode it once with `html.unescape` and convert the result with the `phpbb` profile. [What bbcodex reads](../getting-started.md#what-bbcodex-reads) says why the order of decoding matters.
 
 Name a profile when you create the converter:
 
@@ -246,7 +250,7 @@ A profile is a TOML file with these top-level keys and one `[tags.<name>]` table
 | `exclude_tags` | Tags to remove from the layers and the profile's own definitions. See [Excluding tags](#excluding-tags). |
 | `reopen` | `true` (default) or `false`. With `false`, each tag whose own definition doesn't set `reopen` gets `reopen = false`. Raw tags, self-closing tags, items and containers are never opened again anyway, so the key changes only the other tags, such as inline styles: in `[b][i]x[/b]y[/i]`, the italic ends at `[/b]`, `y` is plain text, and the late `[/i]` is dropped. A tag whose own definition sets `reopen` keeps its value. `gazelle` sets `reopen = false`, because Gazelle never opens a tag again, and the profiles that build on it inherit it. A layer may set it too. See the `reopen` field in [Tag definition fields](#tag-definition-fields). |
 | `raw_ends_at_parent` | `false` (default) or `true`. With `true`, a raw tag such as `[code]` that is left open inside another tag ends at that tag's closing tag, even when its own closing tag comes later: in `[quote][code]a[/quote] b [code]c[/code]`, the first `[code]` ends at `[/quote]`, so `b` is text and `c` is code, and `validate` reports the first `[code]` as unclosed. With `false`, the first `[code]` holds everything up to `[/code]`. [Raw tags](#raw-tags) shows both. `gazelle` sets it, because Gazelle parses the content of each tag on its own, and so do the profiles that build on it. A layer may set it too. It is a profile key, not a tag field, because it describes how the platform parses every tag. |
-| `stored_form` | The form in which the platform stores its posts. `BBCode(stored=True)` and `--stored` decode the text from that form before they read it. The only value is `phpbb`, the form of phpBB 3.0 and 3.1, which the `phpbb` profile sets. Any other value raises `ValueError`. A layer can set it too, and a profile takes it from its layers unless it sets it itself. [Built-in profiles](#built-in-profiles) shows what the decoding does. |
+| `stored_form` | The form in which the platform stores its posts. `BBCode(stored=True)` and `--stored` decode the text from that form before they read it. The only value is `phpbb`, both forms in which phpBB stores a post, which the `phpbb` profile sets. Any other value raises `ValueError`. A layer can set it too, and a profile takes it from its layers unless it sets it itself. [Built-in profiles](#built-in-profiles) shows what the decoding does. |
 | `[tags.<name>]` | One tag definition. See [Tag definition fields](#tag-definition-fields). |
 
 ### Tag definition fields
