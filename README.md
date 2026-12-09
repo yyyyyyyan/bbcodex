@@ -128,7 +128,7 @@ print(bb.convert("Press [kbd]Ctrl[/kbd]+[kbd]C[/kbd]."))
 Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.
 ```
 
-To describe a whole platform, write a profile of your own in TOML and load it from a directory. The [profiles guide][profiles] shows how. A preset can't come from a file of your own, but you can build one in Python on top of the five above, as the [presets guide][presets-in-python] shows.
+To describe a whole platform, write a profile of your own in TOML and load it from a directory, or build one in Python. The [profiles guide][profiles] shows how. A preset can't come from a file of your own, but you can build one in Python on top of the five above, as the [presets guide][presets-in-python] shows.
 
 ## Plain text and line breaks
 

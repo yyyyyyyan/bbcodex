@@ -112,7 +112,7 @@ A layer can set `exclude_tags` too. It removes tags from what that layer and the
 
 ## Custom profiles
 
-You can write a profile for your own platform in TOML and load it by name. The Markdown still comes from a preset. A profile's `markdown_preset` names one of the five built-in presets. To use a preset that you build in Python, pass it to `BBCode`, as [Presets in Python](presets.md#presets-in-python) describes.
+You can write a profile for your own platform in TOML and load it by name. The Markdown still comes from a preset. A profile file's `markdown_preset` names one of the five built-in presets. A preset that you build in Python, as [Presets in Python](presets.md#presets-in-python) describes, goes to `BBCode`, or to the `markdown_preset` of a [profile built in Python](#profiles-in-python).
 
 Save this profile as `profiles/myforum.toml`. It takes every tag of `common`, maps `[strike]` to the `strikethrough` role, and gives `[rainbow]` a template that keeps only its content:
 
@@ -173,6 +173,33 @@ template = "{content}"
 ```
 
 With this file, the first command prints `~~old~~ ^(2) hi`, in Reddit's Markdown. These two keys belong only in a profile that you select, because a profile that is used as a layer can't set them. To share tags among several profiles, put the tags in a layer without these keys, and set the keys in each profile that builds on it.
+
+### Profiles in Python
+
+`ProfileDef` is a profile that you build in Python and pass to `BBCode` in place of a profile name. It has the keys of a [profile file](#profile-format) as its fields, with the same rules. Each tag definition is a [`TagDef`](../api.md#bbcodex.TagDef). Each layer is the name of a profile, such as `Profile.COMMON`, or another `ProfileDef`. A `markdown_preset` can be a preset name or a [`PresetDef`](presets.md#presets-in-python).
+
+This is the `myforum` profile from above, built in Python:
+
+```python
+from bbcodex import BBCode, Profile, ProfileDef, TagDef
+
+myforum = ProfileDef(
+    layers=[Profile.COMMON],
+    tags={
+        "strike": TagDef(role="strikethrough"),
+        "rainbow": TagDef(template="{content}"),
+    },
+)
+print(BBCode(myforum).convert("[strike]old[/strike] [rainbow]hi[/rainbow]"))
+```
+
+```markdown
+~~old~~ hi
+```
+
+bbcodex checks a `ProfileDef` when you build it, by the rules of a profile file. A field that breaks one of them raises `ValueError` there, a value of the wrong type raises `TypeError`, and a layer name that is not a [valid name](#names) raises `InvalidNameError`. A layer that is a `ProfileDef` can't set `markdown_preset` or `unknown_tags`, as a layer file can't. A tag field counts as set when it differs from its default. So with `reopen=False` every tag but a regex tag gets `reopen = false`, including a `TagDef` that sets `reopen=True`, which a profile file's tag table could keep.
+
+A layer name is looked up when you create `BBCode`: in its `profile_dirs` first, then among the built-in profiles, as for a profile file in `profile_dirs`. A name that matches no profile raises `ProfileNotFoundError`.
 
 ### Names
 

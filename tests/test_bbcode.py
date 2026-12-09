@@ -59,6 +59,7 @@ _PUBLIC_NAMES = [
     "PresetDef",
     "PresetNotFoundError",
     "Profile",
+    "ProfileDef",
     "ProfileNotFoundError",
     "TagDef",
     "UnknownTagError",

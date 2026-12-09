@@ -35,6 +35,7 @@ from bbcodex.profiles import (
     Preset,
     PresetDef,
     Profile,
+    ProfileDef,
     resolve_preset,
     validate_unknown_tags,
 )
@@ -83,6 +84,7 @@ __all__ = [
     "PresetDef",
     "PresetNotFoundError",
     "Profile",
+    "ProfileDef",
     "ProfileNotFoundError",
     "TagDef",
     "UnknownTagError",
@@ -197,9 +199,13 @@ def _check_output_ratio(ratio: object) -> None:
 def _check_stored(
     profile: str, stored_form: str | None, *, html_entities: bool
 ) -> None:
-    """Reject ``stored=True`` without a decoder, or with a second entity decode."""
+    """Reject ``stored=True`` without a decoder, or with a second entity decode.
+
+    ``profile`` names the profile in the message: ``Profile 'common'``, or
+    ``The ProfileDef``.
+    """
     if stored_form is None:
-        msg = f"Profile '{profile}' has no stored_form to decode"
+        msg = f"{profile} has no stored_form to decode"
         raise ValueError(msg)
     if html_entities:
         msg = (
@@ -294,8 +300,9 @@ class BBCode:
     file that can't be read raises ``OSError``, and one that is not valid
     raises ``ValueError`` or ``TypeError``.
 
-    :param profile: Name of the profile that lists the tags, such as
-        ``"phpbb"`` or ``Profile.PHPBB`` (default ``"common"``).
+    :param profile: The profile that lists the tags: a name, such as
+        ``"phpbb"`` or ``Profile.PHPBB``, or a ``ProfileDef`` (default
+        ``"common"``).
     :param preset: The preset that renders the roles: a name, such as
         ``"reddit"`` or ``Preset.REDDIT``, or a ``PresetDef`` (default: the
         profile's ``markdown_preset``, else ``"gfm"``).
@@ -341,7 +348,7 @@ class BBCode:
 
     def __init__(
         self,
-        profile: str | None = None,
+        profile: str | ProfileDef | None = None,
         preset: str | PresetDef | None = None,
         *,
         profile_dirs: Sequence[str | Path] | None = None,
@@ -359,13 +366,18 @@ class BBCode:
             [Path(d) for d in profile_dirs] if profile_dirs is not None else []
         )
 
-        profile_name = "common" if profile is None else profile
-        resolved_profile = load_profile(profile_name, resolved_dirs)
+        if profile is None:
+            profile = "common"
+        resolved_profile = load_profile(profile, resolved_dirs)
         if html_entities is None:
             html_entities = resolved_profile.html_entities
         if stored:
             _check_stored(
-                profile_name,
+                (
+                    f"Profile '{profile}'"
+                    if isinstance(profile, str)
+                    else "The ProfileDef"
+                ),
                 resolved_profile.stored_form,
                 html_entities=html_entities,
             )

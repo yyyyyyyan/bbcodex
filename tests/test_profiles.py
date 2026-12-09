@@ -28,6 +28,7 @@ from bbcodex.profiles import (
     Preset,
     PresetDef,
     Profile,
+    ProfileDef,
     resolve_preset,
     resolve_profile,
     ResolvedProfile,
@@ -1693,6 +1694,247 @@ class TestPresetDef:
             load_preset("p")
         with pytest.raises(ValueError, match=r"^Role 'bold' ") as from_code:
             PresetDef(roles={"bold": role_def})
+        assert str(from_code.value) == str(from_file.value)
+
+
+_LAYER_FILES = {
+    "a": '[tags.p]\ntemplate = "p"\nself_closing = true\n\n'
+    '[tags.q]\ntemplate = "q"\nself_closing = true\n',
+    "b": 'exclude_tags = ["p"]\n\n[tags.r]\ntemplate = "r"\nself_closing = true\n',
+    "c": '[tags.p]\ntemplate = "P"\nself_closing = true\n',
+    "top": 'layers = ["a", "b", "c", "a"]\n',
+}
+"""Layers that define, remove and define again, so the order of the tags moves."""
+
+
+class TestProfileDef:
+    """Test profiles built in Python with ``ProfileDef``."""
+
+    def test_builds_on_a_builtin_profile_by_name(self) -> None:
+        """Take a built-in layer's tags, and add the profile's own."""
+        profile = ProfileDef(
+            layers=[Profile.PHPBB],
+            tags={"kbd": TagDef(template="<kbd>{content}</kbd>")},
+        )
+        assert BBCode(profile).convert("[b]x[/b] [kbd]C[/kbd]") == "**x** <kbd>C</kbd>"
+
+    def test_resolves_as_the_builtin_it_layers_on(self) -> None:
+        """Take a built-in layer's tags in order, and its flags."""
+        built = load_profile(ProfileDef(layers=[Profile.GAZELLE]), [])
+        named = load_profile("gazelle", [])
+        assert (
+            list(built.tags.items()),
+            built.html_entities,
+            built.raw_ends_at_parent,
+        ) == (list(named.tags.items()), named.html_entities, named.raw_ends_at_parent)
+
+    def test_file_layers_merge_as_in_a_profile_file(self, tmp_path: Path) -> None:
+        """Merge layer files, removals and definitions again as a profile file does."""
+        _write_files(tmp_path, _LAYER_FILES)
+        built = load_profile(ProfileDef(layers=["a", "b", "c", "a"]), [tmp_path])
+        assert list(built.tags.items()) == list(
+            load_profile("top", [tmp_path]).tags.items()
+        )
+
+    def test_profile_def_layers_merge_as_files_do(self, tmp_path: Path) -> None:
+        """Merge ``ProfileDef`` layers as the layer files that hold the same do."""
+        _write_files(tmp_path, _LAYER_FILES)
+        a = ProfileDef(
+            tags={
+                "p": TagDef(template="p", self_closing=True),
+                "q": TagDef(template="q", self_closing=True),
+            }
+        )
+        b = ProfileDef(
+            exclude_tags=["p"], tags={"r": TagDef(template="r", self_closing=True)}
+        )
+        c = ProfileDef(tags={"p": TagDef(template="P", self_closing=True)})
+        built = load_profile(ProfileDef(layers=[a, b, c, a]), [])
+        assert list(built.tags.items()) == list(
+            load_profile("top", [tmp_path]).tags.items()
+        )
+
+    def test_shared_layer_is_merged_once(self) -> None:
+        """Merge a layer that many layers share once, so a deep chain stays fast."""
+        profile = ProfileDef(layers=["common"])
+        for _ in range(40):
+            profile = ProfileDef(layers=[profile, profile])
+        assert dict(load_profile(profile, []).tags) == dict(
+            load_profile("common", []).tags
+        )
+
+    def test_builtin_layer_is_parsed_once(self) -> None:
+        """Share a built-in layer's definitions between ``ProfileDef`` resolutions."""
+        first = load_profile(ProfileDef(layers=["phpbb"]), []).tags["b"]
+        assert load_profile(ProfileDef(layers=["phpbb"]), []).tags["b"] is first
+
+    def test_reopen_false_reaches_every_tag_but_a_regex_tag(self) -> None:
+        """Turn off ``reopen`` on each tag but a regex tag, its own value or not."""
+        profile = ProfileDef(
+            layers=["common"],
+            reopen=False,
+            tags={
+                "z": TagDef(template="z{content}", reopen=True),
+                "y": TagDef(pattern="a", replace="b"),
+            },
+        )
+        tags = load_profile(profile, []).tags
+        assert (tags["b"].reopen, tags["z"].reopen, tags["y"].reopen) == (
+            False,
+            False,
+            True,
+        )
+
+    def test_markdown_preset_can_be_a_preset_def(self) -> None:
+        """Render with the ``PresetDef`` that the profile names, by default."""
+        preset = PresetDef(
+            layers=["gfm"], roles={"bold": TagDef(template="__{content}__")}
+        )
+        profile = ProfileDef(layers=["common"], markdown_preset=preset)
+        assert BBCode(profile).convert("[b]x[/b]") == "__x__"
+
+    def test_unknown_tags_is_the_profiles_default(self) -> None:
+        """Apply the profile's ``unknown_tags`` when the caller sets none."""
+        profile = ProfileDef(layers=["common"], unknown_tags="strip")
+        assert BBCode(profile).convert("[zz]x[/zz]") == "x"
+
+    def test_stored_form_comes_from_a_layer(self) -> None:
+        """Decode the stored form that a layer names."""
+        bb = BBCode(ProfileDef(layers=[Profile.PHPBB]), stored=True)
+        assert bb.convert("[b:1abcd2ef]x[/b:1abcd2ef]") == "**x**"
+
+    def test_stored_without_a_stored_form_names_the_profile_def(self) -> None:
+        """Name the ``ProfileDef`` when it has no stored form to decode."""
+        with pytest.raises(
+            ValueError, match=r"^The ProfileDef has no stored_form to decode$"
+        ):
+            BBCode(ProfileDef(layers=["common"]), stored=True)
+
+    def test_layer_name_is_found_in_profile_dirs(self, tmp_path: Path) -> None:
+        """Look a layer name up in ``profile_dirs`` before the built-ins."""
+        _write_toml(tmp_path / "mine.toml", '[tags.z]\ntemplate = "Z{content}"\n')
+        bb = BBCode(ProfileDef(layers=["mine"]), profile_dirs=[tmp_path])
+        assert bb.convert("[z]x[/z]") == "Zx"
+
+    def test_missing_layer_raises_when_bbcode_is_created(self) -> None:
+        """Look a layer name up when ``BBCode`` is created, not when it is built."""
+        profile = ProfileDef(layers=["no_such_profile"])
+        with pytest.raises(ProfileNotFoundError) as info:
+            BBCode(profile)
+        assert info.value.name == "no_such_profile"
+
+    def test_invalid_layer_name_raises_when_built(self) -> None:
+        """Reject a layer name that is not a plain name when the profile is built."""
+        with pytest.raises(InvalidNameError) as info:
+            ProfileDef(layers=["../common"])
+        assert (info.value.name, info.value.kind) == ("../common", "layer")
+
+    def test_deep_copy_equals_the_original(self) -> None:
+        """Copy a profile and what it holds whole, as ``pickle`` does."""
+        inner = ProfileDef(layers=["common"], tags={"z": TagDef(template="z")})
+        profile = ProfileDef(
+            layers=[inner],
+            exclude_tags=["b"],
+            markdown_preset=PresetDef(layers=["gfm"]),
+            reopen=False,
+        )
+        assert copy.deepcopy(profile) == profile
+
+    @pytest.mark.parametrize(
+        ("kwargs", "error", "match"),
+        [
+            pytest.param(
+                {"tags": [("b", TagDef(template="x"))]},
+                TypeError,
+                r"^ProfileDef tags must map tag names to TagDef",
+                id="tags-not-a-mapping",
+            ),
+            pytest.param(
+                {"tags": {"b": {"template": "x"}}},
+                TypeError,
+                r"^ProfileDef tag 'b' must be a TagDef",
+                id="tag-not-a-tagdef",
+            ),
+            pytest.param(
+                {"layers": "common"},
+                TypeError,
+                r"^ProfileDef layers must be a list of profile names",
+                id="layers-a-string",
+            ),
+            pytest.param(
+                {"layers": [1]},
+                TypeError,
+                r"^ProfileDef layer must be a profile name or a ProfileDef",
+                id="layer-not-a-name",
+            ),
+            pytest.param(
+                {"layers": [ProfileDef(unknown_tags="strip")]},
+                ValueError,
+                r"^Layer 1 of the ProfileDef sets 'unknown_tags', which only the "
+                r"profile that you select may set$",
+                id="layer-sets-unknown-tags",
+            ),
+            pytest.param(
+                {"exclude_tags": "b"},
+                TypeError,
+                r"^ProfileDef exclude_tags must be a collection of strings",
+                id="exclude-tags-a-string",
+            ),
+            pytest.param(
+                {"markdown_preset": 1},
+                TypeError,
+                r"^ProfileDef markdown_preset must be a preset name or a PresetDef",
+                id="markdown-preset-not-a-preset",
+            ),
+            pytest.param(
+                {"unknown_tags": "drop"},
+                ValueError,
+                r"^Invalid unknown_tags value: 'drop'",
+                id="unknown-tags",
+            ),
+            pytest.param(
+                {"reopen": "no"},
+                TypeError,
+                r"^'reopen' must be a boolean, got str: 'no'$",
+                id="flag-not-a-boolean",
+            ),
+            pytest.param(
+                {"stored_form": "nope"},
+                ValueError,
+                r"^Unknown stored_form 'nope'",
+                id="unknown-stored-form",
+            ),
+        ],
+    )
+    def test_rejected_when_built(
+        self, kwargs: dict[str, Any], error: type[Exception], match: str
+    ) -> None:
+        """Raise where the profile is built, with the message a profile file gets."""
+        with pytest.raises(error, match=match):
+            ProfileDef(**kwargs)
+
+    @pytest.mark.parametrize(
+        ("table", "tag_def"),
+        [
+            pytest.param(
+                "distribute = true\n", TagDef(distribute=True), id="no-template"
+            ),
+            pytest.param('pattern = "a"\n', TagDef(pattern="a"), id="regex-half"),
+            pytest.param(
+                'pattern = "a"\nreplace = "b"\nsub_pattern = "c"\n',
+                TagDef(pattern="a", replace="b", sub_pattern="c"),
+                id="sub-regex-half",
+            ),
+        ],
+    )
+    def test_tag_error_matches_a_profile_file(
+        self, table: str, tag_def: TagDef
+    ) -> None:
+        """Give a tag definition the message that the same table gets in a file."""
+        with pytest.raises(ValueError, match=r"^Tag 'z' ") as from_file:
+            resolve_profile({"tags": {"z": tomllib.loads(table)}}, [])
+        with pytest.raises(ValueError, match=r"^Tag 'z' ") as from_code:
+            ProfileDef(tags={"z": tag_def})
         assert str(from_code.value) == str(from_file.value)
 
 
