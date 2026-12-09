@@ -347,7 +347,7 @@ def _choose_preset(
     if preset is not None:
         return preset
     profile_default = load_profile(profile, profile_dirs).default_preset
-    if profile_default is not None:
+    if isinstance(profile_default, str):
         return profile_default
     return config.get(_KEY_DEFAULT_PRESET, _DEFAULT_PRESET)
 

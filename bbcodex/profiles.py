@@ -103,7 +103,8 @@ class ResolvedProfile:
     :param unknown_tags: How to handle unknown tags: ``passthrough``,
         ``strip``, or ``error``.
     :param default_preset: Preset to use when the caller names none
-        (the profile's ``markdown_preset``), or ``None``.
+        (the profile's ``markdown_preset``): a name, a ``PresetDef``, or
+        ``None``.
     :param html_entities: Whether the profile's text is HTML-escaped once,
         so that ``convert`` decodes its entities (the ``html_entities``
         key).
@@ -117,73 +118,11 @@ class ResolvedProfile:
 
     tags: MappingProxyType[str, TagDef]
     unknown_tags: UnknownTagStrategy
-    default_preset: str | None = None
+    default_preset: str | PresetDef | None = None
     html_entities: bool = False
 
     raw_ends_at_parent: bool = False
     stored_form: str | None = None
-
-
-@dataclass(slots=True)
-class _Flags:
-    """Collect the flags of a profile and its layers, a later file over an earlier one.
-
-    :param values: The value of each flag that a file sets.
-    :param own_reopen: The tags whose definition, in the last file that
-        defines them, sets ``reopen`` itself, so the profile's ``reopen``
-        doesn't change them.
-    :param stored_form: The ``stored_form`` of the last file that sets one.
-    """
-
-    values: dict[str, bool] = field(default_factory=dict)
-    own_reopen: set[str] = field(default_factory=set)
-    stored_form: str | None = None
-
-    def read(self, data: dict[str, Any]) -> None:
-        """Take the flags and the tag definitions of a file, after its layers.
-
-        A ``stored_form`` that is not a string raises ``TypeError``, and one
-        that names no stored form raises ``ValueError``.
-
-        :param data: The parsed TOML content of the file.
-        :raises TypeError: If a flag is not a boolean.
-        """
-        for key in sorted(_PROFILE_FLAGS.keys() & data.keys()):
-            value = data[key]
-            if not isinstance(value, bool):
-                msg = (
-                    f"'{key}' must be a boolean, got {type(value).__name__}: {value!r}"
-                )
-                raise TypeError(msg)
-            self.values[key] = value
-        if _STORED_FORM_KEY in data:
-            self.stored_form = _stored_form_of(data[_STORED_FORM_KEY])
-        for name, config in data.get(_TAGS_SECTION, {}).items():
-            if "reopen" in config:
-                self.own_reopen.add(name)
-            else:
-                self.own_reopen.discard(name)
-
-    def get(self, key: str) -> bool:
-        """Return a flag's value, or its default when no file sets it."""
-        return self.values.get(key, _PROFILE_FLAGS[key])
-
-    def apply(self, tags: dict[str, TagDef]) -> dict[str, TagDef]:
-        """Return the tags, with ``reopen = false`` where the profile says so.
-
-        The profile's ``reopen`` goes on each tag but a regex tag and a tag
-        whose own definition sets ``reopen``.
-
-        :param tags: The resolved tag definitions.
-        :returns: The definitions, changed where the profile's value applies.
-        """
-        reopen = self.get("reopen")
-        return {
-            name: tag
-            if reopen or tag.pattern is not None or name in self.own_reopen
-            else replace(tag, reopen=False)
-            for name, tag in tags.items()
-        }
 
 
 def _stored_form_of(value: object) -> str:
@@ -262,8 +201,12 @@ class PresetDef:
     def __post_init__(self) -> None:
         """Check every field, and store the collections read-only."""
         object.__setattr__(self, "roles", _checked_roles(self.roles))
-        object.__setattr__(self, "layers", _checked_layers(self.layers))
-        syntax = _checked_strings("syntax", self.syntax)
+        object.__setattr__(
+            self,
+            "layers",
+            _checked_layers(_PRESET_DEF, self.layers, PresetDef, "preset"),
+        )
+        syntax = _checked_strings(_PRESET_DEF, "syntax", self.syntax)
         _check_syntax(_PRESET_DEF, syntax)
         object.__setattr__(self, "syntax", syntax)
         if self.hard_break is not None:
@@ -278,22 +221,17 @@ class PresetDef:
     @override
     def __reduce__(self) -> tuple[Callable[..., PresetDef], tuple[object, ...]]:
         """Rebuild from a dict of the roles, as ``pickle`` can't store a proxy."""
-        return _rebuild_preset_def, (
-            dict(self.roles),
-            self.layers,
-            self.syntax,
-            self.hard_break,
-        )
+        return _rebuild, (PresetDef, {**_fields_of(self), "roles": dict(self.roles)})
 
 
-def _rebuild_preset_def(
-    roles: Mapping[str, TagDef],
-    layers: Sequence[str | PresetDef],
-    syntax: Collection[str],
-    hard_break: str | None,
-) -> PresetDef:
-    """Build a ``PresetDef`` from its fields in order, for ``copy`` and ``pickle``."""
-    return PresetDef(roles=roles, layers=layers, syntax=syntax, hard_break=hard_break)
+def _rebuild[T](cls: Callable[..., T], kwargs: dict[str, Any]) -> T:
+    """Build a definition from its fields by name, for ``copy`` and ``pickle``."""
+    return cls(**kwargs)
+
+
+def _fields_of(definition: PresetDef | ProfileDef) -> dict[str, Any]:
+    """Return a definition's fields by name."""
+    return {f.name: getattr(definition, f.name) for f in fields(definition)}
 
 
 _PRESET_DEF = "PresetDef"
@@ -327,51 +265,295 @@ def _set_fields(tag_def: TagDef) -> frozenset[str]:
     )
 
 
-def _checked_layers(layers: object) -> tuple[str | PresetDef, ...]:
-    """Check a ``PresetDef``'s layers, and copy them into a tuple."""
+def _checked_layers[T](
+    owner: str, layers: object, layer_type: type[T], noun: str
+) -> tuple[str | T, ...]:
+    """Check a definition's layers, and copy them into a tuple."""
     if isinstance(layers, str) or not isinstance(layers, Sequence):
         msg = (
-            f"{_PRESET_DEF} layers must be a list of preset names and "
-            f"PresetDef objects, got {type(layers).__name__}: {layers!r}"
+            f"{owner} layers must be a list of {noun} names and {owner} objects, "
+            f"got {type(layers).__name__}: {layers!r}"
         )
         raise TypeError(msg)
-    checked: list[str | PresetDef] = []
+    checked: list[str | T] = []
     for layer in cast("Sequence[object]", layers):
         if isinstance(layer, str):
             if not is_valid_name(layer):
                 raise InvalidNameError(layer, "layer")
             checked.append(layer)
-        elif isinstance(layer, PresetDef):
+        elif isinstance(layer, layer_type):
             checked.append(layer)
         else:
             msg = (
-                f"{_PRESET_DEF} layer must be a preset name or a PresetDef, "
+                f"{owner} layer must be a {noun} name or a {owner}, "
                 f"got {type(layer).__name__}: {layer!r}"
             )
             raise TypeError(msg)
     return tuple(checked)
 
 
-def _checked_strings(key: str, values: object) -> frozenset[str]:
-    """Check that a ``PresetDef`` field holds strings, and copy them to a frozenset."""
+def _checked_strings(owner: str, key: str, values: object) -> frozenset[str]:
+    """Check that a definition's field holds strings, and copy them to a frozenset."""
     if (
         isinstance(values, str)
         or not isinstance(values, Collection)
         or not all(isinstance(v, str) for v in cast("Collection[object]", values))
     ):
         msg = (
-            f"{_PRESET_DEF} {key} must be a collection of strings, "
+            f"{owner} {key} must be a collection of strings, "
             f"got {type(values).__name__}: {values!r}"
         )
         raise TypeError(msg)
     return frozenset(cast("Collection[str]", values))
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class ProfileDef:
+    """A profile built in Python, which ``BBCode`` takes in place of a profile name.
+
+    Each field is the key of the same name in a profile file, and works the
+    same way. [Profiles in Python][profiles-in-python] has an example. The
+    profile is checked when it is built, by the rules of a profile file,
+    where a tag field counts as set when it differs from its default. The
+    names in ``layers`` are looked up when ``BBCode`` is created: in its
+    ``profile_dirs``, then among the built-in profiles, as for a profile
+    file in ``profile_dirs``. A ``ProfileDef`` can be pickled and copied
+    when its tag definitions can.
+
+    :param tags: Tag definitions by tag name, as a profile file's
+        ``[tags.<name>]`` tables. The mapping is stored read-only and takes
+        no part in the hash.
+    :param layers: The profiles this one builds on, in order. Each is the
+        name of a profile, such as ``Profile.PHPBB``, or another
+        ``ProfileDef``, which may not set ``markdown_preset`` or
+        ``unknown_tags``.
+    :param exclude_tags: Tags to remove after the layers and the profile's
+        own tags are merged.
+    :param markdown_preset: The preset to use when the caller names none: a
+        preset name, or a ``PresetDef``. A name is looked up and checked
+        when ``BBCode`` is created, as a profile file's is.
+    :param unknown_tags: What to do with a tag that the profile doesn't
+        define: ``"passthrough"``, ``"strip"`` or ``"error"``. ``None`` is
+        ``"passthrough"``.
+    :param reopen: ``False`` keeps each tag from opening again after a tag
+        around it closes first, but a regex tag and a tag that keeps its own
+        ``reopen``. ``None`` takes the value of the last layer that sets
+        one, else ``True``.
+    :param keep_reopen: The names of the profile's own tags that keep their
+        own ``reopen`` value whatever the profile's ``reopen`` is, as a tag
+        table that sets ``reopen`` does in a profile file. A ``TagDef``
+        can't show that it sets ``reopen=True``, because that is the
+        default.
+    :param html_entities: Whether ``convert`` decodes the HTML entities of
+        the text. ``None`` takes the value of the last layer that sets one,
+        else ``False``.
+    :param raw_ends_at_parent: Whether a raw tag left open inside another
+        tag ends at that tag's closing tag. ``None`` takes the value of the
+        last layer that sets one, else ``False``.
+    :param stored_form: The form in which the platform stores its posts,
+        such as ``"phpbb"``, for ``BBCode(stored=True)``. ``None`` takes the
+        value of the last layer that sets one.
+    :raises TypeError: If a field holds a value of the wrong type.
+    :raises ValueError: If a tag definition has no template or regex field
+        and is not self-closing, or sets half of a regex pair, if a
+        ``ProfileDef`` layer sets ``markdown_preset`` or ``unknown_tags``, if
+        ``keep_reopen`` names a tag that ``tags`` doesn't define, or if
+        ``unknown_tags`` or ``stored_form`` holds an unknown value.
+    :raises InvalidNameError: If a layer name is not a plain name.
+    """
+
+    tags: Mapping[str, TagDef] = field(default_factory=dict, hash=False)
+    layers: Sequence[str | ProfileDef] = ()
+    exclude_tags: Collection[str] = frozenset()
+    markdown_preset: str | PresetDef | None = None
+    unknown_tags: UnknownTagStrategy | None = None
+    reopen: bool | None = None
+    keep_reopen: Collection[str] = frozenset()
+    html_entities: bool | None = None
+    raw_ends_at_parent: bool | None = None
+    stored_form: str | None = None
+
+    def __post_init__(self) -> None:
+        """Check every field, and store the collections read-only."""
+        object.__setattr__(self, "tags", _checked_tags(self.tags))
+        keep_reopen = _checked_strings(_PROFILE_DEF, "keep_reopen", self.keep_reopen)
+        undefined = sorted(keep_reopen - self.tags.keys())
+        if undefined:
+            msg = (
+                f"{_PROFILE_DEF} keep_reopen names {quoted_names(undefined)}, "
+                "which its tags don't define"
+            )
+            raise ValueError(msg)
+        object.__setattr__(self, "keep_reopen", keep_reopen)
+        layers = _checked_layers(_PROFILE_DEF, self.layers, ProfileDef, "profile")
+        for number, layer in enumerate(layers, 1):
+            if isinstance(layer, ProfileDef):
+                _check_profile_layer(number, layer)
+        object.__setattr__(self, "layers", layers)
+        object.__setattr__(
+            self,
+            "exclude_tags",
+            _checked_strings(_PROFILE_DEF, _EXCLUDE_KEY, self.exclude_tags),
+        )
+        if self.markdown_preset is not None and not isinstance(
+            self.markdown_preset, str | PresetDef
+        ):
+            msg = (
+                f"{_PROFILE_DEF} markdown_preset must be a preset name or a "
+                f"PresetDef, got {type(self.markdown_preset).__name__}: "
+                f"{self.markdown_preset!r}"
+            )
+            raise TypeError(msg)
+        if self.unknown_tags is not None:
+            validate_unknown_tags(self.unknown_tags)
+        for key in _PROFILE_FLAGS:
+            value = getattr(self, key)
+            if value is not None:
+                _check_flag(key, value)
+        if self.stored_form is not None:
+            _stored_form_of(self.stored_form)
+
+    @override
+    def __reduce__(self) -> tuple[Callable[..., ProfileDef], tuple[object, ...]]:
+        """Rebuild from a dict of the tags, as ``pickle`` can't store a proxy."""
+        return _rebuild, (ProfileDef, {**_fields_of(self), "tags": dict(self.tags)})
+
+
+_PROFILE_DEF = "ProfileDef"
+_SELECTED_ONLY = ("markdown_preset", "unknown_tags")
+"""The fields that only the profile that the caller selects may set."""
+
+
+def _checked_tags(tags: object) -> MappingProxyType[str, TagDef]:
+    """Check a ``ProfileDef``'s tags as a file's are, and copy them read-only."""
+    if not isinstance(tags, Mapping):
+        msg = (
+            f"{_PROFILE_DEF} tags must map tag names to TagDef, "
+            f"got {type(tags).__name__}: {tags!r}"
+        )
+        raise TypeError(msg)
+    checked: dict[str, TagDef] = {}
+    for name, tag_def in cast("Mapping[object, object]", tags).items():
+        if not isinstance(name, str) or not isinstance(tag_def, TagDef):
+            msg = (
+                f"{_PROFILE_DEF} tag {name!r} must be a TagDef under a string "
+                f"name, got {type(tag_def).__name__}: {tag_def!r}"
+            )
+            raise TypeError(msg)
+        if tag_def.role is not None:
+            _check_role_type(name, tag_def.role)
+        else:
+            _check_tag_fields(
+                name, _set_fields(tag_def), self_closing=tag_def.self_closing
+            )
+        checked[name] = tag_def
+    return MappingProxyType(checked)
+
+
+def _check_profile_layer(number: int, layer: ProfileDef) -> None:
+    """Reject a ``ProfileDef`` layer that sets what only a selected profile may."""
+    selected = [key for key in _SELECTED_ONLY if getattr(layer, key) is not None]
+    if selected:
+        msg = (
+            f"Layer {number} of the {_PROFILE_DEF} sets {quoted_names(selected)}, "
+            "which only the profile that you select may set"
+        )
+        raise ValueError(msg)
+
+
+def _check_flag(key: str, value: object) -> None:
+    """Reject a profile flag that is not a boolean."""
+    if not isinstance(value, bool):
+        msg = f"'{key}' must be a boolean, got {type(value).__name__}: {value!r}"
+        raise TypeError(msg)
+
+
+@dataclass(slots=True)
+class _Merge:
+    """The net effect of a profile and its layers on the profiles merged before it.
+
+    ``tags`` holds, by name, a definition and whether it sets ``reopen``
+    itself, or ``None`` for a tag that ``exclude_tags`` removes. A name
+    keeps the place where it was first merged, as in a dict, except a name
+    in ``readded``, which was removed and then defined again, and so moves
+    to where it was defined again. Merging a ``_Merge`` gives what merging
+    each of its steps in turn gives, so a shared layer is merged once.
+    """
+
+    tags: dict[str, tuple[TagDef, bool] | None] = field(default_factory=dict)
+    readded: set[str] = field(default_factory=set)
+    flags: dict[str, bool] = field(default_factory=dict)
+    stored_form: str | None = None
+
+    def define(self, name: str, tag_def: TagDef, *, own_reopen: bool) -> None:
+        """Define a tag, after any earlier definition of it."""
+        if name in self.tags and self.tags[name] is None:
+            del self.tags[name]
+            self.readded.add(name)
+        self.tags[name] = (tag_def, own_reopen)
+
+    def remove(self, name: str) -> None:
+        """Remove a tag that the profiles merged so far define."""
+        self.tags[name] = None
+
+    def merge(self, layer: _Merge) -> None:
+        """Merge a layer's net effect after what this one holds."""
+        for name, entry in layer.tags.items():
+            if entry is None or name in layer.readded:
+                self.remove(name)
+            if entry is not None:
+                self.define(name, entry[0], own_reopen=entry[1])
+        self.flags.update(layer.flags)
+        if layer.stored_form is not None:
+            self.stored_form = layer.stored_form
+
+    def take(self, profile: ProfileDef) -> None:
+        """Merge a profile's own tags, ``exclude_tags``, flags and stored form."""
+        for name, tag_def in profile.tags.items():
+            self.define(name, tag_def, own_reopen=name in profile.keep_reopen)
+        for name in profile.exclude_tags:
+            self.remove(name)
+        for key in _PROFILE_FLAGS:
+            value = getattr(profile, key)
+            if value is not None:
+                self.flags[key] = value
+        if profile.stored_form is not None:
+            self.stored_form = profile.stored_form
+
+    def resolve(self, profile: ProfileDef) -> ResolvedProfile:
+        """Return the resolved profile, with ``reopen = false`` where it applies.
+
+        The profile's ``reopen`` goes on each tag but a regex tag and a tag
+        whose own definition sets ``reopen``.
+        """
+        reopen = self.flags.get("reopen", _PROFILE_FLAGS["reopen"])
+        tags: dict[str, TagDef] = {}
+        for name, entry in self.tags.items():
+            if entry is not None:
+                tag_def, own_reopen = entry
+                keep = reopen or own_reopen or tag_def.pattern is not None
+                tags[name] = tag_def if keep else replace(tag_def, reopen=False)
+        return ResolvedProfile(
+            tags=MappingProxyType(tags),
+            unknown_tags=(
+                "passthrough" if profile.unknown_tags is None else profile.unknown_tags
+            ),
+            default_preset=profile.markdown_preset,
+            html_entities=self.flags.get(
+                "html_entities", _PROFILE_FLAGS["html_entities"]
+            ),
+            raw_ends_at_parent=self.flags.get(
+                "raw_ends_at_parent", _PROFILE_FLAGS["raw_ends_at_parent"]
+            ),
+            stored_form=self.stored_form,
+        )
+
+
 def load_profile(
-    name: str,
+    name: str | ProfileDef,
     profile_dirs: list[Path],
 ) -> ResolvedProfile:
-    """Load and resolve a profile by name.
+    """Load and resolve a profile by name, or resolve a ``ProfileDef``.
 
     Search ``profile_dirs`` in order, with built-in profiles as the last
     fallback. The first match wins for file location. The layers of a
@@ -381,12 +563,16 @@ def load_profile(
     on it, so a ``common.toml`` in ``profile_dirs`` does not change
     ``xenforo``. A profile name or layer name that is not a plain name
     raises ``InvalidNameError``. A built-in profile is parsed once per
-    process.
+    process. The layers of a ``ProfileDef`` are looked up as those of a
+    profile from ``profile_dirs``.
 
-    :param name: Profile name (without ``.toml`` extension).
+    :param name: Profile name (without ``.toml`` extension), or a
+        ``ProfileDef``.
     :param profile_dirs: Directories to search, in priority order.
     :returns: The fully resolved profile.
     """
+    if isinstance(name, ProfileDef):
+        return _resolve_profile(name, profile_dirs)
     if profile_dirs:
         path = find_profile_file(name, profile_dirs)
         if path.parent != builtin_profiles_path():
@@ -528,47 +714,100 @@ def resolve_profile(
     preset; it contributes no tags. A flag such as ``reopen`` comes from the
     profile itself, or else from the last layer that sets it, and
     ``reopen = false`` goes on each tag whose own definition doesn't set
-    ``reopen``.
+    ``reopen``. A value of the wrong type raises ``TypeError``, and a
+    ``stored_form`` that names no stored form raises ``ValueError``.
 
     :param profile_data: Parsed TOML content of the profile file.
     :param profile_dirs: Directories to search for layers.
     :returns: The fully resolved profile.
-    :raises TypeError: If ``markdown_preset`` or ``stored_form`` is not a
-        string, or a flag is not a boolean. A ``stored_form`` that names no
-        stored form raises ``ValueError``.
     """
-    default_preset = profile_data.get("markdown_preset")
+    return _resolve_profile(_profile_from_toml(profile_data, None), profile_dirs)
+
+
+def _resolve_profile(profile: ProfileDef, profile_dirs: list[Path]) -> ResolvedProfile:
+    """Merge a profile's layers and its own fields into a ``ResolvedProfile``."""
+    merge = _merge_profile(profile, profile_dirs, builtin_profiles_path(), (), {})
+    return merge.resolve(profile)
+
+
+def _merge_profile(
+    profile: ProfileDef,
+    search_dirs: list[Path],
+    builtin_dir: Path,
+    chain: tuple[Path, ...],
+    done: dict[object, _Merge],
+) -> _Merge:
+    """Merge the layers, a later one over an earlier one, then the own fields.
+
+    ``chain`` holds the layer files already in the chain, to detect a cycle
+    (files, not names: a user's ``common.toml`` and the built-in one are two
+    layers). ``done`` holds the layers merged so far in this resolution, by
+    file or by ``ProfileDef``. The layers of a built-in layer are looked up
+    among the built-ins only.
+    """
+    merge = _Merge()
+    for layer in profile.layers:
+        if isinstance(layer, ProfileDef):
+            key: object = id(layer)
+            if key not in done:
+                done[key] = _merge_profile(layer, search_dirs, builtin_dir, chain, done)
+        else:
+            path = _find_toml_file(layer, search_dirs, builtin_dir, "layer")
+            if path in chain:
+                raise CircularLayerError(layer, tuple(p.stem for p in chain))
+            key = path
+            if key not in done:
+                builtin = path.parent == builtin_dir
+                layer_def = (
+                    _read_builtin_profile(path, layer)
+                    if builtin
+                    else _profile_from_toml(read_toml(path), layer)
+                )
+                done[key] = _merge_profile(
+                    layer_def,
+                    [] if builtin else search_dirs,
+                    builtin_dir,
+                    (*chain, path),
+                    done,
+                )
+        merge.merge(done[key])
+    merge.take(profile)
+    return merge
+
+
+def _profile_from_toml(data: dict[str, Any], layer_name: str | None) -> ProfileDef:
+    """Parse a profile file, or a layer named ``layer_name``, with its messages."""
+    if layer_name is not None:
+        _validate_layer_keys(layer_name, data, _TAGS_SECTION)
+    default_preset = data.get("markdown_preset")
     if default_preset is not None and not isinstance(default_preset, str):
         msg = (
             "'markdown_preset' must be a string, "
             f"got {type(default_preset).__name__}: {default_preset!r}"
         )
         raise TypeError(msg)
-
-    flags = _Flags()
-
-    tags = _resolve_layers(
-        profile_data, profile_dirs, builtin_profiles_path(), (), flags
+    return ProfileDef(
+        tags=_parse_section(data, _TAGS_SECTION),
+        layers=_validate_string_list(data, "layers"),
+        exclude_tags=_validate_string_list(data, _EXCLUDE_KEY),
+        markdown_preset=default_preset,
+        unknown_tags=data.get("unknown_tags"),
+        reopen=data.get("reopen"),
+        keep_reopen=[
+            name
+            for name, config in data.get(_TAGS_SECTION, {}).items()
+            if "reopen" in config
+        ],
+        html_entities=data.get("html_entities"),
+        raw_ends_at_parent=data.get("raw_ends_at_parent"),
+        stored_form=data.get(_STORED_FORM_KEY),
     )
-    tags.update(_parse_section(profile_data, _TAGS_SECTION))
-    flags.read(profile_data)
-    tags = flags.apply(tags)
 
-    exclude = _validate_string_list(profile_data, _EXCLUDE_KEY)
-    for tag_name in exclude:
-        tags.pop(tag_name, None)
 
-    unknown_tags = validate_unknown_tags(
-        profile_data.get("unknown_tags", "passthrough")
-    )
-    return ResolvedProfile(
-        tags=MappingProxyType(tags),
-        unknown_tags=unknown_tags,
-        default_preset=default_preset,
-        html_entities=flags.get("html_entities"),
-        raw_ends_at_parent=flags.get("raw_ends_at_parent"),
-        stored_form=flags.stored_form,
-    )
+@functools.cache
+def _read_builtin_profile(path: Path, layer_name: str | None) -> ProfileDef:
+    """Parse a built-in profile file once. A failure is not cached."""
+    return _profile_from_toml(read_toml(path), layer_name)
 
 
 @functools.cache
@@ -579,7 +818,7 @@ def _load_builtin_profile(directory: Path, name: str) -> ResolvedProfile:
     cached.
     """
     path = _find_toml_file(name, [], directory, "profile")
-    return resolve_profile(read_toml(path), [])
+    return _resolve_profile(_read_builtin_profile(path, None), [])
 
 
 @functools.cache
@@ -654,57 +893,6 @@ def _find_toml_file(
     raise ProfileNotFoundError(name)
 
 
-def _resolve_layers(
-    profile_data: dict[str, Any],
-    search_dirs: list[Path],
-    builtin_fallback: Path,
-    path: tuple[Path, ...],
-    flags: _Flags,
-    accumulated: dict[str, TagDef] | None = None,
-) -> dict[str, TagDef]:
-    """Merge the definitions of the layers, a later layer over an earlier one.
-
-    ``accumulated`` holds the definitions merged so far and is changed in
-    place, and returned. A layer of a layer merges into it too, so an
-    ``exclude_tags`` there removes what an earlier layer of the profile
-    defined, as it does at the top.
-
-    ``path`` holds the layer files already in the chain, to detect a cycle
-    (files, not names: a user's ``common.toml`` and the built-in one are two
-    layers), and ``flags`` reads each layer, in place. The layers of a
-    built-in layer are looked up among the built-ins only.
-    """
-    layers = _validate_string_list(profile_data, "layers")
-    if accumulated is None:
-        accumulated = {}
-
-    for layer_name in layers:
-        layer_path = _find_toml_file(layer_name, search_dirs, builtin_fallback, "layer")
-        if layer_path in path:
-            raise CircularLayerError(layer_name, tuple(p.stem for p in path))
-
-        layer_data = read_toml(layer_path)
-
-        _validate_layer_keys(layer_name, layer_data, _TAGS_SECTION)
-
-        new_path = (*path, layer_path)
-        _resolve_layers(
-            layer_data,
-            [] if layer_path.parent == builtin_fallback else search_dirs,
-            builtin_fallback,
-            new_path,
-            flags,
-            accumulated,
-        )
-
-        accumulated.update(_parse_section(layer_data, _TAGS_SECTION))
-        for tag_name in _validate_string_list(layer_data, _EXCLUDE_KEY):
-            accumulated.pop(tag_name, None)
-        flags.read(layer_data)
-
-    return accumulated
-
-
 def _validate_layer_keys(
     layer_name: str, layer_data: dict[str, Any], section: str
 ) -> None:
@@ -775,20 +963,12 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
         )
         raise ValueError(msg)
 
-    has_template = bool(config.keys() & TEMPLATE_FIELDS)
-    has_regex = bool(config.keys() & REGEX_FIELDS)
-
-    if has_regex and not has_template:
-        for first, second in _REGEX_PAIRS:
-            if (first in config) != (second in config):
-                missing = second if first in config else first
-                msg = f"{label} '{name}' has regex mode but is missing '{missing}'"
-                raise ValueError(msg)
-
-    if not has_template and not has_regex and not config.get("self_closing", False):
-        msg = f"{label} '{name}' has no template or regex fields"
-        raise ValueError(msg)
-
+    _check_tag_fields(
+        name,
+        config.keys(),
+        self_closing=bool(config.get("self_closing", False)),
+        label=label,
+    )
     config = _with_parsed_variants(name, config, label)
     try:
         return TagDef(**config)
@@ -796,6 +976,30 @@ def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> 
     except (ValueError, TypeError) as exc:
         msg = f"{label} '{name}': {exc}"
         raise type(exc)(msg) from exc
+
+
+def _check_tag_fields(
+    name: str, set_fields: AbstractSet[str], *, self_closing: bool, label: str = "Tag"
+) -> None:
+    """Give a ``[tags.x]`` table and a ``ProfileDef`` tag the same mode checks."""
+    has_template = bool(set_fields & set(TEMPLATE_FIELDS))
+    has_regex = bool(set_fields & set(REGEX_FIELDS))
+    if has_regex and not has_template:
+        for first, second in _REGEX_PAIRS:
+            if (first in set_fields) != (second in set_fields):
+                missing = second if first in set_fields else first
+                msg = f"{label} '{name}' has regex mode but is missing '{missing}'"
+                raise ValueError(msg)
+    if not has_template and not has_regex and not self_closing:
+        msg = f"{label} '{name}' has no template or regex fields"
+        raise ValueError(msg)
+
+
+def _check_role_type(name: str, role: object) -> None:
+    """Reject a tag's ``role`` that is not a string."""
+    if not isinstance(role, str):
+        msg = f"Tag '{name}': 'role' must be a string, got {type(role).__name__}"
+        raise TypeError(msg)
 
 
 def _with_parsed_variants(
@@ -846,9 +1050,7 @@ def _parse_variant(name: str, value: str, config: dict[str, Any], label: str) ->
 def _parse_role_tag(name: str, config: dict[str, Any]) -> TagDef:
     """Convert a ``[tags.x]`` table that has ``role`` to a ``TagDef``."""
     role = config["role"]
-    if not isinstance(role, str):
-        msg = f"Tag '{name}': 'role' must be a string, got {type(role).__name__}"
-        raise TypeError(msg)
+    _check_role_type(name, role)
     extra = sorted(config.keys() - ROLE_COMPATIBLE_FIELDS)
     if extra:
         msg = (

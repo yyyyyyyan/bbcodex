@@ -5,6 +5,7 @@
       members:
         - BBCode
         - Profile
+        - ProfileDef
         - Preset
         - PresetDef
         - TagDef

@@ -50,7 +50,7 @@ Text goes through one module per stage: `bbcodex/parser.py` builds the tree, `bb
 | `bbcodex/emit.py` | `emit_bbcode`, which writes a tree back as BBCode for `fix` |
 | `bbcodex/escape.py` | Escaping plain text: `mark_text`, `escape_marked_line` and the flavor rules behind `SYNTAX_EXTENSIONS`. Also `encode` and the encoders it picks for a placeholder value, and `is_unsafe_url` |
 | `bbcodex/validator.py` | `validate`, `fix` and `ValidationIssue` |
-| `bbcodex/profiles.py` | `load_profile`, `load_preset` and `resolve_profile`: TOML loading and layer resolution, with cycle detection. Also `Profile` and `Preset`, the names of the built-in profiles and presets, and `PresetDef`, a preset built in Python, which a preset file is parsed into |
+| `bbcodex/profiles.py` | `load_profile`, `load_preset` and `resolve_profile`: TOML loading and layer resolution, with cycle detection. Also `Profile` and `Preset`, the names of the built-in profiles and presets, and `PresetDef` and `ProfileDef`, a preset and a profile built in Python, which a preset or profile file is parsed into |
 | `bbcodex/stored.py` | `STORED_FORMS` and the decoders that turn the form in which a platform stores its posts back into the BBCode as typed, such as `decode_phpbb`. `BBCode(stored=True)` runs one before anything else. |
 | `bbcodex/exceptions.py` | `BBCodexError` and its subclasses |
 | `bbcodex/cli.py` | The Typer app. It is the only module that reads the environment, the configuration file or user directories. |
