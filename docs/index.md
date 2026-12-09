@@ -1,3 +1,7 @@
+---
+template: home.html
+---
+
 # bbcodex
 
 --8<-- "README.md:intro"
