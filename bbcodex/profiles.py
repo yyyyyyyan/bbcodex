@@ -460,9 +460,12 @@ def checked_tags(tags: object, field: str) -> MappingProxyType[str, TagDef]:
     check_tag_mapping(tags, field)
     checked: dict[str, TagDef] = {}
     for name, tag_def in cast("Mapping[object, object]", tags).items():
-        if not isinstance(name, str) or not isinstance(tag_def, TagDef):
+        if not isinstance(name, str):
+            msg = f"{field} key {name!r} must be a string, got {type(name).__name__}"
+            raise TypeError(msg)
+        if not isinstance(tag_def, TagDef):
             msg = (
-                f"{field}[{name!r}] must be a TagDef under a string name, "
+                f"{field}[{name!r}] must be a TagDef, "
                 f"got {type(tag_def).__name__}: {tag_def!r}"
             )
             raise TypeError(msg)
