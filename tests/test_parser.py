@@ -49,38 +49,50 @@ class TestTokenizer:
             ),
             pytest.param(
                 '[img width="100"]',
-                [Token(TokenKind.OPEN, "img", 'width="100"', 0)],
+                [Token(TokenKind.OPEN, "img", 'width="100"', 0, spaced=True)],
                 id="space-attribute",
             ),
             pytest.param(
                 '[img width="100" height="50"]',
-                [Token(TokenKind.OPEN, "img", 'width="100" height="50"', 0)],
+                [
+                    Token(
+                        TokenKind.OPEN, "img", 'width="100" height="50"', 0, spaced=True
+                    )
+                ],
                 id="space-attributes-stay-one-string",
             ),
             pytest.param(
                 '[ATTACH type="full" alt="desc"]',
-                [Token(TokenKind.OPEN, "attach", 'type="full" alt="desc"', 0)],
+                [
+                    Token(
+                        TokenKind.OPEN,
+                        "attach",
+                        'type="full" alt="desc"',
+                        0,
+                        spaced=True,
+                    )
+                ],
                 id="xenforo-attach",
             ),
             pytest.param(
                 '[IMG size="192x192"]',
-                [Token(TokenKind.OPEN, "img", 'size="192x192"', 0)],
+                [Token(TokenKind.OPEN, "img", 'size="192x192"', 0, spaced=True)],
                 id="xenforo-image-size",
             ),
             pytest.param(
                 '[img alt="line1\nline2"]',
-                [Token(TokenKind.OPEN, "img", 'alt="line1\nline2"', 0)],
+                [Token(TokenKind.OPEN, "img", 'alt="line1\nline2"', 0, spaced=True)],
                 id="newline-in-quoted-value",
             ),
             pytest.param(
                 '[style size="10px"]',
-                [Token(TokenKind.OPEN, "style", 'size="10px"', 0)],
+                [Token(TokenKind.OPEN, "style", 'size="10px"', 0, spaced=True)],
                 id="bbcode-org-style",
             ),
             pytest.param(
                 '[img width="100"]https://example.com/img.jpg[/img]',
                 [
-                    Token(TokenKind.OPEN, "img", 'width="100"', 0),
+                    Token(TokenKind.OPEN, "img", 'width="100"', 0, spaced=True),
                     Token(TokenKind.TEXT, "https://example.com/img.jpg", None, 17),
                     Token(TokenKind.CLOSE, "img", None, 44),
                 ],
@@ -119,7 +131,7 @@ class TestTokenizer:
             ),
             pytest.param(
                 "[img x alt=y]",
-                [Token(TokenKind.OPEN, "img", "x alt=y", 0)],
+                [Token(TokenKind.OPEN, "img", "x alt=y", 0, spaced=True)],
                 id="positional-value-with-a-named-pair",
             ),
             pytest.param(
@@ -134,14 +146,14 @@ class TestTokenizer:
             ),
             pytest.param(
                 '[img "a b" alt=y]',
-                [Token(TokenKind.OPEN, "img", '"a b" alt=y', 0)],
+                [Token(TokenKind.OPEN, "img", '"a b" alt=y', 0, spaced=True)],
                 id="quoted-positional-value-with-a-named-pair",
             ),
             pytest.param(
                 '[x "a [b c=d] e"]',
                 [
                     Token(TokenKind.TEXT, '[x "a ', None, 0),
-                    Token(TokenKind.OPEN, "b", "c=d", 6),
+                    Token(TokenKind.OPEN, "b", "c=d", 6, spaced=True),
                     Token(TokenKind.TEXT, ' e"]', None, 13),
                 ],
                 id="tag-inside-a-rejected-quoted-value",
@@ -425,6 +437,7 @@ class TestParseTags:
                         'width="100"',
                         (TextNode("https://example.com", 17),),
                         position=0,
+                        spaced=True,
                     ),
                 ),
                 id="space-attribute",
@@ -437,6 +450,7 @@ class TestParseTags:
                         'width="100" height="50"',
                         (TextNode("url", 29),),
                         position=0,
+                        spaced=True,
                     ),
                 ),
                 id="space-attributes-stay-one-string",
@@ -454,6 +468,7 @@ class TestParseTags:
                             ),
                         ),
                         position=0,
+                        spaced=True,
                     ),
                 ),
                 id="bbcode-org-image",
@@ -462,14 +477,26 @@ class TestParseTags:
                 '[img alt="line1\nline2"]url[/img]',
                 (
                     TagNode(
-                        "img", 'alt="line1\nline2"', (TextNode("url", 23),), position=0
+                        "img",
+                        'alt="line1\nline2"',
+                        (TextNode("url", 23),),
+                        position=0,
+                        spaced=True,
                     ),
                 ),
                 id="newline-in-quoted-attribute",
             ),
             pytest.param(
                 '[ATTACH type="full"]123[/ATTACH]',
-                (TagNode("attach", 'type="full"', (TextNode("123", 20),), position=0),),
+                (
+                    TagNode(
+                        "attach",
+                        'type="full"',
+                        (TextNode("123", 20),),
+                        position=0,
+                        spaced=True,
+                    ),
+                ),
                 id="space-attribute-name-in-any-case",
             ),
             pytest.param(

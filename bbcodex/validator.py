@@ -113,11 +113,8 @@ def fix(
     Unclosed tags past the nesting cap are closed too, so fixing the
     output again changes nothing.
 
-    .. note::
-
-        The emitter canonicalizes attribute syntax to ``=`` form, so
-        space-separated attributes (e.g. ``[img width="100"]``) will be
-        rewritten as ``[img=width="100"]``.
+    A tag's attribute is written back with the separator the text used, so
+    ``[img width="100"]`` stays as it is and ``[img=x]`` stays ``[img=x]``.
 
     :param text: The BBCode source text.
     :param self_closing_tags: Tag names that are self-closing.
