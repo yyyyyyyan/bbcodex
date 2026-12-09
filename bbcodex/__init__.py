@@ -250,9 +250,11 @@ def _bind_roles(
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
     ``line_item``, ``reopen``, ``attr_pattern`` and ``attr_as_text``, and is
-    self-closing if either the tag or the role is. A role tag that has a
-    ``pattern`` is a regex tag that writes what the role writes, with the
-    first group of the match as its text.
+    self-closing if either the tag or the role is. A tag that names a
+    ``variant`` gets that variant of the role, or the role's own definition
+    if the preset has no such variant, and never another variant. A role tag
+    that has a ``pattern`` is a regex tag that writes what the role writes,
+    with the first group of the match as its text.
 
     :param tags: Tag definitions, some of which may name a ``role``.
     :param roles: Role definitions of the active preset.
@@ -273,6 +275,12 @@ def _bind_roles(
                 f"which {preset} does not define"
             )
             raise ValueError(msg)
+        if tag_def.variant is not None:
+            role_def = dataclasses.replace(
+                (role_def.variants or {}).get(tag_def.variant, role_def),
+                self_closing=role_def.self_closing,
+                variants=None,
+            )
         if tag_def.pattern is not None:
             bound[name] = TagDef(
                 pattern=tag_def.pattern,

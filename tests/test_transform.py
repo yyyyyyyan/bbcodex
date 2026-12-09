@@ -1179,27 +1179,9 @@ class TestBuiltinRegexTags:
             large=10_000,
         )
 
-    def test_nested_heading_matches_innermost(self) -> None:
-        """Match a heading that holds an opener of its own level at the inner one."""
-        tags = dict(load_profile("xenforo", []).tags)
-        result = apply_regex_tags("[heading=1]a[heading=1]b[/heading]", tags)
-        assert result == "[heading=1]a# b"
-
     @pytest.mark.parametrize(
         ("profile", "source", "expected"),
         [
-            pytest.param(
-                "xenforo",
-                "[heading=1]a[heading=2]b[/heading][/heading]",
-                "# a## b",
-                id="heading-in-heading",
-            ),
-            pytest.param(
-                "gazelle",
-                "[headline=1]a[headline=2]b[/headline]x[/headline]",
-                "# a## b\nx\n",
-                id="headline-in-headline",
-            ),
             pytest.param("gazelle", "[[a[b]]", "a[b", id="wiki-link-with-bracket"),
             pytest.param("gazelle", "[[a [[b]]", "[[a b", id="wiki-link-innermost"),
         ],
@@ -2424,6 +2406,86 @@ class TestTagDefRoleField:
             make()
 
 
+class TestTagDefVariantField:
+    """Test the ``variant`` field, which picks a variant of a tag's role."""
+
+    def test_variant_with_role_allowed(self) -> None:
+        """Keep the variant of a role-mode definition."""
+        assert TagDef(role="heading", variant="2").variant == "2"
+
+    def test_variant_without_role_raises(self) -> None:
+        """Reject a variant on a template, which has no role to pick it from."""
+        with pytest.raises(ValueError, match="sets variant '2' without role"):
+            TagDef(template="## {content}", variant="2")
+
+    def test_variant_that_is_not_a_string_raises(self) -> None:
+        """Reject a level written as a number."""
+        with pytest.raises(TypeError, match="variant must be a string, not int"):
+            TagDef(role="heading", variant=cast("Any", 2))
+
+
+class TestHeadingTemplateIsABlock:
+    """Give a template that writes a heading a line of its own."""
+
+    _TAGS = MappingProxyType(
+        {
+            "h": TagDef(template="## {content}"),
+            "level": TagDef(
+                template="**{content}**",
+                variants={"2": TagDef(template="## {content}")},
+            ),
+            "b": TagDef(template="**{content}**"),
+            "bold": TagDef(template="**{content}**", distribute=True),
+            "table": TagDef(template="<table>\n{content}</table>", pipe_table="table"),
+            "tr": TagDef(template="<tr>\n{content}</tr>\n", pipe_table="row"),
+            "td": TagDef(template="<td>\n\n{content}\n\n</td>", pipe_table="cell"),
+        }
+    )
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[h]T[/h]", "## T", id="alone"),
+            pytest.param("a [h]T[/h] b", "a\n\n## T\n\nb", id="between-text"),
+            pytest.param("[h]T[/h]b", "## T\n\nb", id="text-after"),
+            pytest.param("[b][h]T[/h][/b]", "**## T**", id="inside-bold"),
+            pytest.param("[h]#1[/h]", "## #1", id="hash-in-content"),
+            pytest.param("#[h]T[/h]", "\\#\n\n## T", id="hash-before"),
+            pytest.param("a [level=9]T[/level] b", "a **T** b", id="bold-fallback"),
+            pytest.param(
+                "[bold]x\n[h]T[/h]\ny[/bold]",
+                "**x**\n\n## T\n\n**y**",
+                id="line-of-distributed-bold",
+            ),
+            pytest.param(
+                "[bold]x\n[level=2]T[/level]\ny[/bold]",
+                "**x**\n\n## T\n\n**y**",
+                id="variant-in-distributed-bold",
+            ),
+        ],
+    )
+    def test_heading_breaks_out_of_its_line(self, source: str, expected: str) -> None:
+        """Start a paragraph for the heading, and another for the text after it."""
+        assert BBCode(extra_tags=dict(self._TAGS)).convert(source) == expected
+
+    @pytest.mark.parametrize(
+        "cell", ["[h]T[/h]", "[level=2]T[/level]"], ids=["template", "variant"]
+    )
+    def test_table_that_holds_a_heading_is_html(self, cell: str) -> None:
+        """Write HTML, since a pipe table's cell can't hold a heading."""
+        result = BBCode(extra_tags=dict(self._TAGS)).convert(
+            f"[table][tr][td]{cell}[/td][/tr][/table]"
+        )
+        assert result == "<table>\n\n<tr>\n\n<td>\n\n## T\n\n</td></tr>\n\n</table>"
+
+    def test_variant_that_is_no_heading_keeps_a_pipe_table(self) -> None:
+        """Read the variant that the attribute picks, not the others."""
+        result = BBCode(extra_tags=dict(self._TAGS)).convert(
+            "[table][tr][td][level=9]T[/level][/td][/tr][/table]"
+        )
+        assert result == "| **T** |\n| --- |"
+
+
 class TestTagDefPipeTable:
     """Test the ``pipe_table`` field on ``TagDef``."""
 
@@ -2465,10 +2527,10 @@ class TestTagDefItemFields:
         tag_def = TagDef(role="list_item", item_of="list", line_item=True)
         assert (tag_def.item_of, tag_def.line_item) == ("list", True)
 
-    def test_reopen_comes_after_the_positional_fields(self) -> None:
+    def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-3:] == ["attr_pattern", "reopen", "attr_as_text"]
+        assert names[-4:] == ["attr_pattern", "reopen", "variant", "attr_as_text"]
 
     def test_reopen_allowed_with_role(self) -> None:
         """Allow ``reopen``, which sets how a tag parses, on a role."""

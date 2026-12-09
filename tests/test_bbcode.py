@@ -40,6 +40,7 @@ from tests.conftest import (
     ALL_PROFILES,
     assert_cost_independent_of_depth,
     assert_scales_linearly,
+    REGEX_HEADINGS,
     SITE_PROFILE,
 )
 
@@ -2107,6 +2108,14 @@ class TestRoles:
         with pytest.raises(ValueError, match=r"remove \['template'\] or remove 'role'"):
             BBCode(profile="both", profile_dirs=[tmp_path])
 
+    def test_variant_without_role_in_profile_raises(self, tmp_path: Path) -> None:
+        """Reject a profile tag that sets ``variant`` with a template."""
+        (tmp_path / "h.toml").write_text(
+            '[tags.h2]\ntemplate = "## {content}"\nvariant = "2"\n', encoding="utf-8"
+        )
+        with pytest.raises(ValueError, match=r"Tag 'h2': .*variant '2' without role"):
+            BBCode(profile="h", profile_dirs=[tmp_path])
+
     def test_with_tags_binds_to_instance_preset(self) -> None:
         """Bind a role tag added by ``with_tags()`` to the instance's preset."""
         bb = BBCode(preset="reddit").with_tags(ispoiler=TagDef(role="spoiler"))
@@ -2132,6 +2141,28 @@ class TestRoles:
         """Reject an undefined role passed to ``with_tags()``."""
         with pytest.raises(ValueError, match="which preset 'reddit' does not define"):
             BBCode(preset="reddit").with_tags(x=TagDef(role="blink"))
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[h3]T[/h3]", "### T", id="variant"),
+            pytest.param("[h3=1]T[/h3]", "### T", id="attribute-ignored"),
+        ],
+    )
+    def test_variant_picks_the_role_variant(self, source: str, expected: str) -> None:
+        """Render the tag with its variant of the role, whatever its attribute."""
+        bb = BBCode().with_tags(h3=TagDef(role="heading", variant="3"))
+        assert bb.convert(source) == expected
+
+    def test_variant_the_preset_lacks_renders_the_role(self) -> None:
+        """Fall back to the role's own definition, not to another variant."""
+        bb = BBCode().with_tags(h9=TagDef(role="heading", variant="9"))
+        assert bb.convert("[h9=1]T[/h9]") == "**T**"
+
+    def test_variant_of_a_role_without_variants_renders_the_role(self) -> None:
+        """Render a role that has no variants, as a custom preset's may not."""
+        bb = BBCode().with_tags(strong=TagDef(role="bold", variant="1"))
+        assert bb.convert("[strong]x[/strong]") == "**x**"
 
     def test_bound_tag_keeps_raw_flag(self) -> None:
         """Keep the tag's ``raw`` flag when binding."""
@@ -2973,16 +3004,19 @@ class TestRegexTagsInValidateAndFix:
         self, site_profiles: Path, profile: str, source: str, fixed: str
     ) -> None:
         """Return BBCode with the regex markup as written."""
-        assert (
-            BBCode(profile=profile, profile_dirs=[site_profiles]).fix(source) == fixed
+        bb = BBCode(
+            profile=profile, profile_dirs=[site_profiles], extra_tags=REGEX_HEADINGS
         )
+        assert bb.fix(source) == fixed
 
     @pytest.mark.parametrize(("profile", "source", "fixed"), _FIX_CASES)
     def test_fixed_text_converts_as_the_source(
         self, site_profiles: Path, profile: str, source: str, fixed: str
     ) -> None:
         """Render the fixed text as the source."""
-        bb = BBCode(profile=profile, profile_dirs=[site_profiles])
+        bb = BBCode(
+            profile=profile, profile_dirs=[site_profiles], extra_tags=REGEX_HEADINGS
+        )
         assert bb.convert(fixed) == bb.convert(source)
 
     def test_a_text_that_holds_every_filler_is_an_error(self) -> None:

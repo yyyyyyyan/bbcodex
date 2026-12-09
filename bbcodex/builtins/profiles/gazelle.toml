@@ -26,21 +26,8 @@ replace = "### {1}\n"
 pattern = '====(?<!=====)([^=\n]+)={4}(?!=)\n?'
 replace = "#### {1}\n"
 
-[tags.headline_1]
-pattern = '\[headline=1\]((?:(?!\[headline=1\]).)*?)\[/headline\]\n?'
-replace = "# {1}\n"
-
-[tags.headline_2]
-pattern = '\[headline=2\]((?:(?!\[headline=2\]).)*?)\[/headline\]\n?'
-replace = "## {1}\n"
-
-[tags.headline_3]
-pattern = '\[headline=3\]((?:(?!\[headline=3\]).)*?)\[/headline\]\n?'
-replace = "### {1}\n"
-
-[tags.headline_4]
-pattern = '\[headline=4\]((?:(?!\[headline=4\]).)*?)\[/headline\]\n?'
-replace = "#### {1}\n"
+[tags.headline]
+role = "heading"
 
 # Gazelle packs the author and the post into one attribute, as in
 # [quote=bob|123]. The role shows the author alone.

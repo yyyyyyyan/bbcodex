@@ -1048,7 +1048,7 @@ class TestParseTagDef:
                 "'skip_blank', "
                 "'sub_pattern', 'sub_replace', 'template', 'template_block', "
                 "'template_inline', 'template_item', 'template_no_attr', "
-                "'template_with_attr', 'variants'",
+                "'template_with_attr', 'variant', 'variants'",
             ),
             (
                 _parse_role_def,
@@ -1462,6 +1462,7 @@ class TestPresetRoles:
                 )
                 for field, body in [
                     ("role", 'role = "bold"\ntemplate = "x"\n'),
+                    ("variant", 'template = "x"\nvariant = "1"\n'),
                     ("raw", 'template = "x"\nraw = true\n'),
                     ("regex", 'pattern = "a"\nreplace = "b"\n'),
                 ]
@@ -2023,6 +2024,7 @@ _ROLE_VOCABULARY = frozenset(
         "list",
         "list_ordered",
         "list_item",
+        "heading",
     }
 )
 _STANDARD_TAGS = frozenset(
