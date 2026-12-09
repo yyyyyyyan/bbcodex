@@ -1915,11 +1915,42 @@ def _holds_blocks(tag_def: TagDef) -> bool:
 
 
 def _definition(tags: dict[str, TagDef], node: TagNode) -> TagDef | None:
-    """Return a tag's definition, or its variant for the tag's attribute."""
+    """Return a tag's definition, or its variant for the tag's attribute.
+
+    The key is the attribute's first value, as ``{attr.0}`` writes it,
+    without its quotes and edge whitespace. When the attribute holds only
+    named pairs, it is the whole attribute, without the quotes that wrap it,
+    as ``attr_pattern`` reads it. ``pick_variant`` matches the key.
+    """
     tag_def = tags.get(node.name)
     if tag_def is None or tag_def.variants is None or node.attr is None:
         return tag_def
-    return tag_def.variants.get(node.attr.strip(), tag_def)
+    key = parse_attrs(node.attr).get(_POSITIONAL_KEY)
+    if key is None:
+        key = _unquote_attr(node.attr)
+    return pick_variant(tag_def, key.strip())
+
+
+def pick_variant(tag_def: TagDef, key: str) -> TagDef:
+    """Return the variant of a definition for a key, or the definition itself.
+
+    A key that matches exactly wins, so ``a`` and ``A`` can be two variants.
+    Otherwise the one key that differs from it only in case matches, as tag
+    names do. With none, or with several, the definition itself applies.
+
+    :param tag_def: The definition, whose ``variants`` may hold the key.
+    :param key: The key to look up, such as ``"1"`` for ``[list=1]``.
+    :returns: The variant, or ``tag_def``.
+    """
+    variants = tag_def.variants
+    if variants is None:
+        return tag_def
+    variant = variants.get(key)
+    if variant is not None:
+        return variant
+    lowered = key.lower()
+    matches = [v for name, v in variants.items() if name.lower() == lowered]
+    return matches[0] if len(matches) == 1 else tag_def
 
 
 def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Frame:
