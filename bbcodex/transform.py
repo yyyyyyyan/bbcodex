@@ -93,15 +93,16 @@ _RULE_RE = re.compile(r"[-*_]{3,}$")
 _EDGE = f"[{EDGE_WHITESPACE}]"
 _STRUCTURE = (
     rf"{_EDGE}*(?:[>\d]|[-+*](?:{_EDGE}|(?=\n|\Z))|[-*_]+{_EDGE}*(?=\n|\Z)"
-    r"|</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[!)"
+    r"|#{1,6} |</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[!)"
 )
 _FIRST_STRUCTURE_RE = re.compile(_STRUCTURE)
 _NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
 _BLOCK_TEMPLATE_RE = re.compile(
-    r"(?:[`~]{3,}|[-*_]{3,}$|</?(?:table|details)\b)", re.IGNORECASE
+    r"(?:[`~]{3,}|[-*_]{3,}$|#{1,6}[ ]|</?(?:table|details)\b)", re.IGNORECASE
 )
 _BLOCK_ONLY_RE = re.compile(
-    r"(?:</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[![A-Za-z]+\]|[-*_]{3,}$)"
+    r"(?:</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[![A-Za-z]+\]|[-*_]{3,}$"
+    r"|#{1,6}[ ])"
 )
 _NON_MARKER_RE = re.compile(r"[^>+*\-0-9.) \t]")
 _MARKER_SCAN_LIMIT = 256
@@ -246,10 +247,14 @@ class TagDef:
         ``[quote=bob|123]``.
     :param reopen: Whether to open the tag again after a tag around it
         closes first. ``False`` suits a link.
+    :param variant: The variant of the ``role`` that renders the tag, whatever
+        its attribute, such as ``"1"`` for ``[h1]`` with the ``heading``
+        role. A preset that has no such variant renders the role's own
+        definition.
     :raises ValueError: If the fields mix two modes, or break a rule for
         templates, items, variants or ``attr_pattern``.
-    :raises TypeError: If ``item_of``, ``line_item``, ``reopen`` or
-        ``attr_pattern`` has the wrong type.
+    :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
+        ``attr_pattern`` or ``variant`` has the wrong type.
     """
 
     template: str | None = None
@@ -278,6 +283,7 @@ class TagDef:
 
     attr_pattern: str | None = None
     reopen: bool = True
+    variant: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -299,13 +305,15 @@ class TagDef:
             set on a raw, self-closing or regex tag, if ``line_item`` is set
             without ``item_of``, if ``template_item`` has no ``{content}``
             or the tag has no template of its own beside it, if a variant
-            sets a field that is not a rendering field, or if
-            ``attr_pattern`` is not a regular expression with a group, or is
-            set on a regex tag or on a tag that never uses ``{attr}``.
-            ``_check_item`` raises ``TypeError`` for an item field of the
-            wrong type.
+            sets a field that is not a rendering field, if ``variant`` is
+            set without ``role``, or if ``attr_pattern`` is not a regular
+            expression with a group, or is set on a regex tag or on a tag
+            that never uses ``{attr}``. ``_check_item`` and
+            ``_check_variant`` raise ``TypeError`` for a field of the wrong
+            type.
         """
         _check_item(self)
+        _check_variant(self)
         _freeze_variants(self)
         if self.role is not None:
             conflicting = _role_conflicts(self)
@@ -506,6 +514,7 @@ def _check_filters(field: str, template: str) -> None:
 ROLE_COMPATIBLE_FIELDS = frozenset(
     {
         "role",
+        "variant",
         "raw",
         "self_closing",
         "item_of",
@@ -609,6 +618,26 @@ def _check_variants(variants: Mapping[str, TagDef]) -> None:
         if all(getattr(variant, name) is None for name in TEMPLATE_FIELDS):
             msg = f"TagDef variant {value!r} has no template fields"
             raise ValueError(msg)
+
+
+def _check_variant(tag_def: TagDef) -> None:
+    """Reject a ``variant`` that is not a string, or that is set without ``role``.
+
+    :param tag_def: The definition to check.
+    :raises TypeError: If ``variant`` is not a string.
+    :raises ValueError: If ``variant`` is set without ``role``.
+    """
+    if tag_def.variant is None:
+        return
+    if not isinstance(tag_def.variant, str):
+        msg = f"TagDef variant must be a string, not {type(tag_def.variant).__name__}"
+        raise TypeError(msg)
+    if tag_def.role is None:
+        msg = (
+            f"TagDef sets variant {tag_def.variant!r} without role; a variant "
+            "picks how the preset renders the tag's role"
+        )
+        raise ValueError(msg)
 
 
 def _freeze_variants(tag_def: TagDef) -> None:
@@ -1869,7 +1898,7 @@ def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
             if "\n" in node.text:
                 return False
             continue
-        tag_def = tags.get(node.name)
+        tag_def = _definition(tags, node)
         if tag_def is not None and (
             tag_def.pipe_table is not None or _renders_as_block(tag_def)
         ):
@@ -1881,9 +1910,9 @@ def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
 def _renders_as_block(tag_def: TagDef) -> bool:
     """Tell whether a tag can render as a block, such as a quote, a fence or a rule.
 
-    A template that starts with a code fence, a rule, or a ``<table>`` or
-    ``<details>`` tag is a block on a line of its own, though it holds no
-    line break.
+    A template that starts with a code fence, a rule, a heading marker, or a
+    ``<table>`` or ``<details>`` tag is a block on a line of its own, though
+    it holds no line break.
     """
     templates = (
         tag_def.template,
@@ -2152,12 +2181,12 @@ def _block_breaks(
     """Return the blank lines a block needs before and after it.
 
     A block is a tag with a prefix, such as a quote, or one whose template
-    starts with a code fence, a rule or a table. It starts a paragraph of
-    its own after text on its line, so that its first line is not read as
-    text, and the text that follows it starts another. One after only a
-    list or quote marker belongs to that item and needs none, and one
-    inside bold, a link or a heading cannot leave that markup, so it is
-    not broken out.
+    starts with a code fence, a rule, a heading or a table. It starts a
+    paragraph of its own after text on its line, so that its first line is
+    not read as text, and the text that follows it starts another. One
+    after only a list or quote marker belongs to that item and needs none,
+    and one inside bold, a link or a heading cannot leave that markup, so
+    it is not broken out.
     """
     if tag_def.content_prefix is None and not _BLOCK_TEMPLATE_RE.match(template):
         return "", ""

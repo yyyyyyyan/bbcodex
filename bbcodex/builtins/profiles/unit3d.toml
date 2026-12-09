@@ -4,22 +4,28 @@ description = "UNIT3D-based torrent trackers"
 layers = ["common"]
 
 [tags.h1]
-template = "# {content}"
+role = "heading"
+variant = "1"
 
 [tags.h2]
-template = "## {content}"
+role = "heading"
+variant = "2"
 
 [tags.h3]
-template = "### {content}"
+role = "heading"
+variant = "3"
 
 [tags.h4]
-template = "#### {content}"
+role = "heading"
+variant = "4"
 
 [tags.h5]
-template = "##### {content}"
+role = "heading"
+variant = "5"
 
 [tags.h6]
-template = "###### {content}"
+role = "heading"
+variant = "6"
 
 [tags.small]
 template = "{content}"

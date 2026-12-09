@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 from bbcodex import BBCode
-from tests.conftest import ALL_PROFILES
+from tests.conftest import ALL_PROFILES, REGEX_HEADINGS
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -189,7 +189,7 @@ class TestRegexTagsBreakTheRules:
     )
     def test_convert_of_the_fixed_text_matches(self) -> None:
         """Render the fixed text as the original, with a tag across a headline."""
-        bb = BBCode(profile="gazelle")
+        bb = BBCode(profile="gazelle", extra_tags=REGEX_HEADINGS)
         source = "[b][headline=1]a[/b][/headline]"
 
         assert bb.convert(source) == bb.convert(bb.fix(source))
@@ -197,7 +197,7 @@ class TestRegexTagsBreakTheRules:
     @pytest.mark.xfail(strict=True, reason=_REGEX_PATTERN_REASON)
     def test_strip_mode_convert_of_the_fixed_text_matches(self) -> None:
         """Render the fixed text as the original, in strip mode."""
-        bb = BBCode(profile="gazelle", unknown_tags="strip")
+        bb = BBCode(profile="common", unknown_tags="strip", extra_tags=REGEX_HEADINGS)
         source = "[headline=1]Title"
         assert bb.convert(source) == bb.convert(bb.fix(source))
 

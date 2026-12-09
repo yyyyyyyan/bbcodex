@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING
 import pytest
 
 import bbcodex
+from bbcodex import TagDef
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -23,6 +24,20 @@ _BUILTINS_DIR = Path(bbcodex.__file__).parent / "builtins"
 ALL_PROFILES = sorted(p.stem for p in (_BUILTINS_DIR / "profiles").glob("*.toml"))
 ALL_PRESETS = sorted(p.stem for p in (_BUILTINS_DIR / "presets").glob("*.toml"))
 
+
+REGEX_HEADINGS = {
+    f"regex_{name}_{level}": TagDef(
+        pattern=rf"\[{name}={level}\]((?:(?!\[{name}={level}\]).)*?)\[/{name}\]",
+        replace="#" * level + " {1}",
+    )
+    for name in ("heading", "headline")
+    for level in (1, 2)
+}
+"""Regex tags for ``[heading=1]`` and ``[headline=1]``, levels 1 and 2.
+
+A regex tag whose match holds other tags, for ``extra_tags``. The built-in
+profiles parse their headings, so none of their regex tags holds a tag.
+"""
 
 SITE_PROFILE = "site"
 """A profile for a made-up site on Gazelle, written by the ``site_profiles`` fixture."""

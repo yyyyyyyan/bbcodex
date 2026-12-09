@@ -295,7 +295,7 @@ role = "code"
 raw = true
 ```
 
-Only `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
@@ -310,6 +310,16 @@ pattern = '\[img=((?:https?://|/)[^\]\[\s]+)\]'
 ```
 
 With the `gfm` preset it gives `![](https://example.com/a.png)`, and with `reddit`, which has no inline image, `[image](https://example.com/a.png)`.
+
+`variant` picks one of the role's variants, whatever the tag's attribute. The `unit3d` profile writes each heading level in the tag's name this way, and the [`heading` role](presets.md#roles) has a variant for each level:
+
+```toml
+[tags.h2]
+role = "heading"
+variant = "2"
+```
+
+So `[h2]Changes[/h2]` gives `## Changes` with every built-in preset. A preset that has no variant of that name renders the role's own definition. `variant` may be set only alongside `role`.
 
 A role that the preset does not define also raises an error, when `BBCode` is created or `with_tags()` is called:
 
@@ -443,7 +453,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The value is matched as written, without its edge whitespace, so `a` and `A` are two variants. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern` and `pattern` apply. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern`.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern`.
 
 #### Raw tags
 

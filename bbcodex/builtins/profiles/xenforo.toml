@@ -44,17 +44,8 @@ role = "spoiler"
 [tags.indent]
 template = "  {content}"
 
-[tags.heading_1]
-pattern = '\[heading=1\]((?:(?!\[heading=1\]).)*?)\[/heading\]'
-replace = '# {1}'
-
-[tags.heading_2]
-pattern = '\[heading=2\]((?:(?!\[heading=2\]).)*?)\[/heading\]'
-replace = '## {1}'
-
-[tags.heading_3]
-pattern = '\[heading=3\]((?:(?!\[heading=3\]).)*?)\[/heading\]'
-replace = '### {1}'
+[tags.heading]
+role = "heading"
 
 [tags.plain]
 template = "{content}"

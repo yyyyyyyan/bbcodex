@@ -19,6 +19,7 @@ from tests.conftest import (
     MATRIX_NAME,
     PRESET_FIXTURES,
     read_fixture,
+    REGEX_HEADINGS,
     SITE_PROFILE,
 )
 
@@ -524,11 +525,9 @@ class TestUnclosedRawTag:
         """Keep the raw content's end where the parser puts it, through ``fix``.
 
         The regex pre-pass finds the raw content as the parser does, and
-        keeps the boundary when a regex tag rewrites the parent. The
-        ``raw_ends_at_parent`` and ``raw_tag_in_reopened_tag`` golden pairs
-        hold the Markdown of these cases.
+        keeps the boundary when a regex tag rewrites the parent.
         """
-        bb = BBCode(profile=profile)
+        bb = BBCode(profile=profile, extra_tags=REGEX_HEADINGS)
         fixed = bb.fix(source)
         assert fixed == expected
         assert bb.fix(fixed) == fixed
@@ -1016,14 +1015,15 @@ class TestRegexTagsLeakIntoRawTags:
         self, profile: str, source: str, expected: str
     ) -> None:
         """Match the outer regex tag across a raw tag holding the same opener."""
-        assert BBCode(profile=profile).convert(source) == expected
+        bb = BBCode(profile=profile, extra_tags=REGEX_HEADINGS)
+        assert bb.convert(source) == expected
 
     def test_text_with_placeholder_character_converts(self) -> None:
         """Convert text that already holds the placeholder character."""
-        result = BBCode(profile="gazelle").convert(
+        result = BBCode(profile="gazelle", extra_tags=REGEX_HEADINGS).convert(
             "\ue0000\ue000 [headline=1]a[/headline] [code]b[/code]"
         )
-        assert result == "\ue0000\ue000 # a\\\n `b`"
+        assert result == "\ue0000\ue000 # a `b`"
 
     @pytest.mark.parametrize(
         ("profile", "source", "expected"),
@@ -1074,7 +1074,10 @@ class TestRegexTagsLeakIntoRawTags:
         """Run regex tags after a tag that is both raw and self-closing."""
         bb = BBCode(
             profile="gazelle",
-            extra_tags={"hrx": TagDef(template="HR", self_closing=True, raw=True)},
+            extra_tags={
+                **REGEX_HEADINGS,
+                "hrx": TagDef(template="HR", self_closing=True, raw=True),
+            },
         )
         assert bb.convert("[hrx][headline=1]a[/headline]") == "HR# a"
 

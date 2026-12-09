@@ -1,9 +1,7 @@
-***Bold italic***
+***Bold italic****`code`* then
 
-```
-code[/i] then # A heading
+# A heading
 
-# [code]Code in a heading
-```
+# `Code in a heading`
 
-*then text*
+then text
