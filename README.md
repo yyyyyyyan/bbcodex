@@ -10,6 +10,8 @@ bbcodex converts BBCode, the markup of many forums and trackers, to Markdown. It
 
 Choose a BBCode profile for the forum your post came from and a Markdown preset for where it's going. The same spoiler can become `>!hidden text!<` on Reddit or a collapsible section on GitHub.
 
+To try bbcodex without installing it, paste a post into the [bbcodex playground](https://play.bbcodex.md/), which runs bbcodex in your browser.
+
 <!-- --8<-- [end:intro] -->
 
 <!-- docs/index.md has its own Install section, with tabs. Change both. -->
