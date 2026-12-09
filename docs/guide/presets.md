@@ -135,7 +135,7 @@ template = "![{attr.alt}]({text|image})"
 
 A table cell and a table header have a blank line before and after their content. An HTML block ends at a blank line, so a renderer reads the Markdown inside a cell, such as `**bold**` or a link, only after one.
 
-The `list` role renders `[list]` and the `[*]` items directly inside it. Its `template_item` renders each item, and `{n}` in it is the item's number. Its `variants` pick the style from the attribute: `[list]` is a bullet list, and `[list=1]` is a numbered list. Markdown has no lettered or roman lists, so `[list=a]`, `[list=A]`, `[list=i]` and `[list=I]` are HTML `<ol>` lists with a `type`, in every preset but `reddit`, which numbers them. Any other attribute gives a bullet list. The lines of an item after the first are indented to line up with its text, so a nested list, a quote or a code block stays in the item:
+The `list` role renders `[list]` and the `[*]` items directly inside it. Its `template_item` renders each item, and `{n}` in it is the item's number. Its `variants` pick the style from the attribute: `[list]` is a bullet list, and `[list=1]` is a numbered list. A quoted value picks the same style, so `[list="1"]` is a numbered list too. Markdown has no lettered or roman lists, so `[list=a]`, `[list=A]`, `[list=i]` and `[list=I]` are HTML `<ol>` lists with a `type`, in every preset but `reddit`, which numbers them. Any other attribute gives a bullet list. The lines of an item after the first are indented to line up with its text, so a nested list, a quote or a code block stays in the item:
 
 ```python
 from bbcodex import BBCode
