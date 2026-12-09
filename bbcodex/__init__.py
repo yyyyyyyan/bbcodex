@@ -31,6 +31,7 @@ from bbcodex.exceptions import (
 from bbcodex.parser import ItemRule, parse, Repair, TagEnds
 from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import (
+    checked_tags,
     load_profile,
     Preset,
     PresetDef,
@@ -315,8 +316,12 @@ class BBCode:
         Any other value raises ``ValueError``, and one that is not a string
         raises ``TypeError``.
     :param extra_tags: Tag definitions to add to the profile's. A
-        definition replaces the profile's tag of the same name. One that
-        names a role that the preset doesn't define raises ``ValueError``.
+        definition replaces the profile's tag of the same name. One that a
+        profile file would reject raises ``ValueError``, with that file's
+        message: a definition with no template, regex or ``role`` field
+        that is not ``self_closing``, one that sets half of a regex pair,
+        and one that names a role that the preset doesn't define. A value
+        that is not a ``TagDef`` raises ``TypeError``.
     :param max_output_ratio: Output characters that ``convert`` allows per
         input character, 250 by default. The limit is this ratio times the
         length of the input, or 1,000,000 characters when that is more.
@@ -362,6 +367,7 @@ class BBCode:
         _check_output_ratio(max_output_ratio)
         if unknown_tags is not None:
             validate_unknown_tags(unknown_tags)
+        added = checked_tags({} if extra_tags is None else extra_tags, "extra_tags")
         resolved_dirs = (
             [Path(d) for d in profile_dirs] if profile_dirs is not None else []
         )
@@ -405,7 +411,7 @@ class BBCode:
         )
         self._config = config.with_tags(
             _bind_roles(
-                {**resolved_profile.tags, **(extra_tags or {})},
+                {**resolved_profile.tags, **added},
                 flavor.roles,
                 config.preset,
             )
@@ -419,8 +425,9 @@ class BBCode:
         A definition replaces the tag of the same name, and this instance
         stays as it was. Pass a name that is not a Python identifier, such
         as ``*``, in ``tags``. A keyword argument wins over ``tags`` for the
-        same name. A definition that names a role that the preset doesn't
-        define raises ``ValueError``.
+        same name. A definition that a profile file would reject raises
+        ``ValueError``, as in ``extra_tags``, and a value that is not a
+        ``TagDef`` raises ``TypeError``.
 
         ```python
         >>> bb = BBCode().with_tags(kbd=TagDef(template="<kbd>{content}</kbd>"))
@@ -434,7 +441,11 @@ class BBCode:
         :returns: The new instance.
         """
         config = self._config
-        added = _bind_roles({**(tags or {}), **kw_tags}, config.roles, config.preset)
+        given = {
+            **checked_tags({} if tags is None else tags, "with_tags"),
+            **checked_tags(kw_tags, "with_tags"),
+        }
+        added = _bind_roles(given, config.roles, config.preset)
         new: BBCode = object.__new__(BBCode)
         new._config = config.with_tags({**config.tags, **added})
         return new

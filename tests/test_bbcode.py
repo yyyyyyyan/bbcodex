@@ -1096,6 +1096,96 @@ class TestExtraTags:
             )
 
 
+_TAG_ROUTES: dict[str, Callable[[dict[str, Any]], BBCode]] = {
+    "extra-tags": lambda tags: BBCode(extra_tags=tags),
+    "with-tags-mapping": lambda tags: BBCode().with_tags(tags),
+    "with-tags-keywords": lambda tags: BBCode().with_tags(**tags),
+}
+"""Each route that takes tag definitions from the caller, by test id."""
+_NOT_A_STRING: Any = 1
+"""A ``role`` of the wrong type, typed ``Any`` to reach the runtime check."""
+_NOT_A_MAPPING: Any = [("z", TagDef(template="x"))]
+"""``extra_tags`` of the wrong type, typed ``Any`` to reach the runtime check."""
+
+
+class TestTagDefsAreChecked:
+    """Test that the caller's tag definitions pass the checks of a profile file."""
+
+    @pytest.mark.parametrize("route", _TAG_ROUTES.values(), ids=_TAG_ROUTES.keys())
+    @pytest.mark.parametrize(
+        ("tag_def", "error", "match"),
+        [
+            pytest.param(
+                TagDef(),
+                ValueError,
+                r"^Tag 'z' has no template or regex fields$",
+                id="empty",
+            ),
+            pytest.param(
+                TagDef(distribute=True),
+                ValueError,
+                r"^Tag 'z' has no template or regex fields$",
+                id="no-template",
+            ),
+            pytest.param(
+                TagDef(pattern="a"),
+                ValueError,
+                r"^Tag 'z' has regex mode but is missing 'replace'$",
+                id="regex-half",
+            ),
+            pytest.param(
+                TagDef(role=_NOT_A_STRING),
+                TypeError,
+                r"^Tag 'z': 'role' must be a string, got int$",
+                id="role-not-a-string",
+            ),
+            pytest.param(
+                {"template": "x"},
+                TypeError,
+                r"\['z'\] must be a TagDef under a string name, got dict",
+                id="not-a-tagdef",
+            ),
+        ],
+    )
+    def test_rejected(
+        self,
+        route: Callable[[dict[str, Any]], BBCode],
+        tag_def: object,
+        error: type[Exception],
+        match: str,
+    ) -> None:
+        """Raise for a definition that a profile file rejects, with its message."""
+        with pytest.raises(error, match=match):
+            route({"z": tag_def})
+
+    @pytest.mark.parametrize("route", _TAG_ROUTES.values(), ids=_TAG_ROUTES.keys())
+    @pytest.mark.parametrize(
+        ("tag_def", "expected"),
+        [
+            pytest.param(
+                TagDef(self_closing=True), r"\[z\]a\[/z\]", id="self-closing-only"
+            ),
+            pytest.param(TagDef(role="bold"), "**a**", id="role"),
+            pytest.param(TagDef(pattern="a", replace="b"), r"\[z\]b\[/z\]", id="regex"),
+        ],
+    )
+    def test_accepted(
+        self,
+        route: Callable[[dict[str, Any]], BBCode],
+        tag_def: TagDef,
+        expected: str,
+    ) -> None:
+        """Accept each definition that a profile file accepts."""
+        assert route({"z": tag_def}).convert("[z]a[/z]") == expected
+
+    def test_extra_tags_must_be_a_mapping(self) -> None:
+        """Reject ``extra_tags`` that is not a mapping, naming it."""
+        with pytest.raises(
+            TypeError, match=r"^extra_tags must map tag names to TagDef"
+        ):
+            BBCode(extra_tags=_NOT_A_MAPPING)
+
+
 class TestWithTags:
     """Test the with_tags() derivation method."""
 

@@ -375,7 +375,9 @@ class ProfileDef:
 
     def __post_init__(self) -> None:
         """Check every field, and store the collections read-only."""
-        object.__setattr__(self, "tags", _checked_tags(self.tags))
+        object.__setattr__(
+            self, "tags", checked_tags(self.tags, f"{_PROFILE_DEF} tags")
+        )
         keep_reopen = _checked_strings(_PROFILE_DEF, "keep_reopen", self.keep_reopen)
         undefined = sorted(keep_reopen - self.tags.keys())
         if undefined:
@@ -424,20 +426,34 @@ _SELECTED_ONLY = ("markdown_preset", "unknown_tags")
 """The fields that only the profile that the caller selects may set."""
 
 
-def _checked_tags(tags: object) -> MappingProxyType[str, TagDef]:
-    """Check a ``ProfileDef``'s tags as a file's are, and copy them read-only."""
+def checked_tags(tags: object, field: str) -> MappingProxyType[str, TagDef]:
+    """Check tag definitions as a profile file's are, and copy them read-only.
+
+    A definition in role mode needs a string ``role``. Any other needs a
+    template or a regex field, or ``self_closing``, and both halves of a
+    regex pair, where a field counts as set when it differs from its
+    default. The messages are those that a ``[tags.x]`` table gets: a
+    definition that renders nothing, or that sets half of a regex pair,
+    raises ``ValueError``.
+
+    :param tags: Tag definitions by tag name.
+    :param field: What the caller calls ``tags``, such as ``extra_tags``,
+        for a ``TypeError`` message.
+    :returns: A read-only copy of ``tags``.
+    :raises TypeError: If ``tags`` is not a mapping of names to ``TagDef``,
+        or a ``role`` is not a string.
+    """
     if not isinstance(tags, Mapping):
         msg = (
-            f"{_PROFILE_DEF} tags must map tag names to TagDef, "
-            f"got {type(tags).__name__}: {tags!r}"
+            f"{field} must map tag names to TagDef, got {type(tags).__name__}: {tags!r}"
         )
         raise TypeError(msg)
     checked: dict[str, TagDef] = {}
     for name, tag_def in cast("Mapping[object, object]", tags).items():
         if not isinstance(name, str) or not isinstance(tag_def, TagDef):
             msg = (
-                f"{_PROFILE_DEF} tag {name!r} must be a TagDef under a string "
-                f"name, got {type(tag_def).__name__}: {tag_def!r}"
+                f"{field}[{name!r}] must be a TagDef under a string name, "
+                f"got {type(tag_def).__name__}: {tag_def!r}"
             )
             raise TypeError(msg)
         if tag_def.role is not None:
