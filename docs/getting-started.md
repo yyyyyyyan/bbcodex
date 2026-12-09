@@ -100,7 +100,7 @@ Yes. **Back up**, then read the [guide](https://example.com).
 >!It took me ten minutes.!<
 ```
 
-The spoiler is now in Reddit's own syntax. Every flavor lacks some syntax, and each preset fills the gap in its own way. For underlined text, `gfm` writes `<u>`, and `reddit` writes plain text because Reddit shows no HTML. The [presets guide](guide/presets.md) shows what each preset writes, and the [profiles guide](guide/profiles.md) lists the built-in profiles.
+The spoiler is now in Reddit's own syntax. Every flavor lacks some syntax, and each preset fills the gap in its own way. For underlined text, `gfm` writes `<u>`, and `reddit` writes plain text because Reddit shows no HTML. The [presets guide](guide/presets.md) shows what each preset writes, and the [profiles guide](guide/profiles.md) lists the built-in profiles. To compare them on a post of your own, choose each profile and preset in the [playground](https://play.bbcodex.md/), which shows the Markdown as you change them.
 
 ## Check a post
 
