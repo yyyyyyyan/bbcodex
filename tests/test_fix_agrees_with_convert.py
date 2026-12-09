@@ -25,6 +25,7 @@ _OPENERS = (
     "[Foo=1]",
     "[foo]",
     "[img width=1]",
+    "[img=/a]",
 )
 _FILLERS = ("x", "\n", " ")
 _SHORT_PIECES = 3
