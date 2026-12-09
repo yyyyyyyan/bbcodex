@@ -463,6 +463,10 @@ class Token:
     :param position: Character offset in the source text.
     :param spaced: Whether the attribute follows a space, as in
         ``[img alt=x]``, instead of ``=``.
+    :param end: Character offset in the source text where the token ends,
+        so that ``text[position:end]`` is the token as written. An END
+        token takes no text. Equality ignores it, as the kind, name and
+        position already tell two tokens of one text apart.
     """
 
     kind: TokenKind
@@ -470,6 +474,7 @@ class Token:
     attr: str | None
     position: int
     spaced: bool = False
+    end: int = field(default=0, compare=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1040,16 +1045,30 @@ def _emit_raw_content(
     if close_pos == -1:
         if content_start < end:
             tokens.append(
-                Token(TokenKind.LITERAL, text[content_start:end], None, content_start)
+                Token(
+                    TokenKind.LITERAL,
+                    text[content_start:end],
+                    None,
+                    content_start,
+                    end=end,
+                )
             )
         if closer is not None and not state.closes_open_tag(closer):
-            tokens.append(Token(TokenKind.END, name, None, end))
+            tokens.append(Token(TokenKind.END, name, None, end, end=end))
         return end
-    raw_content = text[content_start:close_pos]
-    if raw_content:
-        tokens.append(Token(TokenKind.LITERAL, raw_content, None, content_start))
-    tokens.append(Token(TokenKind.CLOSE, name, None, close_pos))
-    return close_pos + len(name) + _CLOSING_TAG_OVERHEAD
+    if content_start < close_pos:
+        tokens.append(
+            Token(
+                TokenKind.LITERAL,
+                text[content_start:close_pos],
+                None,
+                content_start,
+                end=close_pos,
+            )
+        )
+    close_end = close_pos + len(name) + _CLOSING_TAG_OVERHEAD
+    tokens.append(Token(TokenKind.CLOSE, name, None, close_pos, end=close_end))
+    return close_end
 
 
 def _tokenize_tag(
@@ -1064,21 +1083,25 @@ def _tokenize_tag(
     """
     name = m.name.lower()
     if state.known_tags is not None and name not in state.known_tags:
-        tokens.append(Token(TokenKind.LITERAL, text[m.start : m.end], None, m.start))
+        tokens.append(
+            Token(TokenKind.LITERAL, text[m.start : m.end], None, m.start, end=m.end)
+        )
         if not m.closing or m.attr is None:
             state.note_unknown(name, closing=m.closing)
         return m.end
     if m.closing:
         if m.attr is not None:
             tokens.append(
-                Token(TokenKind.LITERAL, text[m.start : m.end], None, m.start)
+                Token(
+                    TokenKind.LITERAL, text[m.start : m.end], None, m.start, end=m.end
+                )
             )
         else:
-            tokens.append(Token(TokenKind.CLOSE, name, None, m.start))
+            tokens.append(Token(TokenKind.CLOSE, name, None, m.start, end=m.end))
             state.close(name)
         return m.end
 
-    tokens.append(Token(TokenKind.OPEN, name, m.attr, m.start, m.spaced))
+    tokens.append(Token(TokenKind.OPEN, name, m.attr, m.start, m.spaced, m.end))
     if name in state.self_closing_tags:
         return m.end
     if name in state.raw_tags:
@@ -1132,13 +1155,17 @@ def _tokenize(
     while (m := scanner.search(last_end)) is not None:
         start = m.start
         if start > last_end:
-            tokens.append(Token(TokenKind.TEXT, text[last_end:start], None, last_end))
+            tokens.append(
+                Token(TokenKind.TEXT, text[last_end:start], None, last_end, end=start)
+            )
             state.text(text[last_end:start])
 
         last_end = _tokenize_tag(m, text, tokens, state)
 
     if last_end < len(text):
-        tokens.append(Token(TokenKind.TEXT, text[last_end:], None, last_end))
+        tokens.append(
+            Token(TokenKind.TEXT, text[last_end:], None, last_end, end=len(text))
+        )
 
     return tokens
 
@@ -1605,11 +1632,7 @@ class _Overflow:
             )
         if not item:
             self.stack.push(token.name)
-        length = len(token.name) + 2
-        if token.attr is not None:
-            length += len(token.attr) + 1
-        raw = text[token.position : token.position + length]
-        return TextNode(raw, token.position)
+        return TextNode(text[token.position : token.end], token.position)
 
     def close_as_text(self, token: Token, text: str) -> TextNode | None:
         """Return a closing tag as text if it matches a recorded opening tag.
@@ -1633,8 +1656,7 @@ class _Overflow:
 
 def _closing_tag_text(token: Token, text: str) -> TextNode:
     """Return a closing tag as the text that the source has."""
-    end = token.position + len(token.name) + _CLOSING_TAG_OVERHEAD
-    return TextNode(text[token.position : end], token.position)
+    return TextNode(text[token.position : token.end], token.position)
 
 
 def _close_tag(
@@ -1697,7 +1719,7 @@ def _split_trailing_whitespace(
     kept = last.name.rstrip(_TRAILING_WHITESPACE)
     trailing = last.name[len(kept) :]
     if kept:
-        tokens[-1] = Token(TokenKind.TEXT, kept, None, last.position)
+        tokens[-1] = replace(last, name=kept, end=last.position + len(kept))
     elif trailing:
         tokens.pop()
     return trailing

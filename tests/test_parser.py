@@ -308,6 +308,41 @@ def _unclosed_openers_then_long_text(n: int) -> str:
     return "[b=[" * n + "a" * (100 * n)
 
 
+class TestTokenEnds:
+    """Give each token the offset where it ends in the source text."""
+
+    @pytest.mark.parametrize(
+        ("source", "kwargs"),
+        [
+            pytest.param("a [b]x[/b] [/c=1] [url=u y]", {}, id="text-and-tags"),
+            pytest.param('[img alt="a b"]', {}, id="spaced-attribute"),
+            pytest.param("[q][code]x[/code]", {"raw_tags": {"code"}}, id="raw-closed"),
+            pytest.param("[code]x", {"raw_tags": {"code"}}, id="raw-unclosed"),
+            pytest.param("[x]y[/x]", {"known_tags": set()}, id="unknown-tags"),
+        ],
+    )
+    def test_each_token_spans_its_source(
+        self, source: str, kwargs: dict[str, Any]
+    ) -> None:
+        """Cover the source with the tokens' spans, one after another."""
+        tokens = _tokenize(source, **kwargs)
+        assert [t.position for t in tokens[1:]] == [t.end for t in tokens[:-1]]
+        assert (tokens[0].position, tokens[-1].end) == (0, len(source))
+
+    def test_end_token_takes_no_text(self) -> None:
+        """End a raw tag that an unknown closing tag cuts off at no width."""
+        source = "[u][code]x[/u]"
+        tokens = _tokenize(source, raw_tags={"code"}, known_tags={"code"})
+        ends = [t for t in tokens if t.kind is TokenKind.END]
+        assert [(t.position, t.end) for t in ends] == [(10, 10)]
+
+    def test_equality_ignores_the_end(self) -> None:
+        """Compare tokens by kind, name, attribute and position."""
+        assert Token(TokenKind.OPEN, "b", None, 0, end=3) == Token(
+            TokenKind.OPEN, "b", None, 0
+        )
+
+
 class TestTokenizerStaysLinear:
     """Keep the time to tokenize crafted input in line with its length."""
 
