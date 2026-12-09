@@ -25,7 +25,7 @@ The `phpbb` profile reads BBCode as its author typed it, which is what phpBB's e
 | 3.0 and 3.1 | `[b:1abcd2ef]bold[/b:1abcd2ef]`, with the post's `bbcode_uid` in every tag and its text HTML-escaped |
 | 3.2 and later | XML, such as `<r><B><s>[b]</s>bold<e>[/b]</e></B></r>` |
 
-To convert a post as phpBB stores it, in either form, pass `stored=True`, or `--stored` on the command line. bbcodex then turns the post back into the text that its author typed, as phpBB's edit box does, before it converts it. It tells the two forms apart as phpBB does: a post that starts with `<r>` or `<t>` is XML. From the XML, it removes the tags and decodes the entities once. From the older form, it takes the `bbcode_uid` off each tag, turns each smiley back into its code and each link that phpBB made into its address, and decodes the HTML entities once. `decode_stored()` returns that text:
+To convert a post as phpBB stores it, in either form, pass `stored=True`, or `--stored` on the command line. bbcodex then turns the post back into the text that its author typed, as phpBB's edit box does, before it converts it. It tells the two forms apart as phpBB does: a post that starts with an `<r>` or `<t>` tag is XML. From the XML, it removes the tags and decodes the entities once. From the older form, it takes the `bbcode_uid` off each tag, turns each smiley back into its code and each link that phpBB made into its address, and decodes the HTML entities once. `decode_stored()` returns that text:
 
 ```python
 from bbcodex import BBCode

@@ -23,6 +23,8 @@ _TAG_UID_RE = re.compile(r":([0-9a-z]{5,})\]")
 
 _XML_RE = re.compile(r"<[rt][ >]")
 """The start of a post as phpBB 3.2 and later store it, as phpBB itself tells it."""
+_TAG_STOP_RE = re.compile(r"""[>"']""")
+"""What ends a tag, or starts a quoted value in which ``>`` doesn't end it."""
 
 _LINE_BREAK = "<br />"
 _COMMENT_OPEN = "<!-- "
@@ -143,18 +145,39 @@ def _strip_markup(text: str) -> str:
     return "".join(parts)
 
 
-def _strip_tags(text: str) -> str:
-    """Remove each tag, from a ``<`` to the next ``>``, and keep the text between.
+def _tag_end(text: str, pos: int) -> int:
+    """Return where the tag that runs on from ``pos`` ends, or -1 if it never does.
 
-    A ``<`` that no ``>`` follows stays, and so does the text after it.
+    A ``>`` in a quoted attribute value doesn't end the tag. Each quote
+    and ``>`` is looked at once, so the work is linear.
+    """
+    while (stop := _TAG_STOP_RE.search(text, pos)) is not None:
+        if stop[0] == ">":
+            return stop.start()
+        pos = text.find(stop[0], stop.end()) + 1
+        if pos == 0:
+            return -1
+    return -1
+
+
+def _strip_tags(text: str) -> str:
+    """Remove the tags and keep the text between them, as PHP's ``strip_tags`` does.
+
+    A ``<`` followed by whitespace is text. Any other ``<`` starts a tag,
+    which ends at the next ``>`` outside a quoted attribute value, or at
+    the end of the text.
     """
     parts: list[str] = []
     pos = 0
     while (start := text.find("<", pos)) != -1:
-        end = text.find(">", start + 1)
-        if end == -1:
-            break
+        if text[start + 1 : start + 2].isspace():
+            parts.append(text[pos : start + 1])
+            pos = start + 1
+            continue
         parts.append(text[pos:start])
+        end = _tag_end(text, start + 1)
+        if end == -1:
+            return "".join(parts)
         pos = end + 1
     parts.append(text[pos:])
     return "".join(parts)
@@ -163,15 +186,16 @@ def _strip_tags(text: str) -> str:
 def decode_phpbb(text: str) -> str:
     """Return the text that the author of a phpBB post typed.
 
-    phpBB stores a post in one of two forms. A post that starts with
-    ``<r>`` or ``<t>`` is in the XML form, as phpBB itself tells them
+    phpBB stores a post in one of two forms. A post that starts with an
+    ``<r>`` or ``<t>`` tag is in the XML form, as phpBB itself tells them
     apart.
 
     phpBB 3.2 and later store XML, such as
     ``<r><B><s>[b]</s>bold<e>[/b]</e></B></r>``, that holds every
-    character the author typed. The tags go and the entities are decoded
-    once, as phpBB's edit box does it. The XML is not parsed, so a post
-    that is not well-formed decodes too.
+    character the author typed. The tags go, as PHP's ``strip_tags``
+    reads them, and the entities are decoded once, as phpBB's edit box
+    does it. The XML is not parsed, so a post that is not well-formed
+    decodes too, as phpBB would show it.
 
     phpBB 3.0 and 3.1 store BBCode in which each tag carries the post's
     id, as in ``[b:1abcd2ef]``, the text is HTML-escaped, and smilies and
