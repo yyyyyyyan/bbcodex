@@ -231,10 +231,6 @@ class TagDef:
     :param raw: Whether to leave the content unparsed, as for ``[code]``.
     :param role: Name of the role that the active preset renders, such as
         ``"bold"``.
-    :param variant: The variant of the ``role`` that renders the tag, whatever
-        its attribute, such as ``"1"`` for ``[h1]`` with the ``heading``
-        role. A preset that has no such variant renders the role's own
-        definition.
     :param item_of: The tag that holds this one as an item, as ``list``
         holds ``*``, or a tuple of such tags. An item needs no closing tag.
     :param line_item: Whether the item is complete outside its ``item_of``
@@ -251,6 +247,10 @@ class TagDef:
         ``[quote=bob|123]``.
     :param reopen: Whether to open the tag again after a tag around it
         closes first. ``False`` suits a link.
+    :param variant: The variant of the ``role`` that renders the tag, whatever
+        its attribute, such as ``"1"`` for ``[h1]`` with the ``heading``
+        role. A preset that has no such variant renders the role's own
+        definition.
     :raises ValueError: If the fields mix two modes, or break a rule for
         templates, items, variants or ``attr_pattern``.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
@@ -274,7 +274,6 @@ class TagDef:
     single_line: bool = False
     raw: bool = False
     role: str | None = None
-    variant: str | None = None
     pipe_table: PipeTablePart | None = None
     item_of: str | tuple[str, ...] | None = None
     line_item: bool = False
@@ -284,6 +283,7 @@ class TagDef:
 
     attr_pattern: str | None = None
     reopen: bool = True
+    variant: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.

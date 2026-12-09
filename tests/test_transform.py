@@ -2451,6 +2451,7 @@ class TestHeadingTemplateIsABlock:
             pytest.param("[b][h]T[/h][/b]", "**## T**", id="inside-bold"),
             pytest.param("[h]#1[/h]", "## #1", id="hash-in-content"),
             pytest.param("#[h]T[/h]", "\\#\n\n## T", id="hash-before"),
+            pytest.param("a [level=9]T[/level] b", "a **T** b", id="bold-fallback"),
             pytest.param(
                 "[bold]x\n[h]T[/h]\ny[/bold]",
                 "**x**\n\n## T\n\n**y**",
@@ -2526,10 +2527,10 @@ class TestTagDefItemFields:
         tag_def = TagDef(role="list_item", item_of="list", line_item=True)
         assert (tag_def.item_of, tag_def.line_item) == ("list", True)
 
-    def test_reopen_comes_after_the_positional_fields(self) -> None:
+    def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-2:] == ["attr_pattern", "reopen"]
+        assert names[-3:] == ["attr_pattern", "reopen", "variant"]
 
     def test_reopen_allowed_with_role(self) -> None:
         """Allow ``reopen``, which sets how a tag parses, on a role."""

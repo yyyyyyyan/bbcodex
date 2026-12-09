@@ -26,7 +26,7 @@ ALL_PRESETS = sorted(p.stem for p in (_BUILTINS_DIR / "presets").glob("*.toml"))
 
 
 REGEX_HEADINGS = {
-    f"{name}_{level}": TagDef(
+    f"regex_{name}_{level}": TagDef(
         pattern=rf"\[{name}={level}\]((?:(?!\[{name}={level}\]).)*?)\[/{name}\]",
         replace="#" * level + " {1}",
     )

@@ -160,7 +160,7 @@ The `list_ordered` role is a list that is always numbered, whatever its attribut
 
 The `list_item` role renders an item that is not directly inside a list, as a bullet of its own.
 
-The `heading` role renders a heading, and its variants `1` to `6` are the levels: `1` is `# {content}`, and `6` is `###### {content}`. A tag picks the level with its attribute, as XenForo's `[heading=2]` does, or with `variant`, as UNIT3D's `[h2]` does in [role mode](profiles.md#role-mode). Each level from 1 to 6 is a heading, also one that the platform itself doesn't have, such as XenForo's `[heading=5]`. A heading with no level, or with any other level, such as `7` or `02`, is the bold line `**{content}**`. A heading's content stays on one line, and an empty heading renders nothing. A heading next to text on its line gets a paragraph of its own:
+The `heading` role renders a heading, and its variants `1` to `6` are the levels: `1` is `# {content}`, and `6` is `###### {content}`. A tag picks the level with its attribute, as XenForo's `[heading=2]` does, or with `variant`, as UNIT3D's `[h2]` does in [role mode](profiles.md#role-mode). Each level from 1 to 6 is a heading, also one that the platform itself doesn't have, such as XenForo's `[heading=5]`. A heading with no level, or with any other level, such as `7` or `02`, is the bold line `**{content}**`. A heading's content stays on one line, and an empty heading renders nothing. A heading of level 1 to 6 next to text on its line gets a paragraph of its own, and the bold line stays in its line:
 
 ```python
 from bbcodex import BBCode
