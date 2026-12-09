@@ -682,11 +682,16 @@ def _heading_closing_run(line: str, spans: list[tuple[int, int]]) -> int | None:
     """Find the first ``#`` of text that would close a template's heading.
 
     Markdown drops a run of ``#`` at the end of a heading's line, after a
-    space or tab, so text such as ``Title #`` would lose its ``#``. A
-    heading marker that the input wrote is escaped, so its line is no
-    heading and needs nothing more.
+    space or tab, so text such as ``Title #`` would lose its ``#``. Any
+    whitespace may follow the run, since the end of a line loses it later.
+    A heading marker that the input wrote is escaped, so its line is no
+    heading and needs nothing more. A marker more than three spaces after
+    the quote and list markers may be indented code, where a backslash
+    shows, so it is left alone, though in a nested list item it is a
+    heading.
     """
-    opening = _HEADING_RE.match(line, _prefix_end(line))
+    markers = _CONTAINER_MARKERS_RE.match(line)
+    opening = _HEADING_RE.match(line, markers.end() if markers else 0)
     if opening is None:
         return None
     starts = [start for start, _ in spans]
@@ -774,7 +779,11 @@ _THEMATIC_BREAK_RE = re.compile(
     r"[ ]{0,3}(?:(?:-[ ]*){3,}|(?:\*[ ]*){3,}|(?:_[ ]*){3,})$"
 )
 _HEADING_RE = re.compile(r"[ ]{0,3}#{1,6}(?:[ \t]|$)")
-_HEADING_CLOSE_RE = re.compile(r"[ \t](?P<run>#+)[ \t]*$")
+_HEADING_CLOSE_RE = re.compile(r"[ \t](?P<run>#+)\s*$")
+_CONTAINER_MARKERS_RE = re.compile(
+    r"(?:[ \t]*(?:>|[-+*](?=[ \t])|\d{1,9}[.)](?=[ \t])))*"
+)
+"""The quote and list markers at a line's start, without the space after the last."""
 _HTML_START_RE = re.compile(r"[ ]{0,3}<[A-Za-z/!?]")
 _HTML_ENDS = (
     (

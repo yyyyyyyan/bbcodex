@@ -955,6 +955,15 @@ class TestHeadingClosingSequence:
             pytest.param(f"## {_marked('a\t##')}", "## a\t\\##", id="tab-and-run"),
             pytest.param(f"# {_marked('#')}", "# \\#", id="only-a-hash"),
             pytest.param(f"> ### {_marked('q #')}", "> ### q \\#", id="in-a-quote"),
+            pytest.param(
+                f"# {_marked('a #\u00a0')}", "# a \\#\u00a0", id="no-break-space-after"
+            ),
+            pytest.param(
+                f"    # {_marked('in indented code #')}",
+                "    # in indented code #",
+                id="indented-code",
+            ),
+            pytest.param(f"- ## {_marked('item #')}", "- ## item \\#", id="in-an-item"),
             pytest.param(f"# {_marked('C#')}", "# C#", id="no-space-before"),
             pytest.param(f"# {_marked('a # b')}", "# a # b", id="not-at-the-end"),
             pytest.param(_marked("# a #"), "\\# a #", id="marker-in-the-text"),
