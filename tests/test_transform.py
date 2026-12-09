@@ -11,12 +11,12 @@ from typing import Any, cast, TYPE_CHECKING
 
 import pytest
 
-from bbcodex import BBCode
+from bbcodex import BBCode, ValidationIssue
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN, TEXT_CLOSE, TEXT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
 from bbcodex.parser import ItemRule, parse, TagEnds
-from bbcodex.profiles import load_profile
+from bbcodex.profiles import _parse_role_def, load_profile
 from bbcodex.transform import (
     _literal_head,
     _parse_template,
@@ -2530,7 +2530,7 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-3:] == ["attr_pattern", "reopen", "variant"]
+        assert names[-4:] == ["attr_pattern", "reopen", "variant", "attr_as_text"]
 
     def test_reopen_allowed_with_role(self) -> None:
         """Allow ``reopen``, which sets how a tag parses, on a role."""
@@ -2844,6 +2844,128 @@ class TestAttrPattern:
         )
         with pytest.raises(error, match=message):
             BBCode(profile="forum", profile_dirs=[tmp_path])
+
+
+class TestAttrAsText:
+    """Test ``attr_as_text``, which makes a tag whole when its attribute is its text."""
+
+    _USER = TagDef(template="@{content}", attr_as_text=r"\w+")
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[user=bob] hi", "@bob hi", id="attribute-as-text"),
+            pytest.param("[user]bob[/user]", "@bob", id="content"),
+            pytest.param(
+                "[user=b b]x[/user]", "@x", id="attribute-that-does-not-match"
+            ),
+        ],
+    )
+    def test_template_tag(self, source: str, expected: str) -> None:
+        """Render the attribute as the content when it matches, else the content."""
+        assert BBCode(extra_tags={"user": self._USER}).convert(source) == expected
+
+    @pytest.mark.parametrize("preset", ALL_PRESETS)
+    def test_role_tag_renders_as_with_content(self, preset: str) -> None:
+        """Write what the role writes for the URL as content, under every preset."""
+        img = TagDef(role="image", attr_as_text=r"https?://\S+")
+        bb = BBCode(preset=preset, extra_tags={"img": img})
+        url = "https://e.com/a.png"
+        assert bb.convert(f"[img={url}]") == bb.convert(f"[img]{url}[/img]")
+
+    def test_matches_without_regard_to_case(self) -> None:
+        """Match the pattern as a regex tag's pattern matches, ignoring case."""
+        user = TagDef(template="@{content}", attr_as_text="bob")
+        assert BBCode(extra_tags={"user": user}).convert("[user=BOB]") == "@BOB"
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", attr_as_text="("),
+                ValueError,
+                "not a regular expression",
+                id="bad",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", attr_as_text=cast("Any", 3)),
+                TypeError,
+                "must be a string, got int",
+                id="not-a-string",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", raw=True, attr_as_text="a"),
+                ValueError,
+                "with 'raw'",
+                id="raw",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", self_closing=True, attr_as_text="a"),
+                ValueError,
+                "with 'self_closing'",
+                id="self-closing",
+            ),
+            pytest.param(
+                lambda: TagDef(role="list_item", item_of="list", attr_as_text="a"),
+                ValueError,
+                "with 'item_of'",
+                id="item",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="x", replace="y", attr_as_text="a"),
+                ValueError,
+                "with 'pattern', 'replace'",
+                id="regex-mode",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject a pattern that is no regex, or a tag that can't be whole."""
+        with pytest.raises(error, match=message):
+            make()
+
+    def test_a_profile_can_set_it_on_a_role_tag(self, tmp_path: Path) -> None:
+        """Read ``attr_as_text`` from a profile table that names a role."""
+        (tmp_path / "forum.toml").write_text(
+            'layers = ["common"]\n[tags.img]\nrole = "image"\n'
+            "attr_as_text = '/\\S+'\n",
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", preset="gfm", profile_dirs=[tmp_path])
+        assert bb.convert("[img=/a.png]") == "![](/a.png)"
+
+    def test_a_self_closing_role_raises(self) -> None:
+        """Name the tag and the role when the preset's role has no text to show."""
+        with pytest.raises(
+            ValueError, match=r"Tag 'line' sets attr_as_text, but role 'hr'"
+        ):
+            BBCode(extra_tags={"line": TagDef(role="hr", attr_as_text="x")})
+
+    def test_quoted_attribute_is_matched_as_written(self) -> None:
+        """Match the attribute with its quotes, so a quoted URL opens a tag."""
+        img = TagDef(role="image", attr_as_text=r"https?://\S+")
+        bb = BBCode(preset="gfm", extra_tags={"img": img})
+        assert bb.validate('[img="https://e.com/a.png"]') == [
+            ValidationIssue("img", "Unclosed tag", 0)
+        ]
+
+    def test_text_with_a_line_break_keeps_a_table_from_being_a_pipe_table(
+        self,
+    ) -> None:
+        """Read a whole tag's text for line breaks, as a pipe table needs one line."""
+        user = TagDef(template="@{content}", attr_as_text=".+")
+        bb = BBCode(preset="gfm", extra_tags={"user": user})
+        source = "[table][tr][td][user=a\nb][/td][/tr][/table]"
+        expected = bb.convert("[table][tr][td][user]a\nb[/user][/td][/tr][/table]")
+        assert bb.convert(source) == expected
+        assert expected.startswith("<table>")
+
+    def test_a_preset_role_may_not_set_it(self) -> None:
+        """Reject ``attr_as_text`` in a preset, since it says how a tag parses."""
+        with pytest.raises(ValueError, match=r"Role 'image' sets \['attr_as_text'\]"):
+            _parse_role_def("image", {"template": "x", "attr_as_text": "a"})
 
 
 class TestTextPlaceholder:

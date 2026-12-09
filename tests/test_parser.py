@@ -1,5 +1,6 @@
 """Test BBCode tokenizer and parser."""
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -8,6 +9,7 @@ import pytest
 import bbcodex.parser
 from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.parser import (
+    _split_trailing_whitespace,
     _tokenize,
     ItemRule,
     MAX_NESTING_DEPTH,
@@ -308,6 +310,63 @@ def _unclosed_openers_then_long_text(n: int) -> str:
     return "[b=[" * n + "a" * (100 * n)
 
 
+class TestTokenEnds:
+    """Give each token the offset where it ends in the source text."""
+
+    @pytest.mark.parametrize(
+        ("source", "kwargs"),
+        [
+            pytest.param("a [b]x[/b] [/c=1] [url=u y]", {}, id="text-and-tags"),
+            pytest.param('[img alt="a b"]', {}, id="spaced-attribute"),
+            pytest.param("[q][code]x[/code]", {"raw_tags": {"code"}}, id="raw-closed"),
+            pytest.param("[code]x", {"raw_tags": {"code"}}, id="raw-unclosed"),
+            pytest.param("[x]y[/x]", {"known_tags": set()}, id="unknown-tags"),
+        ],
+    )
+    def test_each_token_spans_its_source(
+        self, source: str, kwargs: dict[str, Any]
+    ) -> None:
+        """Cover the source with the tokens' spans, one after another."""
+        tokens = _tokenize(source, **kwargs)
+        assert [t.position for t in tokens[1:]] == [t.end for t in tokens[:-1]]
+        assert (tokens[0].position, tokens[-1].end) == (0, len(source))
+
+    def test_end_token_takes_no_text(self) -> None:
+        """End a raw tag that an unknown closing tag cuts off at no width."""
+        source = "[u][code]x[/u]"
+        tokens = _tokenize(source, raw_tags={"code"}, known_tags={"code"})
+        ends = [t for t in tokens if t.kind is TokenKind.END]
+        assert [(t.position, t.end) for t in ends] == [(10, 10)]
+
+    @pytest.mark.parametrize(
+        ("source", "kwargs"),
+        [
+            pytest.param("a [b]x [/c=1]", {}, id="text-and-tags"),
+            pytest.param("[q][code]x[/code]", {"raw_tags": {"code"}}, id="raw"),
+            pytest.param("[x]y[/x]", {"known_tags": set()}, id="unknown-tags"),
+        ],
+    )
+    def test_text_token_is_its_source(
+        self, source: str, kwargs: dict[str, Any]
+    ) -> None:
+        """Give a text or literal token the source that its end delimits."""
+        tokens = _tokenize(source, **kwargs)
+        texts = [t for t in tokens if t.kind in (TokenKind.TEXT, TokenKind.LITERAL)]
+        assert [t.source(source) for t in texts] == [t.name for t in texts]
+
+    def test_trailing_whitespace_cut_moves_the_end(self) -> None:
+        """End the text token where the whitespace that ``parse`` cuts off starts."""
+        source = "[b]x  \n"
+        tokens = _tokenize(source)
+        assert _split_trailing_whitespace(tokens, None, set()) == "  \n"
+        assert (tokens[-1].name, tokens[-1].source(source)) == ("x", "x")
+
+    def test_token_without_an_end_has_no_source(self) -> None:
+        """Raise for a token built without its end, instead of returning nothing."""
+        with pytest.raises(ValueError, match="has no end"):
+            Token(TokenKind.CLOSE, "b", None, 3).source("[b][/b]")
+
+
 class TestTokenizerStaysLinear:
     """Keep the time to tokenize crafted input in line with its length."""
 
@@ -524,6 +583,56 @@ class TestParseTags:
     def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
         """Build exactly this tree, with the lowercased names and the positions."""
         assert parse(source) == expected
+
+
+class TestAttrTexts:
+    """Parse a tag whose attribute is its text as whole at its opening tag."""
+
+    _ENDS = TagEnds(attr_texts={"img": re.compile(r"/[^\s\[\]]+")})
+
+    def test_tokenizer_marks_the_tag_whole(self) -> None:
+        """Mark the opening tag whole when its attribute matches the pattern."""
+        tokens = _tokenize("[img=/a.png]", attr_texts=self._ENDS.attr_texts)
+        assert tokens == [Token(TokenKind.OPEN, "img", "/a.png", 0, whole=True)]
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[img=/a.png] x",
+                (
+                    TagNode("img", "/a.png", (), self_closing=True, position=0),
+                    TextNode(" x", 12),
+                ),
+                id="whole",
+            ),
+            pytest.param(
+                "[img=500]/a.png[/img]",
+                (TagNode("img", "500", (TextNode("/a.png", 9),), position=0),),
+                id="attribute-that-does-not-match",
+            ),
+            pytest.param(
+                "[img=/a b]x[/img]",
+                (TagNode("img", "/a b", (TextNode("x", 10),), position=0),),
+                id="attribute-that-matches-only-in-part",
+            ),
+            pytest.param(
+                "[img]/a.png[/img]",
+                (TagNode("img", None, (TextNode("/a.png", 5),), position=0),),
+                id="no-attribute",
+            ),
+        ],
+    )
+    def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
+        """Make a self-closing node only when the whole attribute matches."""
+        assert parse(source, ends=self._ENDS) == expected
+
+    def test_whole_tag_is_not_open_around_a_raw_tag(self) -> None:
+        """Keep ``[/img]`` in an unclosed raw tag after a whole ``[img=...]``."""
+        source = "[img=/a.png][code]x[/img]"
+        assert raw_contents(source, {"code"}, ends=self._ENDS) == [
+            RawContent(18, len(source), "code", "text")
+        ]
 
 
 class TestParseOptions:

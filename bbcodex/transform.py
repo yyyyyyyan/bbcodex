@@ -120,6 +120,7 @@ _CELL_PIPE_RE = re.compile(
 _BLOCK_NEXT = 1
 _BREAK_NEXT = 2
 _CONTENT_MARK = "\x00content\x00"
+_ATTR_OVERHEAD = len("[=")
 _TRAILING_BLANK = " \t" + SPAN_MARKS
 """What a paragraph break drops from the end of a line, marks aside."""
 _EDGE_OR_MARK = EDGE_WHITESPACE + SPAN_MARKS
@@ -251,10 +252,17 @@ class TagDef:
         its attribute, such as ``"1"`` for ``[h1]`` with the ``heading``
         role. A preset that has no such variant renders the role's own
         definition.
+    :param attr_as_text: Regular expression that an attribute matches in
+        full when it is the tag's text, as the URL is in Gazelle's
+        ``[img=URL]``. It matches the attribute as written, quotes included.
+        Such a tag is whole at its opening tag: it has no content and no
+        closing tag, and it renders as the same tag with the attribute as
+        its text and no attribute, so ``attr_pattern`` applies only to the
+        tag when it is not whole.
     :raises ValueError: If the fields mix two modes, or break a rule for
-        templates, items, variants or ``attr_pattern``.
+        templates, items, variants, ``attr_pattern`` or ``attr_as_text``.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
-        ``attr_pattern`` or ``variant`` has the wrong type.
+        ``attr_pattern``, ``variant`` or ``attr_as_text`` has the wrong type.
     """
 
     template: str | None = None
@@ -283,7 +291,9 @@ class TagDef:
 
     attr_pattern: str | None = None
     reopen: bool = True
+
     variant: str | None = None
+    attr_as_text: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -308,9 +318,11 @@ class TagDef:
             sets a field that is not a rendering field, if ``variant`` is
             set without ``role``, or if ``attr_pattern`` is not a regular
             expression with a group, or is set on a regex tag or on a tag
-            that never uses ``{attr}``. ``_check_item`` and
-            ``_check_variant`` raise ``TypeError`` for a field of the wrong
-            type.
+            that never uses ``{attr}``, or if ``attr_as_text`` is not a
+            regular expression, or is set on a raw, self-closing, item or
+            regex tag. ``_check_item``, ``_check_variant`` and
+            ``_check_attr_as_text`` raise ``TypeError`` for a field of the
+            wrong type.
         """
         _check_item(self)
         _check_variant(self)
@@ -354,6 +366,7 @@ class TagDef:
             )
             raise ValueError(msg)
         _check_attr_pattern(self, regex)
+        _check_attr_as_text(self, regex)
 
 
 def quoted_names(names: Iterable[str]) -> str:
@@ -411,6 +424,57 @@ def _check_attr_pattern(tag_def: TagDef, regex: list[str]) -> None:
             "remove it or use the attribute in a template"
         )
         raise ValueError(msg)
+
+
+def _check_attr_as_text(tag_def: TagDef, regex: list[str]) -> None:
+    """Reject an ``attr_as_text`` that is unusable or contradicts how the tag parses.
+
+    :param tag_def: The definition to check.
+    :param regex: The regex fields that the definition sets.
+    :raises TypeError: If the pattern is not a string.
+    :raises ValueError: If the pattern is not a regular expression, or the
+        tag is raw, self-closing, an item or a regex tag.
+    """
+    pattern = tag_def.attr_as_text
+    if pattern is None:
+        return
+    if not isinstance(pattern, str):
+        msg = f"TagDef attr_as_text must be a string, got {type(pattern).__name__}"
+        raise TypeError(msg)
+    try:
+        _compile_attr_pattern(pattern)
+    except re.error as exc:
+        msg = f"TagDef attr_as_text {pattern!r} is not a regular expression: {exc}"
+        raise ValueError(msg) from exc
+    conflicts = [
+        name
+        for name, value in (
+            ("raw", tag_def.raw),
+            ("self_closing", tag_def.self_closing),
+            ("item_of", tag_def.item_of is not None),
+        )
+        if value
+    ] + regex
+    if conflicts:
+        msg = (
+            f"TagDef sets attr_as_text with {quoted_names(conflicts)}; a tag whose "
+            "attribute is its text is whole at its opening tag, so remove "
+            f"{quoted_names(conflicts)} or remove attr_as_text"
+        )
+        raise ValueError(msg)
+
+
+def attr_text_patterns(tags: Mapping[str, TagDef]) -> dict[str, re.Pattern[str]]:
+    """Return the compiled ``attr_as_text`` of each tag that sets one, for the parser.
+
+    :param tags: Tag definitions.
+    :returns: The pattern of each tag whose attribute can be its text.
+    """
+    return {
+        name: _compile_attr_pattern(tag_def.attr_as_text)
+        for name, tag_def in tags.items()
+        if tag_def.attr_as_text is not None
+    }
 
 
 def _pick_attr(attr: str | None, tag_def: TagDef) -> str | None:
@@ -521,6 +585,7 @@ ROLE_COMPATIBLE_FIELDS = frozenset(
         "line_item",
         "reopen",
         "attr_pattern",
+        "attr_as_text",
         "pattern",
     }
 )
@@ -1523,7 +1588,14 @@ class _Walk:
     protected: bool = False
 
     def enter(self, node: TagNode) -> TagNode:
-        """Drop the markers that a regex tag left in a tag's attribute."""
+        """Ready a tag to render, without the markers a regex tag left in its attribute.
+
+        A tag that is whole because its attribute is its text renders as
+        ``_with_attr_text`` makes it.
+        """
+        texted = _with_attr_text(node, self.tags)
+        if texted is not node:
+            return texted
         if not (self.escape or self.decode) or node.attr is None:
             return node
         return replace(node, attr=strip_markers(node.attr))
@@ -1877,6 +1949,28 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
     )
 
 
+def _with_attr_text(node: TagNode, tags: dict[str, TagDef]) -> TagNode:
+    """Return a tag whose attribute is its text as the tag it stands for.
+
+    That is the same tag with the attribute as its only text and no
+    attribute, so ``[img=URL]`` renders as ``[img]URL[/img]`` does. The text
+    keeps its markers, as any text does until it is marked. Any other tag
+    comes back as it is.
+    """
+    tag_def = tags.get(node.name)
+    if (
+        not node.self_closing
+        or node.attr is None
+        or tag_def is None
+        or tag_def.attr_as_text is None
+    ):
+        return node
+    start = node.position + len(node.name) + _ATTR_OVERHEAD
+    return TagNode(
+        node.name, None, (TextNode(node.attr, start),), position=node.position
+    )
+
+
 def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
     """Tell whether a table is rows of cells that each hold one line of inline content.
 
@@ -1898,6 +1992,7 @@ def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
             if "\n" in node.text:
                 return False
             continue
+        node = _with_attr_text(node, tags)
         tag_def = _definition(tags, node)
         if tag_def is not None and (
             tag_def.pipe_table is not None or _renders_as_block(tag_def)
