@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import functools
+import re
 from typing import TYPE_CHECKING
 
 import pytest
@@ -15,7 +16,16 @@ if TYPE_CHECKING:
 
     from bbcodex.transform import UnknownTagStrategy
 
-_OPENERS = ("[b]", "[i]", "[quote]", "[code]", "[url=http://x]", "[Foo=1]", "[foo]")
+_OPENERS = (
+    "[b]",
+    "[i]",
+    "[quote]",
+    "[code]",
+    "[url=http://x]",
+    "[Foo=1]",
+    "[foo]",
+    "[img width=1]",
+)
 _FILLERS = ("x", "\n", " ")
 _SHORT_PIECES = 3
 _LONG_PIECES = 4
@@ -32,7 +42,7 @@ def _closer(opener: str) -> str:
     :param opener: An opening tag such as ``[url=http://x]``.
     :returns: Its closing tag, such as ``[/url]``.
     """
-    name = opener.removeprefix("[").removesuffix("]").split("=")[0]
+    name = re.split("[= ]", opener.removeprefix("[").removesuffix("]"))[0]
     return f"[/{name}]"
 
 

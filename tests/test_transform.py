@@ -1450,6 +1450,21 @@ class TestUnknownTags:
                 "[img=photo.png]",
                 id="passthrough-self-closing-with-attribute",
             ),
+            pytest.param(
+                {},
+                (
+                    TagNode(
+                        "foo",
+                        "k=v",
+                        (TextNode("bar", 9),),
+                        position=0,
+                        spaced=True,
+                    ),
+                ),
+                {},
+                "[foo k=v]bar[/foo]",
+                id="passthrough-keeps-a-named-attribute",
+            ),
         ],
     )
     def test_strategy(
