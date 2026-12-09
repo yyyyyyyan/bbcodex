@@ -945,6 +945,27 @@ _PRESET_FEATURES = {
 """The features of ``_READER_FEATURES`` that each preset's reader parses."""
 
 
+class TestHeadingClosingSequence:
+    """Keep a ``#`` that ends a heading's text, which Markdown would drop."""
+
+    @pytest.mark.parametrize(
+        ("line", "expected"),
+        [
+            pytest.param(f"# {_marked('Title #')}", "# Title \\#", id="space"),
+            pytest.param(f"## {_marked('a\t##')}", "## a\t\\##", id="tab-and-run"),
+            pytest.param(f"# {_marked('#')}", "# \\#", id="only-a-hash"),
+            pytest.param(f"> ### {_marked('q #')}", "> ### q \\#", id="in-a-quote"),
+            pytest.param(f"# {_marked('C#')}", "# C#", id="no-space-before"),
+            pytest.param(f"# {_marked('a # b')}", "# a # b", id="not-at-the-end"),
+            pytest.param(_marked("# a #"), "\\# a #", id="marker-in-the-text"),
+            pytest.param(f"{_marked('a')} #", "a #", id="hash-from-the-template"),
+        ],
+    )
+    def test_closing_run_in_the_text_is_escaped(self, line: str, expected: str) -> None:
+        """Escape the run's first ``#`` only on a heading that a template opened."""
+        assert escape_marked_line(line, frozenset()) == expected
+
+
 @functools.cache
 def _reader(preset: str) -> MarkdownIt:
     """Build the reader for the Markdown flavor that a preset writes."""
