@@ -1705,6 +1705,10 @@ _LAYER_FILES = {
     "top": 'layers = ["a", "b", "c", "a"]\n',
 }
 """Layers that define, remove and define again, so the order of the tags moves."""
+_MERGED_ORDER = [("q", "q"), ("r", "r"), ("p", "p")]
+"""The tags that ``_LAYER_FILES`` merge into, in order: ``p`` moves to the end."""
+_NOT_A_STRING: Any = 1
+"""A ``role`` of the wrong type, typed ``Any`` to reach the runtime check."""
 
 
 class TestProfileDef:
@@ -1728,13 +1732,16 @@ class TestProfileDef:
             built.raw_ends_at_parent,
         ) == (list(named.tags.items()), named.html_entities, named.raw_ends_at_parent)
 
-    def test_file_layers_merge_as_in_a_profile_file(self, tmp_path: Path) -> None:
-        """Merge layer files, removals and definitions again as a profile file does."""
+    @pytest.mark.parametrize(
+        "name",
+        [pytest.param("top", id="file"), pytest.param(None, id="profile-def")],
+    )
+    def test_file_layers_merge_in_order(self, tmp_path: Path, name: str | None) -> None:
+        """Move a tag that is removed and defined again after the others."""
         _write_files(tmp_path, _LAYER_FILES)
-        built = load_profile(ProfileDef(layers=["a", "b", "c", "a"]), [tmp_path])
-        assert list(built.tags.items()) == list(
-            load_profile("top", [tmp_path]).tags.items()
-        )
+        profile = name or ProfileDef(layers=["a", "b", "c", "a"])
+        tags = load_profile(profile, [tmp_path]).tags
+        assert [(n, t.template) for n, t in tags.items()] == _MERGED_ORDER
 
     def test_profile_def_layers_merge_as_files_do(self, tmp_path: Path) -> None:
         """Merge ``ProfileDef`` layers as the layer files that hold the same do."""
@@ -1753,14 +1760,19 @@ class TestProfileDef:
         assert list(built.tags.items()) == list(
             load_profile("top", [tmp_path]).tags.items()
         )
+        assert [(n, t.template) for n, t in built.tags.items()] == _MERGED_ORDER
 
     def test_shared_layer_is_merged_once(self) -> None:
-        """Merge a layer that many layers share once, so a deep chain stays fast."""
-        profile = ProfileDef(layers=["common"])
-        for _ in range(40):
-            profile = ProfileDef(layers=[profile, profile])
-        assert dict(load_profile(profile, []).tags) == dict(
-            load_profile("common", []).tags
+        """Merge a layer that two layers share once, so a chain of them is linear."""
+
+        def chain(depth: int) -> ProfileDef:
+            profile = ProfileDef(layers=["common"])
+            for _ in range(depth):
+                profile = ProfileDef(layers=[profile, profile])
+            return profile
+
+        assert_scales_linearly(
+            chain, lambda profile: load_profile(profile, []), small=6, large=12
         )
 
     def test_builtin_layer_is_parsed_once(self) -> None:
@@ -1768,22 +1780,52 @@ class TestProfileDef:
         first = load_profile(ProfileDef(layers=["phpbb"]), []).tags["b"]
         assert load_profile(ProfileDef(layers=["phpbb"]), []).tags["b"] is first
 
-    def test_reopen_false_reaches_every_tag_but_a_regex_tag(self) -> None:
-        """Turn off ``reopen`` on each tag but a regex tag, its own value or not."""
+    def test_reopen_false_spares_regex_and_kept_tags(self) -> None:
+        """Turn off ``reopen`` but on a regex tag and a tag in ``keep_reopen``."""
         profile = ProfileDef(
             layers=["common"],
             reopen=False,
             tags={
-                "z": TagDef(template="z{content}", reopen=True),
+                "z": TagDef(template="z{content}"),
+                "k": TagDef(template="k{content}"),
                 "y": TagDef(pattern="a", replace="b"),
             },
+            keep_reopen=["k"],
         )
         tags = load_profile(profile, []).tags
-        assert (tags["b"].reopen, tags["z"].reopen, tags["y"].reopen) == (
+        assert [tags[name].reopen for name in ("b", "z", "k", "y")] == [
             False,
             False,
             True,
+            True,
+        ]
+
+    def test_keep_reopen_matches_a_tag_table_that_sets_reopen(
+        self, tmp_path: Path
+    ) -> None:
+        """Keep a tag reopening on ``gazelle``, as ``reopen = true`` in a file does."""
+        _write_toml(
+            tmp_path / "mine.toml",
+            'layers = ["gazelle"]\n\n[tags.zz]\nrole = "bold"\nreopen = true\n',
         )
+        profile = ProfileDef(
+            layers=[Profile.GAZELLE],
+            tags={"zz": TagDef(role="bold")},
+            keep_reopen=["zz"],
+        )
+        source = "[i]a[zz]b[/i]c[/zz]"
+        assert BBCode(profile).convert(source) == BBCode(
+            "mine", profile_dirs=[tmp_path]
+        ).convert(source)
+
+    def test_layer_file_tag_keeps_its_own_reopen(self, tmp_path: Path) -> None:
+        """Keep the ``reopen`` of a layer file's tag whose table sets it."""
+        _write_toml(
+            tmp_path / "base.toml",
+            '[tags.zz]\ntemplate = "z{content}"\nreopen = true\n',
+        )
+        profile = ProfileDef(layers=["base"], reopen=False)
+        assert load_profile(profile, [tmp_path]).tags["zz"].reopen
 
     def test_markdown_preset_can_be_a_preset_def(self) -> None:
         """Render with the ``PresetDef`` that the profile names, by default."""
@@ -1903,6 +1945,18 @@ class TestProfileDef:
                 ValueError,
                 r"^Unknown stored_form 'nope'",
                 id="unknown-stored-form",
+            ),
+            pytest.param(
+                {"tags": {"z": TagDef(role=_NOT_A_STRING)}},
+                TypeError,
+                r"^Tag 'z': 'role' must be a string, got int$",
+                id="role-not-a-string",
+            ),
+            pytest.param(
+                {"tags": {"z": TagDef(template="z")}, "keep_reopen": ["z", "w"]},
+                ValueError,
+                r"^ProfileDef keep_reopen names 'w', which its tags don't define$",
+                id="keep-reopen-undefined",
             ),
         ],
     )

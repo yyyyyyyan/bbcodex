@@ -201,9 +201,9 @@ print(BBCode(myforum).convert("[strike]old[/strike] [rainbow]hi[/rainbow]"))
 ~~old~~ hi
 ```
 
-bbcodex checks a `ProfileDef` when you build it, by the rules of a profile file. A field that breaks one of them raises `ValueError` there, a value of the wrong type raises `TypeError`, and a layer name that is not a [valid name](#names) raises `InvalidNameError`. A layer that is a `ProfileDef` can't set `markdown_preset` or `unknown_tags`, as a layer file can't. A tag field counts as set when it differs from its default. So with `reopen=False` every tag but a regex tag gets `reopen = false`, including a `TagDef` that sets `reopen=True`, which a profile file's tag table could keep.
+bbcodex checks a `ProfileDef` when you build it, by the rules of a profile file. A field that breaks one of them raises `ValueError` there, a value of the wrong type raises `TypeError`, and a layer name that is not a [valid name](#names) raises `InvalidNameError`. A layer that is a `ProfileDef` can't set `markdown_preset` or `unknown_tags`, as a layer file can't. A tag field counts as set when it differs from its default. `TagDef(reopen=True)` is the default, so it can't say that a tag keeps reopening under a profile's `reopen=False`, as `reopen = true` in a tag table does. Name such tags in `keep_reopen` instead. A tag that a layer file defines keeps the `reopen` its table sets.
 
-A layer name is looked up when you create `BBCode`: in its `profile_dirs` first, then among the built-in profiles, as for a profile file in `profile_dirs`. A name that matches no profile raises `ProfileNotFoundError`.
+A layer name is looked up when you create `BBCode`: in its `profile_dirs` first, then among the built-in profiles, as for a profile file in `profile_dirs`. A name that matches no profile raises `ProfileNotFoundError`. A `markdown_preset` name is looked up and checked then too, as a profile file's is.
 
 ### Names
 
