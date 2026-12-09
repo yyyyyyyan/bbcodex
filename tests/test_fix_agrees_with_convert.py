@@ -26,7 +26,14 @@ _OPENERS = (
     "[foo]",
     "[img width=1]",
     "[img=/a]",
+    "==",
+    "===",
+    "[[",
 )
+_DELIMITED_CLOSERS = {"==": "==", "===": "===", "[[": "]]"}
+"""The closing string of each opener that Gazelle reads as a delimited tag."""
+_DELIMITED_OPENERS = ("[b]", "[u]", "[code]", "==", "===", "[[")
+"""The openers of the longer sweep of Gazelle's delimited tags."""
 _FILLERS = ("x", "\n", " ")
 _SHORT_PIECES = 3
 _LONG_PIECES = 4
@@ -40,14 +47,17 @@ _REGEX_PATTERN_REASON = (
 def _closer(opener: str) -> str:
     """Return the closing tag of an opening tag.
 
-    :param opener: An opening tag such as ``[url=http://x]``.
-    :returns: Its closing tag, such as ``[/url]``.
+    :param opener: An opening tag such as ``[url=http://x]``, or the
+        opening string of a delimited tag, such as ``==``.
+    :returns: Its closing tag, such as ``[/url]``, or closing string.
     """
+    if opener in _DELIMITED_CLOSERS:
+        return _DELIMITED_CLOSERS[opener]
     name = re.split("[= ]", opener.removeprefix("[").removesuffix("]"))[0]
     return f"[/{name}]"
 
 
-def _documents(max_pieces: int) -> tuple[str, ...]:
+def _documents(max_pieces: int, openers: tuple[str, ...] = _OPENERS) -> tuple[str, ...]:
     """Yield every document of up to ``max_pieces`` pieces, in a fixed order.
 
     A piece is an opening tag, a closing tag of a tag that is open at that
@@ -57,6 +67,7 @@ def _documents(max_pieces: int) -> tuple[str, ...]:
     tag matches nothing, which makes it an orphan.
 
     :param max_pieces: The most pieces in a document.
+    :param openers: The opening tags and strings to build from.
     :returns: The documents, shortest first.
     """
     level: list[tuple[str, tuple[str, ...]]] = [("", ())]
@@ -65,7 +76,7 @@ def _documents(max_pieces: int) -> tuple[str, ...]:
         following: list[tuple[str, tuple[str, ...]]] = []
         for text, stack in level:
             following.extend((text + piece, stack) for piece in _FILLERS)
-            following.extend((text + opener, (*stack, opener)) for opener in _OPENERS)
+            following.extend((text + opener, (*stack, opener)) for opener in openers)
             for opener in dict.fromkeys(stack):
                 index = stack.index(opener)
                 following.append(
@@ -97,18 +108,22 @@ _RULES: dict[str, Callable[[BBCode, str, str], bool]] = {
 
 @functools.cache
 def _broken(
-    profile: str, unknown_tags: UnknownTagStrategy, pieces: int
+    profile: str,
+    unknown_tags: UnknownTagStrategy,
+    pieces: int,
+    openers: tuple[str, ...] = _OPENERS,
 ) -> dict[str, tuple[str, ...]]:
     """Find the documents that break each rule, once for all the tests.
 
     :param profile: The profile to convert with.
     :param unknown_tags: How unknown tags are handled.
     :param pieces: The most pieces in a document.
+    :param openers: The opening tags and strings to build from.
     :returns: For each rule, up to five of the shortest documents that break it.
     """
     bb = BBCode(profile=profile, unknown_tags=unknown_tags)
     broken: dict[str, list[str]] = {rule: [] for rule in _RULES}
-    for text in _documents(pieces):
+    for text in _documents(pieces, openers):
         fixed = bb.fix(text)
         for rule, holds in _RULES.items():
             if len(broken[rule]) < 5 and not holds(bb, text, fixed):
@@ -138,6 +153,12 @@ class TestFixAgreesWithConvert:
     def test_every_longer_document(self, rule: str) -> None:
         """Hold one rule for every document of up to four pieces."""
         assert _broken("common", "passthrough", _LONG_PIECES)[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_every_longer_delimited_document(self, rule: str) -> None:
+        """Hold one rule for Gazelle's headings and wiki links, in up to four pieces."""
+        broken = _broken("gazelle", "passthrough", _LONG_PIECES, _DELIMITED_OPENERS)
+        assert broken[rule] == ()
 
     @pytest.mark.parametrize("rule", _RULES)
     def test_unknown_tags_that_are_stripped(self, rule: str) -> None:

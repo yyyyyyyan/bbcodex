@@ -342,6 +342,9 @@ class TestLayerComposition:
 def _raw_tag_pairs() -> list[tuple[str, str]]:
     """List every ``(profile, raw tag)`` pair the built-in profiles define.
 
+    A raw tag written between two strings, such as Gazelle's ``[[Page]]``,
+    has no ``[name]`` form to leave unclosed, so it is left out.
+
     :returns: Sorted pairs, one per raw tag of each profile.
     """
     return [
@@ -350,7 +353,7 @@ def _raw_tag_pairs() -> list[tuple[str, str]]:
         for tag in sorted(
             name
             for name, tag_def in BBCode(profile=profile).tags.items()
-            if tag_def.raw
+            if tag_def.raw and tag_def.open is None
         )
     ]
 

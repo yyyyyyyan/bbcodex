@@ -70,6 +70,7 @@ _TAG_HEAD_RE = re.compile(
 
 
 _BRACKET_RE = re.compile(r"[\[\]]")
+_LINE_END_RE = re.compile(r"[\r\n]")
 _BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
 
@@ -88,6 +89,275 @@ class _TagMatch:
     name: str
     attr: str | None
     spaced: bool = False
+
+
+@dataclass(frozen=True, slots=True)
+class Delimiters:
+    """The strings that write a tag in place of ``[name]`` and ``[/name]``.
+
+    The tag holds what is between them, on one line, and the content is not
+    only whitespace. It holds no character of either string, outside the
+    content of a raw tag that closes on the line. A raw tag's content holds
+    text only, so there only the closing string's characters end it, and
+    the content may not hold the whole opening string. When both are the
+    same run of one character, as ``==`` is, a run of that character
+    delimits the tag only when it is the whole run, so ``===x===`` is not a
+    ``==`` tag.
+
+    :param open: The string that opens the tag, such as ``==`` or ``[[``.
+    :param close: The string that closes it, such as ``==`` or ``]]``.
+    """
+
+    open: str
+    close: str
+
+    @property
+    def run(self) -> str | None:
+        """The character that both strings repeat, or ``None``."""
+        if self.open == self.close and len(set(self.open)) == 1:
+            return self.open[0]
+        return None
+
+
+@dataclass(frozen=True, slots=True)
+class _Delimited:
+    """A delimited tag found in the text: where it opens, its content, and its end."""
+
+    name: str
+    start: int
+    content_start: int
+    content_end: int
+    end: int
+
+
+class _DelimitedScanner:
+    """Find the delimited tags of one text, as ``Delimiters`` says they are written.
+
+    A scan from an opener stops at the first character of either string,
+    or at the line break, so a failed opener costs the distance to it, and
+    each stretch of a line is read once per kind of opener. The content of a
+    raw tag in the way is skipped when the raw tag closes on the line. The
+    content of a raw delimited tag stops only at the closing string's
+    characters, and where that scan ended is kept, so that the openers
+    before it don't scan the same stretch again. The next tag found is
+    kept, and a later search that starts before it returns it again
+    without a scan.
+    """
+
+    __slots__ = (
+        "_closes",
+        "_found",
+        "_from",
+        "_kinds",
+        "_line",
+        "_next_close",
+        "_opener_re",
+        "_parent_ends",
+        "_raw",
+        "_raw_ends",
+        "_raw_re",
+        "_stops",
+        "_tags",
+        "_text",
+    )
+
+    def __init__(
+        self,
+        text: str,
+        delimited: Mapping[str, Delimiters],
+        raw_tags: set[str],
+        tags: _TagScanner,
+        *,
+        raw_ends_at_parent: bool = False,
+    ) -> None:
+        self._text = text
+        self._tags = tags
+        self._parent_ends = raw_ends_at_parent
+        self._line = (len(text) + 1, len(text))
+        self._next_close = (len(text) + 1, -1)
+        self._kinds = {d.open: (name, d) for name, d in delimited.items()}
+        openers = sorted(self._kinds, key=len, reverse=True)
+        self._opener_re = re.compile("|".join(map(re.escape, openers)))
+        self._raw = frozenset(name for name in delimited if name in raw_tags)
+        self._stops = {
+            name: _char_class(d.close if name in self._raw else d.open + d.close)
+            for name, d in delimited.items()
+        }
+        self._raw_ends: dict[str, tuple[int, int | None]] = {}
+        names = "|".join(re.escape(name) for name in sorted(raw_tags))
+        self._raw_re = (
+            re.compile(rf"\[(?:{names})[\]= ]", re.IGNORECASE) if raw_tags else None
+        )
+        self._closes: dict[str, tuple[int, int]] = {}
+        self._found: _Delimited | None = None
+        self._from = len(text) + 1
+
+    def search_within(self, pos: int, limit: int) -> _Delimited | None:
+        """Find the first delimited tag from ``pos`` that ends by ``limit``."""
+        found = self.search(pos)
+        while found is not None and found.start < limit and found.end > limit:
+            found = self.search(found.start + 1)
+        return found if found is not None and found.start < limit else None
+
+    def search(self, pos: int) -> _Delimited | None:
+        """Find the first delimited tag that starts at or after ``pos``."""
+        found = self._found
+        if not (self._from <= pos and (found is None or found.start >= pos)):
+            self._found = found = self._find(pos)
+            self._from = pos
+        return found
+
+    def _find(self, pos: int) -> _Delimited | None:
+        """Scan for the first delimited tag from ``pos``."""
+        text = self._text
+        while (m := self._opener_re.search(text, pos)) is not None:
+            start = m.start()
+            name, delimiters = self._kinds[m.group()]
+            char = delimiters.run
+            next_pos = start + 1
+            if char is not None:
+                run_end = _run_end(text, start, char)
+                next_pos = run_end
+                kind = self._kinds.get(text[start:run_end])
+                if (start and text[start - 1] == char) or kind is None:
+                    pos = next_pos
+                    continue
+                name, delimiters = kind
+            content_start = start + len(delimiters.open)
+            stop = (
+                self._raw_stop(name, content_start)
+                if name in self._raw
+                else self._stop(name, content_start)
+            )
+            if (
+                stop is not None
+                and _NON_SPACE_RE.search(text, content_start, stop) is not None
+                and self._closes_at(delimiters, stop)
+                and (
+                    name not in self._raw
+                    or text.find(delimiters.open, content_start, stop) == -1
+                )
+            ):
+                return _Delimited(
+                    name, start, content_start, stop, stop + len(delimiters.close)
+                )
+            pos = next_pos
+        return None
+
+    def _closes_at(self, delimiters: Delimiters, pos: int) -> bool:
+        """Tell whether the closing string starts at ``pos``, as a whole run if one."""
+        char = delimiters.run
+        if char is None:
+            return self._text.startswith(delimiters.close, pos)
+        return _run_end(self._text, pos, char) - pos == len(delimiters.close)
+
+    def _stop(self, name: str, start: int) -> int | None:
+        """Return where the content from ``start`` meets a delimiter character.
+
+        Return ``None`` when the line ends first, or when a raw tag on the
+        line is not closed on it. With ``raw_ends_at_parent``, a raw tag's
+        content ends at the first closing tag after it, as on such a
+        platform it ends at the closing tag of a tag around it, and the
+        scan goes on from there.
+        """
+        text = self._text
+        eol = self._line_end(start)
+        stops = self._stops[name]
+        pos = start
+        while True:
+            stop = stops.search(text, pos, eol)
+            limit = eol if stop is None else stop.start()
+            raw = (
+                None if self._raw_re is None else self._raw_re.search(text, pos, limit)
+            )
+            if raw is None:
+                return limit if stop is not None else None
+            tag = self._tags.match(raw.start())
+            if tag is None or tag.closing:
+                pos = raw.start() + 1
+                continue
+            raw_name = tag.name.lower()
+            if self._parent_ends:
+                close = self._closing_tag(tag.end)
+                if close == -1 or close >= eol:
+                    return None
+                own = text[close : close + len(raw_name) + _CLOSING_TAG_OVERHEAD]
+                if own.lower() != f"[/{raw_name}]":
+                    pos = close
+                    continue
+            else:
+                close = self._raw_close(raw_name, tag.end)
+                if close == -1 or close >= eol:
+                    return None
+            pos = close + len(raw_name) + _CLOSING_TAG_OVERHEAD
+
+    def _raw_stop(self, name: str, start: int) -> int | None:
+        """Return where a raw delimited tag's content from ``start`` meets its closer.
+
+        Return ``None`` when the line ends first. A search that starts
+        inside the stretch that the last one read gives the same answer.
+        """
+        cached = self._raw_ends.get(name)
+        if cached is not None and cached[0] <= start:
+            last = cached[1]
+            if last is not None and start <= last:
+                return last
+            if last is None and start <= self._line_end(cached[0]):
+                return None
+        text = self._text
+        found = self._stops[name].search(text, start, self._line_end(start))
+        stop = None if found is None else found.start()
+        self._raw_ends[name] = (start, stop)
+        return stop
+
+    def _line_end(self, start: int) -> int:
+        """Return where the line that holds ``start`` ends, at a CR or LF or the end.
+
+        ``validate`` and ``fix`` read the text before ``convert`` turns each
+        CR into a line break, so a CR ends a line here too. The last line
+        found is kept, so the openers on one line don't search it again.
+        """
+        line_start, line_end = self._line
+        if not (line_start <= start <= line_end):
+            found = _LINE_END_RE.search(self._text, start)
+            line_end = len(self._text) if found is None else found.start()
+            self._line = (start, line_end)
+        return line_end
+
+    def _closing_tag(self, start: int) -> int:
+        """Find the first closing tag from ``start``, or ``-1``, reusing the last."""
+        searched, found = self._next_close
+        if not (searched <= start and (found == -1 or start <= found)):
+            m = _CLOSE_RE.search(self._text, start)
+            found = -1 if m is None else m.start()
+            self._next_close = (start, found)
+        return found
+
+    def _raw_close(self, name: str, start: int) -> int:
+        """Find a raw tag's closing tag from ``start``, reusing the last search."""
+        cached = self._closes.get(name)
+        if (
+            cached is not None
+            and cached[0] <= start
+            and (cached[1] == -1 or start <= cached[1])
+        ):
+            return cached[1]
+        found = _find_raw_close(self._text, name, start)
+        self._closes[name] = (start, found)
+        return found
+
+
+def _char_class(chars: str) -> re.Pattern[str]:
+    """Return a pattern that matches any one of ``chars``."""
+    return re.compile(f"[{re.escape(''.join(sorted(set(chars))))}]")
+
+
+def _run_end(text: str, start: int, char: str) -> int:
+    """Return where the run of ``char`` that starts at ``start`` ends."""
+    end = start
+    while end < len(text) and text[end] == char:
+        end += 1
+    return end
 
 
 @dataclass(frozen=True, slots=True)
@@ -516,6 +786,10 @@ class TagEnds:
     :param attr_texts: The tags that end at their own opening tag when their
         attribute matches a pattern in full, as Gazelle's ``[img=URL]`` does,
         each with its pattern. The attribute is then the tag's text.
+    :param delimited: The tags written between two strings in place of
+        ``[name]`` and ``[/name]``, such as Gazelle's ``==Heading==``, each
+        with its strings. The closing string ends such a tag, and the tags
+        left open in it, so it is never opened again after a misnest.
     """
 
     paragraph: frozenset[str] = frozenset()
@@ -523,6 +797,8 @@ class TagEnds:
     no_reopen: frozenset[str] = frozenset()
     raw_ends_at_parent: bool = False
     attr_texts: Mapping[str, re.Pattern[str]] = field(default_factory=dict, hash=False)
+
+    delimited: Mapping[str, Delimiters] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -598,6 +874,7 @@ class _OpenTags:
         "_open_paragraphs",
         "_regex_ends",
         "_regex_starts",
+        "delimited",
         "paragraph_tags",
         "raw_tags",
         "reopen_budget",
@@ -625,8 +902,11 @@ class _OpenTags:
         self.raw_tags = raw_tags
         self.paragraph_tags = frozenset(tag.lower() for tag in ends.paragraph)
         self.scopes = _ItemScopes(items or {})
+        self.delimited = ends.delimited
         self._no_reopen = (
-            frozenset(tag.lower() for tag in ends.no_reopen) | self.scopes.containers
+            frozenset(tag.lower() for tag in ends.no_reopen)
+            | self.scopes.containers
+            | frozenset(ends.delimited)
         )
         self.reopens = reopens
 
@@ -702,6 +982,11 @@ class _OpenTags:
     def item_rule(self, name: str) -> ItemRule | None:
         """Return how a tag ends if it is an item, else ``None``."""
         return self.scopes.rules.get(name)
+
+    def closer(self, name: str) -> str:
+        """Return the string that closes a tag: its ``[/name]``, or its delimiter."""
+        delimiters = self.delimited.get(name)
+        return f"[/{name}]" if delimiters is None else delimiters.close
 
     def reopen_after(
         self, name: str, attr: str | None, position: int, *, spaced: bool = False
@@ -872,6 +1157,8 @@ class _TagState:
         comes later (see ``TagEnds``).
     :param attr_texts: The tags whose attribute can be their text, with the
         pattern it must match (see ``TagEnds``).
+    :param delimited: The names of the tags written between two strings,
+        which have no ``[name]`` form and are never opened again.
     """
 
     __slots__ = (
@@ -881,6 +1168,7 @@ class _TagState:
         "_reopens",
         "_unknown",
         "attr_texts",
+        "delimited",
         "known_tags",
         "raw_ends_at_parent",
         "raw_tags",
@@ -899,10 +1187,12 @@ class _TagState:
         *,
         raw_ends_at_parent: bool = False,
         attr_texts: Mapping[str, re.Pattern[str]] | None = None,
+        delimited: frozenset[str] = frozenset(),
     ) -> None:
         self._open = _NameStack(items)
         self.attr_texts = attr_texts or {}
-        self._no_reopen = no_reopen | self._open.scopes.containers
+        self.delimited = delimited
+        self._no_reopen = no_reopen | self._open.scopes.containers | delimited
         self._reopens = reopen_budget > 0
         self.raw_ends_at_parent = raw_ends_at_parent
         self._unknown: Counter[str] = Counter()
@@ -1108,7 +1398,9 @@ def _tokenize_tag(
     Return the position where tokenizing goes on.
     """
     name = m.name.lower()
-    if state.known_tags is not None and name not in state.known_tags:
+    if (
+        state.known_tags is not None and name not in state.known_tags
+    ) or name in state.delimited:
         tokens.append(
             Token(TokenKind.LITERAL, text[m.start : m.end], None, m.start, end=m.end)
         )
@@ -1155,6 +1447,7 @@ def _tokenize(
     *,
     raw_ends_at_parent: bool = False,
     attr_texts: Mapping[str, re.Pattern[str]] | None = None,
+    delimited: Mapping[str, Delimiters] | None = None,
 ) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
@@ -1170,6 +1463,12 @@ def _tokenize(
     around a raw tag ends its content even before its own closing tag. A tag
     in ``attr_texts`` whose attribute matches its pattern in full is whole
     at its opening tag, as a self-closing tag is.
+
+    A tag in ``delimited`` is written between its two strings (see
+    ``Delimiters``). Its opening string is read before a tag that starts at
+    the same place. Its closing string ends it, and a tag inside it that
+    would run past that string is text. A raw one is read whole, as its
+    content can't hold a tag.
     """
     if raw_tags is None:
         raw_tags = set()
@@ -1186,26 +1485,90 @@ def _tokenize(
         no_reopen,
         raw_ends_at_parent=raw_ends_at_parent,
         attr_texts=attr_texts,
+        delimited=frozenset(delimited or ()),
     )
     last_end = 0
     scanner = _TagScanner(text)
-
-    while (m := scanner.search(last_end)) is not None:
-        start = m.start
-        if start > last_end:
-            tokens.append(
-                Token(TokenKind.TEXT, text[last_end:start], None, last_end, end=start)
-            )
-            state.text(text[last_end:start])
-
-        last_end = _tokenize_tag(m, text, tokens, state)
-
-    if last_end < len(text):
-        tokens.append(
-            Token(TokenKind.TEXT, text[last_end:], None, last_end, end=len(text))
+    found = (
+        None
+        if delimited is None or not delimited
+        else _DelimitedScanner(
+            text, delimited, raw_tags, scanner, raw_ends_at_parent=raw_ends_at_parent
         )
+    )
+    closers: list[_Delimited] = []
 
+    ahead: _TagMatch | None = None
+    searched = len(text) + 1
+    while True:
+        limit = closers[-1].content_end if closers else len(text)
+        if not (searched <= last_end and (ahead is None or ahead.start >= last_end)):
+            ahead = scanner.search(last_end)
+            searched = last_end
+        m = ahead if ahead is not None and ahead.end <= limit else None
+        d = None if found is None else found.search_within(last_end, limit)
+        if d is not None and (m is None or d.start <= m.start):
+            _add_text_token(tokens, state, text, last_end, d.start)
+            last_end = _open_delimited(d, text, tokens, state, raw_tags)
+            if last_end == d.content_start:
+                closers.append(d)
+        elif m is not None:
+            _add_text_token(tokens, state, text, last_end, m.start)
+            last_end = _tokenize_tag(m, text, tokens, state)
+        elif closers:
+            closer = closers.pop()
+            _add_text_token(tokens, state, text, last_end, closer.content_end)
+            tokens.append(
+                Token(
+                    TokenKind.CLOSE,
+                    closer.name,
+                    None,
+                    closer.content_end,
+                    end=closer.end,
+                )
+            )
+            state.close(closer.name)
+            last_end = closer.end
+        else:
+            break
+
+    _add_text_token(tokens, state, text, last_end, len(text))
     return tokens
+
+
+def _add_text_token(
+    tokens: list[Token], state: _TagState, text: str, start: int, end: int
+) -> None:
+    """Append the text from ``start`` to ``end`` as a token, if there is any."""
+    if start < end:
+        tokens.append(Token(TokenKind.TEXT, text[start:end], None, start, end=end))
+        state.text(text[start:end])
+
+
+def _open_delimited(
+    d: _Delimited, text: str, tokens: list[Token], state: _TagState, raw_tags: set[str]
+) -> int:
+    """Append the opening of a delimited tag, and return where tokenizing goes on.
+
+    A raw one is appended whole, with its content and its closing string,
+    and tokenizing goes on after it. Any other one is opened, and its
+    content is tokenized next.
+    """
+    tokens.append(Token(TokenKind.OPEN, d.name, None, d.start, end=d.content_start))
+    if d.name not in raw_tags:
+        state.open(d.name, None)
+        return d.content_start
+    tokens.append(
+        Token(
+            TokenKind.LITERAL,
+            text[d.content_start : d.content_end],
+            None,
+            d.content_start,
+            end=d.content_end,
+        )
+    )
+    tokens.append(Token(TokenKind.CLOSE, d.name, None, d.content_end, end=d.end))
+    return d.end
 
 
 class RawContent(NamedTuple):
@@ -1263,9 +1626,13 @@ def raw_contents(
     """
     names = "|".join(re.escape(name) for name in sorted(raw_tags))
     opener_re = re.compile(rf"\[(?:{names})[\]= ]", re.IGNORECASE)
-    if opener_re.search(text) is None:
+    delimited = {} if ends is None else ends.delimited
+    raw_delimited = any(
+        name in raw_tags and d.open in text for name, d in delimited.items()
+    )
+    if opener_re.search(text) is None and not raw_delimited:
         return []
-    if _BRACKET_IN_ATTR_RE.search(text) is None:
+    if _BRACKET_IN_ATTR_RE.search(text) is None and not raw_delimited:
         contents = _closed_raw_contents(text, opener_re)
         if contents is not None and not (
             ends is not None
@@ -1385,6 +1752,7 @@ def _tokenize_for_parse(
         frozenset(tag.lower() for tag in ends.no_reopen) if ends else frozenset(),
         raw_ends_at_parent=ends is not None and ends.raw_ends_at_parent,
         attr_texts=ends.attr_texts if ends else None,
+        delimited=ends.delimited if ends else None,
     )
 
 
@@ -1495,7 +1863,7 @@ def _notify_mismatched(
         message = (
             "Unclosed tag"
             if entry.name in stack.raw_tags
-            else f"Misnested tag: closed by [/{closing_name}]"
+            else f"Misnested tag: closed by {stack.closer(closing_name)}"
         )
         on_recovery(RecoveryInfo(entry.name, message, entry.position))
 

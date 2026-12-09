@@ -11,6 +11,7 @@ from bbcodex.ast import Node, TagNode, TextNode
 from bbcodex.parser import (
     _split_trailing_whitespace,
     _tokenize,
+    Delimiters,
     ItemRule,
     MAX_NESTING_DEPTH,
     parse,
@@ -633,6 +634,151 @@ class TestAttrTexts:
         assert raw_contents(source, {"code"}, ends=self._ENDS) == [
             RawContent(18, len(source), "code", "text")
         ]
+
+
+class TestDelimitedTags:
+    """Read a tag written between two strings, such as ``==x==`` or ``[[x]]``."""
+
+    _ENDS = TagEnds(
+        delimited={
+            "h2": Delimiters("==", "=="),
+            "h3": Delimiters("===", "==="),
+            "wiki": Delimiters("[[", "]]"),
+        }
+    )
+
+    def test_tokens(self) -> None:
+        """Open at the first string and close at the second, each with its end."""
+        tokens = _tokenize("==a==", delimited=self._ENDS.delimited)
+        assert [(t.kind, t.name, t.position, t.end) for t in tokens] == [
+            (TokenKind.OPEN, "h2", 0, 2),
+            (TokenKind.TEXT, "a", 2, 3),
+            (TokenKind.CLOSE, "h2", 3, 5),
+        ]
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "x ==a== y",
+                (
+                    TextNode("x ", 0),
+                    TagNode("h2", None, (TextNode("a", 4),), position=2),
+                    TextNode(" y", 7),
+                ),
+                id="heading",
+            ),
+            pytest.param(
+                "===a===",
+                (TagNode("h3", None, (TextNode("a", 3),), position=0),),
+                id="longer-run",
+            ),
+            pytest.param(
+                "==[b]a[/b]==",
+                (
+                    TagNode(
+                        "h2",
+                        None,
+                        (TagNode("b", None, (TextNode("a", 5),), position=2),),
+                        position=0,
+                    ),
+                ),
+                id="tag-inside",
+            ),
+            pytest.param(
+                "[[a]]",
+                (TagNode("wiki", None, (TextNode("a", 2),), position=0),),
+                id="brackets",
+            ),
+            pytest.param(
+                "[[[a]]]",
+                (
+                    TextNode("[", 0),
+                    TagNode("wiki", None, (TextNode("a", 3),), position=1),
+                    TextNode("]", 6),
+                ),
+                id="brackets-in-brackets",
+            ),
+            pytest.param(
+                "[[a [[b]]",
+                (
+                    TextNode("[[a ", 0),
+                    TagNode("wiki", None, (TextNode("b", 6),), position=4),
+                ),
+                id="innermost-brackets",
+            ),
+        ],
+    )
+    def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
+        """Make a node named for the tag, with what is between the strings."""
+        assert parse(source, ends=self._ENDS) == expected
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("==a===", id="closing-run-too-long"),
+            pytest.param("=====a=====", id="run-with-no-tag"),
+            pytest.param("==a", id="no-closing-string"),
+            pytest.param("====", id="no-content"),
+            pytest.param("==a\nb==", id="line-break"),
+            pytest.param("==[url=u]a[/url]==", id="delimiter-character-inside"),
+            pytest.param("[[a]b]]", id="bracket-inside"),
+            pytest.param("a ==b", id="opener-at-the-end"),
+        ],
+    )
+    def test_text_that_is_no_tag(self, source: str) -> None:
+        """Keep the strings as text when the rules leave no tag between them."""
+        nodes = parse(source, ends=self._ENDS)
+        assert all(
+            node.name not in self._ENDS.delimited
+            for node in nodes
+            if isinstance(node, TagNode)
+        )
+
+    def test_bracket_form_is_text(self) -> None:
+        """Keep ``[h2]x[/h2]`` as text: a delimited tag has no bracket form."""
+        assert parse("[h2]x[/h2]", ends=self._ENDS) == (
+            TextNode("[h2]", 0),
+            TextNode("x", 4),
+            TextNode("[/h2]", 5),
+        )
+
+    def test_raw_tag_inside_is_skipped(self) -> None:
+        """Read past a raw tag that closes on the line, ``==`` in its content too."""
+        nodes = parse("==[code]a==b[/code]==", raw_tags={"code"}, ends=self._ENDS)
+        assert [node.name for node in nodes if isinstance(node, TagNode)] == ["h2"]
+
+    def test_unclosed_raw_tag_makes_no_tag(self) -> None:
+        """Make no heading from a ``==`` whose line holds a raw tag left open."""
+        nodes = parse("a == b [code]x == y", raw_tags={"code"}, ends=self._ENDS)
+        assert [node.name for node in nodes if isinstance(node, TagNode)] == ["code"]
+
+    def test_closer_ends_a_tag_left_open(self) -> None:
+        """End a tag left open in the content at the closing string, and say so."""
+        issues: list[RecoveryInfo] = []
+        nodes = parse("==[b]a==", on_recovery=issues.append, ends=self._ENDS)
+        assert nodes == (
+            TagNode(
+                "h2",
+                None,
+                (TagNode("b", None, (TextNode("a", 5),), position=2),),
+                position=0,
+            ),
+        )
+        assert issues == [RecoveryInfo("b", "Misnested tag: closed by ==", 2)]
+
+    def test_misnested_tag_is_not_opened_again(self) -> None:
+        """End a delimited tag at a closing tag around it, and drop its closer."""
+        nodes = parse("[b]==a[/b]== c", repair=Repair.REOPEN, ends=self._ENDS)
+        assert nodes == (
+            TagNode(
+                "b",
+                None,
+                (TagNode("h2", None, (TextNode("a", 5),), position=3),),
+                position=0,
+            ),
+            TextNode(" c", 12),
+        )
 
 
 class TestParseOptions:

@@ -1180,23 +1180,6 @@ class TestBuiltinRegexTags:
             large=10_000,
         )
 
-    @pytest.mark.parametrize(
-        ("profile", "source", "expected"),
-        [
-            pytest.param("gazelle", "[[a[b]]", "a[b", id="wiki-link-with-bracket"),
-            pytest.param("gazelle", "[[a [[b]]", "[[a b", id="wiki-link-innermost"),
-        ],
-    )
-    def test_tag_inside_another_kind_matches(
-        self, profile: str, source: str, expected: str
-    ) -> None:
-        """Convert a tag nested in another kind of the same family.
-
-        Each pattern stops its body only at its own opening tag.
-        """
-        tags = dict(load_profile(profile, []).tags)
-        assert apply_regex_tags(source, tags) == expected
-
 
 class TestRegexTagWithRole:
     """Test a regex tag that renders through a role of the preset."""
@@ -2531,7 +2514,14 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-4:] == ["attr_pattern", "reopen", "variant", "attr_as_text"]
+        assert names[-6:] == [
+            "attr_pattern",
+            "reopen",
+            "variant",
+            "attr_as_text",
+            "open",
+            "close",
+        ]
 
     def test_reopen_allowed_with_role(self) -> None:
         """Allow ``reopen``, which sets how a tag parses, on a role."""
@@ -2967,6 +2957,112 @@ class TestAttrAsText:
         """Reject ``attr_as_text`` in a preset, since it says how a tag parses."""
         with pytest.raises(ValueError, match=r"Role 'image' sets \['attr_as_text'\]"):
             _parse_role_def("image", {"template": "x", "attr_as_text": "a"})
+
+
+class TestDelimiterFields:
+    """Test ``open`` and ``close``, which write a tag between two strings."""
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", open="=="),
+                ValueError,
+                "without 'close'",
+                id="open-alone",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="==", close=cast("Any", 2)),
+                TypeError,
+                "close must be a string, got int",
+                id="not-a-string",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="", close="=="),
+                ValueError,
+                "punctuation only",
+                id="empty",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="%x", close="%"),
+                ValueError,
+                "punctuation only",
+                id="letter",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="[", close="]"),
+                ValueError,
+                "starts as a \\[name\\] tag does",
+                id="bracket",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="[*", close="*]"),
+                ValueError,
+                "starts as a \\[name\\] tag does",
+                id="tag-start",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", self_closing=True, open="%%", close="%%"),
+                ValueError,
+                "with 'self_closing'",
+                id="self-closing",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="x", replace="y", open="%%", close="%%"),
+                ValueError,
+                "with 'pattern', 'replace'",
+                id="regex-mode",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{text}", attr_as_text=r"\d+", open="~~", close="~~"
+                ),
+                ValueError,
+                "with 'attr_as_text'",
+                id="attr-as-text",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject strings that can't delimit a tag, and tags they don't suit."""
+        with pytest.raises(error, match=message):
+            make()
+
+    def test_a_self_closing_role_raises(self) -> None:
+        """Name the tag and the role when the preset's role holds nothing."""
+        with pytest.raises(
+            ValueError, match=r"Tag 'line' sets open and close, but role 'hr'"
+        ):
+            BBCode(extra_tags={"line": TagDef(role="hr", open="%%", close="%%")})
+
+    def test_two_tags_may_not_share_an_opener(self) -> None:
+        """Reject two tags that open with the same string."""
+        tags = {
+            "a": TagDef(template="{content}", open="%%", close="%%"),
+            "b": TagDef(template="{content}", open="%%", close="%"),
+        }
+        with pytest.raises(ValueError, match="Tags 'a' and 'b' both open with '%%'"):
+            BBCode(extra_tags=tags)
+
+    def test_a_template_tag_renders_between_its_strings(self) -> None:
+        """Render a delimited template tag, with tags in its content."""
+        bb = BBCode(
+            extra_tags={"note": TagDef(template="({content})", open="%%", close="%%")}
+        )
+        assert bb.convert("a %%[b]x[/b]%% b") == "a (**x**) b"
+
+    def test_a_profile_can_set_them_on_a_role_tag(self, tmp_path: Path) -> None:
+        """Read ``open`` and ``close`` from a profile table that names a role."""
+        (tmp_path / "forum.toml").write_text(
+            'layers = ["common"]\n[tags.strong]\nrole = "bold"\n'
+            'open = "**"\nclose = "**"\n',
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", profile_dirs=[tmp_path])
+        assert bb.convert("a **b** c") == "a **b** c"
+        assert bb.fix("**[i]b**") == "**[i]b[/i]**"
 
 
 class TestTextPlaceholder:

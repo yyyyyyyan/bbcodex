@@ -12,19 +12,25 @@ raw_ends_at_parent = true
 # tags opened inside it for good.
 reopen = false
 
-# A heading takes its trailing line break and writes its own, so the next
-# line can't join it.
+# Gazelle writes a heading between runs of =, as in ==Heading==, and the
+# run's length is the level. A run of another length doesn't close it.
 [tags.heading_2]
-pattern = '==(?<!===)([^=\n]+)={2}(?!=)\n?'
-replace = "## {1}\n"
+role = "heading"
+variant = "2"
+open = "=="
+close = "=="
 
 [tags.heading_3]
-pattern = '===(?<!====)([^=\n]+)={3}(?!=)\n?'
-replace = "### {1}\n"
+role = "heading"
+variant = "3"
+open = "==="
+close = "==="
 
 [tags.heading_4]
-pattern = '====(?<!=====)([^=\n]+)={4}(?!=)\n?'
-replace = "#### {1}\n"
+role = "heading"
+variant = "4"
+open = "===="
+close = "===="
 
 [tags.headline]
 role = "heading"
@@ -89,9 +95,13 @@ template = "{content}"
 [tags.rule]
 template = "{content}"
 
+# A link to a page of the site's wiki, as in [[Page]]. It holds no bracket
+# and no line break.
 [tags.wiki_link]
-pattern = '\[\[((?:(?!\[\[)[^\]])+)\]\]'
-replace = '{1}'
+template = "{content}"
+raw = true
+open = "[["
+close = "]]"
 
 [tags.aud]
 template = "[Audio]({text|url})"

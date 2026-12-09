@@ -114,7 +114,7 @@ Measured with `phpbb`, in CPU time:
 
 Where users supply the input, your application sets these budgets itself: it rejects input over a size that it chooses, and stops a conversion that runs too long. [Converting untrusted input](#converting-untrusted-input) gives starting values and an example.
 
-A profile can define a tag by a regular expression. bbcodex runs it with Python's `re` module on the whole input, with no time limit. The built-in patterns take time linear in the input: with the `gazelle` profile, 5,000 unclosed `[[` wiki links take about 0.01 seconds of CPU time and 20,000 take about 0.05 seconds. A pattern in a profile that you write can backtrack without limit. [Running time of regex tags](guide/profiles.md#running-time-of-regex-tags) says how to write one that stays linear.
+A profile can define a tag by a regular expression. bbcodex runs it with Python's `re` module on the whole input, with no time limit. The built-in patterns take time linear in the input: with the `xenforo` profile, 5,000 unclosed `[media=youtube]` tags take about 0.2 seconds of CPU time and 20,000 take about 0.65 seconds. A pattern in a profile that you write can backtrack without limit. [Running time of regex tags](guide/profiles.md#running-time-of-regex-tags) says how to write one that stays linear.
 
 ## Link and image targets
 
@@ -148,9 +148,9 @@ bbcodex reads the built-in profiles and presets and the directories that you pas
 
 ## Regex tags in `validate` and `fix`
 
-`convert` rewrites the text that a regex-mode tag matches, such as Gazelle's `==Heading==` or `[[Page]]`, into Markdown. So `validate` and `fix` hide that text:
+`convert` rewrites the text that a regex-mode tag matches, such as XenForo's `[media=youtube]ID[/media]`, into Markdown. So `validate` and `fix` hide that text:
 
-- `validate` doesn't check it. A tag that opens inside such a stretch and closes outside it, or the reverse, is not paired. So `==a [b]x==[/b]` has an orphan closing tag, although `convert` renders `x` as bold.
+- `validate` doesn't check it. A tag that opens inside such a stretch and closes outside it, or the reverse, is not paired.
 - `fix` keeps it as written, and doesn't close or reopen its tags.
 
 For a profile without regex tags, and below the nesting cap, `convert(text) == convert(fix(text))`. With regex tags, `fix` can leave a newline that `convert` would not keep. With `unknown_tags="strip"`, `fix` closes a tag that exists only as a regex pattern, which completes the pattern.

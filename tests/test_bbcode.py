@@ -1524,6 +1524,117 @@ class TestGazelleHeadings:
         bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         assert bb.convert(source) == expected
 
+    @pytest.mark.parametrize(
+        ("source", "fixed", "issues"),
+        [
+            pytest.param(
+                "[b]==x[/b]==",
+                "[b]==x==[/b]",
+                [("heading_2", "Misnested tag: closed by [/b]")],
+                id="closing-tag-inside",
+            ),
+            pytest.param(
+                "==[b]x==\nmore",
+                "==[b]x[/b]==\nmore",
+                [("b", "Misnested tag: closed by ==")],
+                id="tag-left-open-inside",
+            ),
+            pytest.param("==[b]x[/b]==", "==[b]x[/b]==", [], id="well-formed"),
+        ],
+    )
+    def test_validate_and_fix_read_the_heading(
+        self, source: str, fixed: str, issues: list[tuple[str, str]]
+    ) -> None:
+        """Report and fix the tags in and around a heading, and keep it as typed."""
+        bb = BBCode(profile="gazelle")
+        assert [(issue.tag, issue.message) for issue in bb.validate(source)] == issues
+        assert bb.fix(source) == fixed
+        assert bb.convert(fixed) == bb.convert(source)
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[b]==x==[/b]", "## **x**", id="bold"),
+            pytest.param("[i]==x==[/i]", "## *x*", id="italic"),
+            pytest.param("[u]==x==[/u]", "## <u>x</u>", id="underline"),
+            pytest.param("[s]==x==[/s]", "## <del>x</del>", id="strikethrough"),
+            pytest.param("[size=5]==x==[/size]", "## x", id="size"),
+            pytest.param("[b][headline=2]x[/headline][/b]", "## **x**", id="headline"),
+        ],
+    )
+    def test_heading_in_inline_markup_stays_a_heading(
+        self, source: str, expected: str
+    ) -> None:
+        """Keep the heading's marker at the start of the line, outside the markup."""
+        bb = BBCode(profile="gazelle", preset="commonmark")
+        assert bb.convert(source) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[[a[b]]", "a\\[b", id="bracket-in-the-name"),
+            pytest.param("[[[Page]]]", "\\[Page\\]", id="brackets-around"),
+            pytest.param("[[a [[b]]", "\\[\\[a b", id="innermost"),
+            pytest.param("[[==x==]]", "==x==", id="heading-in-the-name-is-text"),
+            pytest.param("== ==", "\\== ==", id="blank-heading-is-text"),
+        ],
+    )
+    def test_wiki_link_and_blank_heading(self, source: str, expected: str) -> None:
+        """Read a wiki link's name as text, and a heading with no text as text."""
+        assert (
+            BBCode(profile="gazelle", preset="commonmark").convert(source) == expected
+        )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("==[b]x\ry==\nmore", id="carriage-return"),
+            pytest.param("==[b][code]x[/b]=y[/code]==", id="raw-ends-at-parent"),
+            pytest.param("==[code]a==b[/code]==", id="raw-closed-on-the-line"),
+        ],
+    )
+    def test_fix_keeps_what_convert_shows(self, source: str) -> None:
+        """Read the same headings before and after ``fix``, with a CR or a raw tag."""
+        bb = BBCode(profile="gazelle")
+        assert bb.convert(bb.fix(source)) == bb.convert(source)
+
+    @pytest.mark.parametrize(
+        "source", ["[b]==[/b]==", "[b]==[/b]x==", "a[u]===[/u]===b"]
+    )
+    def test_fix_leaves_out_an_empty_heading(self, source: str) -> None:
+        """Write no empty heading, whose strings would not read back as one."""
+        bb = BBCode(profile="gazelle")
+        fixed = bb.fix(source)
+        assert "==" not in fixed
+        assert bb.convert(fixed) == bb.convert(source)
+
+    def test_heading_holds_no_tag_left_open(self) -> None:
+        """End a ``[b]`` left open in a heading with it, not on the next line."""
+        assert BBCode(profile="gazelle").convert("==[b]x==\nmore") == "## **x**\n\nmore"
+
+    @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "==x" * n, id="openers"),
+            pytest.param(lambda n: "[[x" * n, id="wiki-openers"),
+            pytest.param(lambda n: "== [code] " * n, id="unclosed-raw-tags"),
+            pytest.param(lambda n: "==" + "x" * (8 * n), id="long-content"),
+            pytest.param(lambda n: "a == b [code]x == y[/code]\n" * n, id="raw-lines"),
+            pytest.param(lambda n: "[b]==x[/b]==" * n, id="misnests"),
+            pytest.param(lambda n: "[[==x" * n, id="heading-openers-in-wiki-openers"),
+            pytest.param(lambda n: "==[[x" * n, id="wiki-openers-in-heading-openers"),
+            pytest.param(lambda n: "==[[x]]" * n, id="wiki-links-in-heading-openers"),
+            pytest.param(lambda n: "[[" * (4 * n), id="wiki-opener-runs"),
+            pytest.param(lambda n: "==x== " * n, id="headings-on-one-line"),
+            pytest.param(lambda n: "==x== " * n + "[" * n, id="headings-then-brackets"),
+        ],
+    )
+    def test_time_is_linear(self, operation: str, build: Callable[[int], str]) -> None:
+        """Take about four times as long on four times the input, not sixteen."""
+        bb = BBCode(profile="gazelle")
+        assert_scales_linearly(build, getattr(bb, operation), small=500, large=2_000)
+
 
 class TestGazelleNoTrigger:
     """Test that ``[n]`` is empty, as in Gazelle, where it only breaks up BBCode."""
@@ -2918,7 +3029,7 @@ class TestRegexPrePassSpeed:
 
 _REGEX_STRETCHES = {
     "common": ("[list][*]a[/list]",),
-    "gazelle": ("[[Page]]", "==Head==\n"),
+    "xenforo": ("[media=youtube]abc[/media]",),
     SITE_PROFILE: ("[youtube=A]", "[vid=Z]t[/vid]"),
 }
 _STRUCTURE_PIECES = ("[b]", "[/b]", "[i]", "x")
@@ -3023,9 +3134,10 @@ class TestRegexTagsInValidateAndFix:
 
     def test_a_text_that_holds_every_filler_is_an_error(self) -> None:
         """Raise ``BBCodexError`` when no character is left to hide a match."""
-        text = "".join(map(chr, range(0xE000, sys.maxunicode + 1))) + "[[P]]"
+        text = "".join(map(chr, range(0xE000, sys.maxunicode + 1)))
+        text += "[media=youtube]abc[/media]"
         with pytest.raises(BBCodexError, match="cannot be hidden"):
-            BBCode(profile="gazelle").validate(text)
+            BBCode(profile="xenforo").validate(text)
 
     @pytest.mark.parametrize(
         ("profile", "source", "tag"),

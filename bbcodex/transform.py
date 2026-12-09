@@ -56,6 +56,7 @@ from bbcodex.exceptions import BBCodexError, OutputTooLargeError, UnknownTagErro
 from bbcodex.parser import (
     ATTR_NAME_PATTERN,
     AttrReader,
+    Delimiters,
     ItemRule,
     QUOTES,
     raw_contents,
@@ -100,6 +101,8 @@ _NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
 _BLOCK_TEMPLATE_RE = re.compile(
     r"(?:[`~]{3,}|[-*_]{3,}$|#{1,6}[ ]|</?(?:table|details)\b)", re.IGNORECASE
 )
+_HEADING_MARKER_RE = re.compile(r"#{1,6} ")
+"""A heading's marker, which a distributed tag such as bold keeps outside it."""
 _BLOCK_ONLY_RE = re.compile(
     r"(?:</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[![A-Za-z]+\]|[-*_]{3,}$"
     r"|#{1,6}[ ])"
@@ -259,8 +262,13 @@ class TagDef:
         closing tag, and it renders as the same tag with the attribute as
         its text and no attribute, so ``attr_pattern`` applies only to the
         tag when it is not whole.
+    :param open: The string that opens the tag in place of ``[name]``, such
+        as ``==`` for Gazelle's ``==Heading==``. Set it with ``close``.
+        ``Delimiters`` in ``bbcodex.parser`` says how such a tag is read.
+    :param close: The string that closes the tag in place of ``[/name]``.
     :raises ValueError: If the fields mix two modes, or break a rule for
-        templates, items, variants, ``attr_pattern`` or ``attr_as_text``.
+        templates, items, variants, ``attr_pattern``, ``attr_as_text`` or
+        delimiters.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
         ``attr_pattern``, ``variant`` or ``attr_as_text`` has the wrong type.
     """
@@ -294,6 +302,8 @@ class TagDef:
 
     variant: str | None = None
     attr_as_text: str | None = None
+    open: str | None = None
+    close: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -367,6 +377,7 @@ class TagDef:
             raise ValueError(msg)
         _check_attr_pattern(self, regex)
         _check_attr_as_text(self, regex)
+        _check_delimiters(self, regex)
 
 
 def quoted_names(names: Iterable[str]) -> str:
@@ -475,6 +486,84 @@ def attr_text_patterns(tags: Mapping[str, TagDef]) -> dict[str, re.Pattern[str]]
         for name, tag_def in tags.items()
         if tag_def.attr_as_text is not None
     }
+
+
+_TAG_START_RE = re.compile(r"\[(?:/|[a-zA-Z0-9*#]|\Z)")
+"""Matches a string that starts as a ``[name]`` or ``[/name]`` tag does."""
+
+
+def _check_delimiters(tag_def: TagDef, regex: list[str]) -> None:
+    """Reject ``open`` and ``close`` that can't delimit a tag, or a tag they don't suit.
+
+    :param tag_def: The definition to check.
+    :param regex: The regex fields that the definition sets.
+    :raises TypeError: If ``open`` or ``close`` is not a string.
+    :raises ValueError: If only one of them is set, either is empty or holds
+        a letter, a digit or whitespace, ``open`` starts as a tag does, or
+        the tag is self-closing, an item, a regex tag or one that sets
+        ``attr_as_text``.
+    """
+    opening, closing = tag_def.open, tag_def.close
+    if opening is None and closing is None:
+        return
+    for field_name, value in (("open", opening), ("close", closing)):
+        if value is not None and not isinstance(value, str):
+            msg = f"TagDef {field_name} must be a string, got {type(value).__name__}"
+            raise TypeError(msg)
+    if opening is None or closing is None:
+        missing = "open" if opening is None else "close"
+        msg = f"TagDef sets one of 'open' and 'close' without {missing!r}; set both"
+        raise ValueError(msg)
+    for field_name, value in (("open", opening), ("close", closing)):
+        if not value or any(char.isalnum() or char.isspace() for char in value):
+            msg = (
+                f"TagDef {field_name} {value!r} must hold punctuation only: no "
+                "letter, digit or whitespace"
+            )
+            raise ValueError(msg)
+    if _TAG_START_RE.match(opening):
+        msg = (
+            f"TagDef open {tag_def.open!r} starts as a [name] tag does, so it "
+            "would take the tags of the text"
+        )
+        raise ValueError(msg)
+    conflicts = [
+        name
+        for name, value in (
+            ("self_closing", tag_def.self_closing),
+            ("item_of", tag_def.item_of is not None),
+            ("attr_as_text", tag_def.attr_as_text is not None),
+        )
+        if value
+    ] + regex
+    if conflicts:
+        msg = (
+            f"TagDef sets open and close with {quoted_names(conflicts)}; a "
+            "delimited tag holds what is between its strings, so remove "
+            f"{quoted_names(conflicts)} or remove open and close"
+        )
+        raise ValueError(msg)
+
+
+def delimited_tags(tags: Mapping[str, TagDef]) -> dict[str, Delimiters]:
+    """Return the strings of each tag that sets ``open`` and ``close``, for the parser.
+
+    :param tags: Tag definitions.
+    :returns: The delimiters of each delimited tag.
+    :raises ValueError: If two tags open with the same string.
+    """
+    found: dict[str, Delimiters] = {}
+    by_open: dict[str, str] = {}
+    for name, tag_def in tags.items():
+        if tag_def.open is None or tag_def.close is None:
+            continue
+        other = by_open.setdefault(tag_def.open, name)
+        if other != name:
+            first, second = sorted((other, name))
+            msg = f"Tags {first!r} and {second!r} both open with {tag_def.open!r}"
+            raise ValueError(msg)
+        found[name] = Delimiters(tag_def.open, tag_def.close)
+    return found
 
 
 def _pick_attr(attr: str | None, tag_def: TagDef) -> str | None:
@@ -586,6 +675,8 @@ ROLE_COMPATIBLE_FIELDS = frozenset(
         "reopen",
         "attr_pattern",
         "attr_as_text",
+        "open",
+        "close",
         "pattern",
     }
 )
@@ -2422,7 +2513,10 @@ def _render_tag(
         the output before it ends with a line break or is empty, and a space
         moved out of the content is dropped after whitespace.
     :returns: The rendered Markdown and the text that the tag adds to its
-        parent's ``{text}``, or ``None`` when the tag is unknown.
+        parent's ``{text}``, or ``None`` when the tag is unknown. A
+        distributed tag whose content starts with a heading's marker, as
+        ``[b]==x==[/b]`` does, writes the marker before its own markup, so
+        the line stays a heading: ``## **x**``.
     """
     tag_def = _definition(walk.tags, node)
     if tag_def is not None and tag_def.item_of is not None:
@@ -2444,13 +2538,17 @@ def _render_tag(
     lead, stripped, trail = _split_edges(content)
     if not _last_char(parent.parts).strip():
         lead = ""
-    rendered = _render_template(node, stripped, text, walk, parent=parent)
+    marker = _HEADING_MARKER_RE.match(stripped)
+    heading = "" if marker is None else marker.group()
+    rendered = _render_template(
+        node, stripped[len(heading) :], text, walk, parent=parent
+    )
     if rendered is None:
         return None
     markdown, parent_text = rendered
-    walk.budget.check(len(markdown) + len(lead) + len(trail))
+    walk.budget.check(len(markdown) + len(lead) + len(heading) + len(trail))
     parent.trailing_space[:] = [True] if trail else []
-    return lead + markdown + trail, parent_text
+    return lead + heading + markdown + trail, parent_text
 
 
 def _render_template(

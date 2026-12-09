@@ -714,9 +714,13 @@ class TestProfileReopen:
         )
         assert load_profile("mine", [tmp_path]).tags["url"].reopen
 
-    def test_regex_tag_is_left_alone(self) -> None:
+    def test_regex_tag_is_left_alone(self, tmp_path: Path) -> None:
         """Leave a regex tag as it is, since the parser never sees it."""
-        assert load_profile("gazelle", []).tags["heading_2"].reopen
+        _write_toml(
+            tmp_path / "mine.toml",
+            'layers = ["gazelle"]\n[tags.x]\npattern = "a"\nreplace = "b"\n',
+        )
+        assert load_profile("mine", [tmp_path]).tags["x"].reopen
 
     @pytest.mark.parametrize("where", ["profile", "layer"])
     def test_rejects_a_value_that_is_not_a_boolean(
@@ -1041,9 +1045,9 @@ class TestParseTagDef:
             (
                 _parse_tag_def,
                 "Tag",
-                "'attr_as_text', 'attr_pattern', 'content_prefix', 'distribute', "
-                "'item_of', "
-                "'line_item', 'own_template', 'pattern', 'pipe_table', 'raw', "
+                "'attr_as_text', 'attr_pattern', 'close', 'content_prefix', "
+                "'distribute', 'item_of', "
+                "'line_item', 'open', 'own_template', 'pattern', 'pipe_table', 'raw', "
                 "'reopen', 'replace', 'role', 'self_closing', 'single_line', "
                 "'skip_blank', "
                 "'sub_pattern', 'sub_replace', 'template', 'template_block', "
