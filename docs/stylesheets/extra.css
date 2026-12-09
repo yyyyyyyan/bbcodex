@@ -304,13 +304,14 @@
   border-left: 3px solid var(--bbx-hash);
   border-radius: 0 0 0.15rem 0.15rem;
   background-color: var(--bbx-output-bg);
+  padding-top: 2.3em;
 }
 
 .md-typeset .cli.highlight + .highlight:not(.cli)::after {
   content: "output";
   position: absolute;
-  top: 0.6em;
-  right: 3.4em;
+  top: 0.55rem;
+  left: calc(0.8rem + 3px);
   font-family: var(--md-code-font-family);
   font-size: 0.6rem;
   color: var(--md-default-fg-color--light);
@@ -329,6 +330,14 @@
 .md-typeset table:not([class]) {
   font-size: 0.72rem;
   border-radius: 0.15rem;
+}
+
+/*
+ * The API reference's tables have four columns, so larger text would break
+ * more type names in the narrow Type column.
+ */
+.md-typeset .doc-contents table:not([class]) {
+  font-size: 0.64rem;
 }
 
 .md-typeset table:not([class]) th {
