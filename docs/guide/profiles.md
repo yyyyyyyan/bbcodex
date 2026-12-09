@@ -299,7 +299,7 @@ role = "code"
 raw = true
 ```
 
-Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
@@ -450,6 +450,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
 | `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
 | `attr_as_text` | string | A regular expression that the whole attribute matches when it is the tag's text, as the URL is in Gazelle's `[img=URL]`. Such a tag has no content and no closing tag. [An attribute that is the text](#an-attribute-that-is-the-text) shows it |
+| `open`, `close` | string | The strings that write the tag in place of `[name]` and `[/name]`, as `==` writes a Gazelle heading. Set both. [Tags between two strings](#tags-between-two-strings) says how they are read |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
 | `item_of` | string, or array of strings | The tag that holds this one as an item, as `list` holds `*`. An array names several tags that count as one container, as [Lists](#lists) shows. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
 | `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
@@ -458,7 +459,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The value is matched as written, without its edge whitespace, so `a` and `A` are two variants. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
 
 #### Raw tags
 
@@ -533,6 +534,36 @@ Cover: ![](https://example.com/a.png) and ![](https://example.com/b.png)
 `validate()` reports no unclosed tag for such a tag, and `fix()` writes it back as it is. The tags around it are read as for any other tag, so `fix()` turns `[b][img=https://example.com/a.png] bold` into `[b][img=https://example.com/a.png] bold[/b]`.
 
 An `attr_pattern` on the same tag applies only when the tag is not whole, because a whole tag renders with no attribute. A raw, `self_closing` or regex tag, or an item, may not set `attr_as_text`, and neither may a tag whose role the preset makes self-closing: bbcodex raises `ValueError`. The pattern runs on one attribute at a time, so write it to take time linear in the length of the attribute.
+
+#### Tags between two strings
+
+Some platforms write a tag between two strings instead of in brackets. Gazelle writes a heading as `==Heading==`, and a link to its wiki as `[[Page]]`. `open` and `close` give the two strings, and the tag holds what is between them:
+
+```python
+from bbcodex import BBCode, TagDef
+
+heading = TagDef(role="heading", variant="2", open="==", close="==")
+bb = BBCode(preset="gfm", extra_tags={"heading_2": heading})
+print(bb.convert("==Track [i]list[/i]==\nThe rest."))
+```
+
+```markdown
+## Track *list*
+
+The rest.
+```
+
+bbcodex reads such a tag by these rules:
+
+- The content is on one line and holds at least one character.
+- The content holds no character of either string, so `==` can't close at an `=` inside `[url=...]`. The content of a raw tag that closes on the same line doesn't count, so `==[code]a == b[/code]==` is a heading, and `a == b [code]x == y[/code]` is not.
+- When both strings are the same run of one character, as `==` is, only a whole run counts. `===x===` is not a `==` tag, and a profile can define `===` as a tag of its own.
+- Where an opening string and a tag start at the same place, as `[[` and `[b]` can, the opening string is read first.
+- The tag has no `[name]` form: `[heading_2]` is an unknown tag.
+
+The closing string ends the tag and the tags left open in it, as a closing tag does, and `validate()` reports them as `Misnested tag: closed by ==`. A closing tag of a tag around it ends the tag too, and then its own closing string is dropped, as for a tag that sets `reopen = false`. `fix()` writes the tag back between its strings, so `==Track [i]list==` becomes `==Track [i]list[/i]==`.
+
+A raw tag between two strings holds text only, as Gazelle's wiki link does. Two tags may not open with the same string, and neither string may hold a letter, a digit or whitespace. `open` may not start as a `[name]` tag does, so `[[` is a valid opening string and `[` or `[*` is not.
 
 ### Lists
 

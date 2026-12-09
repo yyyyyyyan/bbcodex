@@ -138,7 +138,7 @@ def fix(
         ends=ends,
         items=items,
     )
-    fixed = emit_bbcode(ast, items)
+    fixed = emit_bbcode(ast, items, None if ends is None else ends.delimited)
     if not text.endswith(_LINE_BREAKS):
         fixed = fixed.rstrip("".join(_LINE_BREAKS))
     return fixed

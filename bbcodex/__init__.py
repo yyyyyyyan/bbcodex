@@ -45,6 +45,7 @@ from bbcodex.stored import STORED_FORMS
 from bbcodex.transform import (
     apply_regex_tags,
     attr_text_patterns,
+    delimited_tags,
     item_rules,
     mask_regex_tags,
     regex_role_replacement,
@@ -181,6 +182,7 @@ class _ResolvedConfig:
                 paragraph=frozenset(name for name, tag in defs if tag.single_line),
                 no_reopen=frozenset(name for name, tag in defs if not tag.reopen),
                 attr_texts=attr_text_patterns(tags),
+                delimited=delimited_tags(tags),
             ),
             known_tags=(
                 {name for name, tag in defs if tag.pattern is None}
@@ -304,6 +306,8 @@ def _bind_roles(
             reopen=tag_def.reopen,
             attr_pattern=tag_def.attr_pattern,
             attr_as_text=tag_def.attr_as_text,
+            open=tag_def.open,
+            close=tag_def.close,
         )
     return bound
 

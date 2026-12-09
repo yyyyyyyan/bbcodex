@@ -49,8 +49,10 @@ layers = ["gazelle"]
 exclude_tags = ["aud", "audio", "mp3", "rule"]
 
 [tags.heading_5]
-pattern = '=====(?<!======)([^=\n]+)={5}(?!=)\n?'
-replace = "##### {1}\n"
+role = "heading"
+variant = "5"
+open = "====="
+close = "====="
 
 [tags.important]
 role = "bold"

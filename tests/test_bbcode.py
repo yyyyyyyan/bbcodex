@@ -1524,6 +1524,54 @@ class TestGazelleHeadings:
         bb = BBCode(profile=profile, profile_dirs=[site_profiles])
         assert bb.convert(source) == expected
 
+    @pytest.mark.parametrize(
+        ("source", "fixed", "issues"),
+        [
+            pytest.param(
+                "[b]==x[/b]==",
+                "[b]==x==[/b]",
+                [("heading_2", "Misnested tag: closed by [/b]")],
+                id="closing-tag-inside",
+            ),
+            pytest.param(
+                "==[b]x==\nmore",
+                "==[b]x[/b]==\nmore",
+                [("b", "Misnested tag: closed by ==")],
+                id="tag-left-open-inside",
+            ),
+            pytest.param("==[b]x[/b]==", "==[b]x[/b]==", [], id="well-formed"),
+        ],
+    )
+    def test_validate_and_fix_read_the_heading(
+        self, source: str, fixed: str, issues: list[tuple[str, str]]
+    ) -> None:
+        """Report and fix the tags in and around a heading, and keep it as typed."""
+        bb = BBCode(profile="gazelle")
+        assert [(issue.tag, issue.message) for issue in bb.validate(source)] == issues
+        assert bb.fix(source) == fixed
+        assert bb.convert(fixed) == bb.convert(source)
+
+    def test_heading_holds_no_tag_left_open(self) -> None:
+        """End a ``[b]`` left open in a heading with it, not on the next line."""
+        assert BBCode(profile="gazelle").convert("==[b]x==\nmore") == "## **x**\n\nmore"
+
+    @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "==x" * n, id="openers"),
+            pytest.param(lambda n: "[[x" * n, id="wiki-openers"),
+            pytest.param(lambda n: "== [code] " * n, id="unclosed-raw-tags"),
+            pytest.param(lambda n: "==" + "x" * (8 * n), id="long-content"),
+            pytest.param(lambda n: "a == b [code]x == y[/code]\n" * n, id="raw-lines"),
+            pytest.param(lambda n: "[b]==x[/b]==" * n, id="misnests"),
+        ],
+    )
+    def test_time_is_linear(self, operation: str, build: Callable[[int], str]) -> None:
+        """Take about four times as long on four times the input, not sixteen."""
+        bb = BBCode(profile="gazelle")
+        assert_scales_linearly(build, getattr(bb, operation), small=500, large=2_000)
+
 
 class TestGazelleNoTrigger:
     """Test that ``[n]`` is empty, as in Gazelle, where it only breaks up BBCode."""
@@ -2918,7 +2966,7 @@ class TestRegexPrePassSpeed:
 
 _REGEX_STRETCHES = {
     "common": ("[list][*]a[/list]",),
-    "gazelle": ("[[Page]]", "==Head==\n"),
+    "xenforo": ("[media=youtube]abc[/media]",),
     SITE_PROFILE: ("[youtube=A]", "[vid=Z]t[/vid]"),
 }
 _STRUCTURE_PIECES = ("[b]", "[/b]", "[i]", "x")

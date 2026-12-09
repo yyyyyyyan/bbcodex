@@ -2968,6 +2968,97 @@ class TestAttrAsText:
             _parse_role_def("image", {"template": "x", "attr_as_text": "a"})
 
 
+class TestDelimiterFields:
+    """Test ``open`` and ``close``, which write a tag between two strings."""
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", open="=="),
+                ValueError,
+                "without 'close'",
+                id="open-alone",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="==", close=cast("Any", 2)),
+                TypeError,
+                "close must be a string, got int",
+                id="not-a-string",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="", close="=="),
+                ValueError,
+                "punctuation only",
+                id="empty",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="%x", close="%"),
+                ValueError,
+                "punctuation only",
+                id="letter",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="[", close="]"),
+                ValueError,
+                "starts as a \\[name\\] tag does",
+                id="bracket",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", open="[*", close="*]"),
+                ValueError,
+                "starts as a \\[name\\] tag does",
+                id="tag-start",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", self_closing=True, open="%%", close="%%"),
+                ValueError,
+                "with 'self_closing'",
+                id="self-closing",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="x", replace="y", open="%%", close="%%"),
+                ValueError,
+                "with 'pattern', 'replace'",
+                id="regex-mode",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject strings that can't delimit a tag, and tags they don't suit."""
+        with pytest.raises(error, match=message):
+            make()
+
+    def test_two_tags_may_not_share_an_opener(self) -> None:
+        """Reject two tags that open with the same string."""
+        tags = {
+            "a": TagDef(template="{content}", open="%%", close="%%"),
+            "b": TagDef(template="{content}", open="%%", close="%"),
+        }
+        with pytest.raises(ValueError, match="Tags 'a' and 'b' both open with '%%'"):
+            BBCode(extra_tags=tags)
+
+    def test_a_template_tag_renders_between_its_strings(self) -> None:
+        """Render a delimited template tag, with tags in its content."""
+        bb = BBCode(
+            extra_tags={"note": TagDef(template="({content})", open="%%", close="%%")}
+        )
+        assert bb.convert("a %%[b]x[/b]%% b") == "a (**x**) b"
+
+    def test_a_profile_can_set_them_on_a_role_tag(self, tmp_path: Path) -> None:
+        """Read ``open`` and ``close`` from a profile table that names a role."""
+        (tmp_path / "forum.toml").write_text(
+            'layers = ["common"]\n[tags.strong]\nrole = "bold"\n'
+            'open = "**"\nclose = "**"\n',
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", profile_dirs=[tmp_path])
+        assert bb.convert("a **b** c") == "a **b** c"
+        assert bb.fix("**[i]b**") == "**[i]b[/i]**"
+
+
 class TestTextPlaceholder:
     """Test the ``{text}`` placeholder, the children's text without markup."""
 

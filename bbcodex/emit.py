@@ -11,13 +11,16 @@ from bbcodex.ast import Node, TagNode, TextNode
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
-    from bbcodex.parser import ItemRule
+    from bbcodex.parser import Delimiters, ItemRule
 
 _NO_ITEMS: Mapping[str, ItemRule] = MappingProxyType({})
+_NO_DELIMITERS: Mapping[str, Delimiters] = MappingProxyType({})
 
 
 def emit_bbcode(
-    nodes: tuple[Node, ...], items: Mapping[str, ItemRule] | None = None
+    nodes: tuple[Node, ...],
+    items: Mapping[str, ItemRule] | None = None,
+    delimited: Mapping[str, Delimiters] | None = None,
 ) -> str:
     """Reconstruct BBCode source text from AST nodes.
 
@@ -31,11 +34,16 @@ def emit_bbcode(
     of its parent, nor before a line break for an item outside its
     container.
 
+    A delimited tag is written between its strings, such as ``==x==``.
+
     :param nodes: The AST nodes to emit.
     :param items: How each item tag ends, as for ``parse``.
+    :param delimited: The strings of each tag written between two of them,
+        as ``TagEnds.delimited`` gives them to ``parse``.
     :returns: The BBCode text.
     """
     rules = _NO_ITEMS if items is None else items
+    strings = _NO_DELIMITERS if delimited is None else delimited
     containers = {name for rule in rules.values() for name in rule.containers}
     open_containers: Counter[str] = Counter()
     parts: list[str] = []
@@ -44,7 +52,10 @@ def emit_bbcode(
         children, index, parent = stack.pop()
         if index == len(children):
             if parent is not None:
-                parts.append(close_tag(parent))
+                delimiters = strings.get(parent.name)
+                parts.append(
+                    close_tag(parent) if delimiters is None else delimiters.close
+                )
                 open_containers[parent.name] -= parent.name in containers
             continue
         node = children[index]
@@ -52,7 +63,8 @@ def emit_bbcode(
         if isinstance(node, TextNode):
             parts.append(node.text)
             continue
-        parts.append(open_tag(node))
+        delimiters = strings.get(node.name)
+        parts.append(open_tag(node) if delimiters is None else delimiters.open)
         if node.self_closing:
             continue
         rule = rules.get(node.name)
