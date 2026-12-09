@@ -3071,9 +3071,10 @@ class TestRegexTagsInValidateAndFix:
 
     def test_a_text_that_holds_every_filler_is_an_error(self) -> None:
         """Raise ``BBCodexError`` when no character is left to hide a match."""
-        text = "".join(map(chr, range(0xE000, sys.maxunicode + 1))) + "[[P]]"
+        text = "".join(map(chr, range(0xE000, sys.maxunicode + 1)))
+        text += "[media=youtube]abc[/media]"
         with pytest.raises(BBCodexError, match="cannot be hidden"):
-            BBCode(profile="gazelle").validate(text)
+            BBCode(profile="xenforo").validate(text)
 
     @pytest.mark.parametrize(
         ("profile", "source", "tag"),
