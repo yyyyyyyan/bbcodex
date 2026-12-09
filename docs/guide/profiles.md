@@ -15,8 +15,10 @@ The built-in profiles describe the BBCode that most platforms share and the BBCo
 | `vbulletin` | vBulletin | `common` | `[php]`, `[noparse]`, `[indent]` and `[attach]` |
 | `gazelle` | Gazelle | `common` | `[hide]` spoilers and `[*]` lines without a `[list]`. It decodes HTML entities in the text, ends a `[code]` at the closing tag of the tag around it, and never opens a tag again after a misnest |
 | `unit3d` | UNIT3D | `common` | `[h1]` to `[h6]`, `[small]`, `[youtube]`, `[video]` and `[comparison]` |
+| `steam` | Steam | `common` | The tags of [Steam's formatting help][steam-help]: `[h1]` to `[h3]`, `[strike]`, `[olist]`, `[noparse]`, and `[hr][/hr]` as one rule |
 
 [bbcode-org]: https://www.bbcode.org/reference.php
+[steam-help]: https://steamcommunity.com/comment/Recommendation/formattinghelp
 
 The `phpbb` profile reads BBCode as its author typed it, which is what phpBB's edit box shows. phpBB stores a post in another form:
 

@@ -1,0 +1,37 @@
+# Steam: the tags of Steam's formatting help, which forum posts, reviews,
+# guides, Workshop items, store pages and news announcements share.
+
+description = "Steam store pages, Workshop, news and forums"
+layers = ["common"]
+
+[tags.h1]
+role = "heading"
+variant = "1"
+
+[tags.h2]
+role = "heading"
+variant = "2"
+
+[tags.h3]
+role = "heading"
+variant = "3"
+
+[tags.strike]
+role = "strikethrough"
+
+# Steam's editor writes a rule as [hr][/hr]. The rule holds nothing, so the
+# closing tag goes.
+[tags.hr_close]
+pattern = '\[/hr\]'
+replace = ""
+
+[tags.noparse]
+template = "{content}"
+raw = true
+
+[tags.olist]
+role = "list_ordered"
+
+[tags."*"]
+role = "list_item"
+item_of = ["list", "olist"]

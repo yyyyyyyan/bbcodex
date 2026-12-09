@@ -76,6 +76,7 @@ class Profile(StrEnum):
     VBULLETIN = "vbulletin"
     GAZELLE = "gazelle"
     UNIT3D = "unit3d"
+    STEAM = "steam"
 
 
 class Preset(StrEnum):
