@@ -112,7 +112,7 @@ A layer can set `exclude_tags` too. It removes tags from what that layer and the
 
 ## Custom profiles
 
-You can write a profile for your own platform in TOML and load it by name. The Markdown still comes from one of the five presets that ship with bbcodex: a preset can't be loaded from a file of your own, and a new one is added to bbcodex itself, as [Adding a preset](../contributing.md#adding-a-preset) describes.
+You can write a profile for your own platform in TOML and load it by name. The Markdown still comes from a preset. A profile's `markdown_preset` names one of the five built-in presets. To use a preset that you build in Python, pass it to `BBCode`, as [Presets in Python](presets.md#presets-in-python) describes.
 
 Save this profile as `profiles/myforum.toml`. It takes every tag of `common`, maps `[strike]` to the `strikethrough` role, and gives `[rainbow]` a template that keeps only its content:
 

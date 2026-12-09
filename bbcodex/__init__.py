@@ -33,6 +33,7 @@ from bbcodex.postprocess import normalize_block_spacing
 from bbcodex.profiles import (
     load_profile,
     Preset,
+    PresetDef,
     Profile,
     resolve_preset,
     validate_unknown_tags,
@@ -79,6 +80,7 @@ __all__ = [
     "InvalidNameError",
     "OutputTooLargeError",
     "Preset",
+    "PresetDef",
     "PresetNotFoundError",
     "Profile",
     "ProfileNotFoundError",
@@ -115,7 +117,8 @@ class _ResolvedConfig:
     The tag sets derive from ``tags``, so build them with ``with_tags``.
 
     :param unknown_tags: How to handle unknown tags.
-    :param preset: Name of the active preset.
+    :param preset: How an error message names the active preset:
+        ``preset 'gfm'``, or ``the PresetDef``.
     :param roles: Role definitions of the active preset, used to bind
         tags added later through ``BBCode.with_tags()``.
     :param max_output_ratio: Output characters allowed per input character.
@@ -242,7 +245,8 @@ def _bind_roles(
 
     :param tags: Tag definitions, some of which may name a ``role``.
     :param roles: Role definitions of the active preset.
-    :param preset: Preset name (for error messages).
+    :param preset: How the error message names the preset, such as
+        ``preset 'gfm'``.
     :returns: Tag definitions with every role resolved.
     :raises ValueError: If a tag names a role the preset does not define.
     """
@@ -255,7 +259,7 @@ def _bind_roles(
         if role_def is None:
             msg = (
                 f"Tag '{name}' uses role '{tag_def.role}', "
-                f"which preset '{preset}' does not define"
+                f"which {preset} does not define"
             )
             raise ValueError(msg)
         if tag_def.pattern is not None:
@@ -292,9 +296,9 @@ class BBCode:
 
     :param profile: Name of the profile that lists the tags, such as
         ``"phpbb"`` or ``Profile.PHPBB`` (default ``"common"``).
-    :param preset: Name of the preset that renders the roles, such as
-        ``"reddit"`` or ``Preset.REDDIT`` (default: the profile's
-        ``markdown_preset``, else ``"gfm"``).
+    :param preset: The preset that renders the roles: a name, such as
+        ``"reddit"`` or ``Preset.REDDIT``, or a ``PresetDef`` (default: the
+        profile's ``markdown_preset``, else ``"gfm"``).
     :param profile_dirs: Directories to search for a profile before the
         built-in profiles.
     :param unknown_tags: What to do with a tag that the profile doesn't
@@ -338,7 +342,7 @@ class BBCode:
     def __init__(
         self,
         profile: str | None = None,
-        preset: str | None = None,
+        preset: str | PresetDef | None = None,
         *,
         profile_dirs: Sequence[str | Path] | None = None,
         unknown_tags: UnknownTagStrategy | None = None,
@@ -375,7 +379,9 @@ class BBCode:
             unknown_tags=(
                 resolved_profile.unknown_tags if unknown_tags is None else unknown_tags
             ),
-            preset=preset,
+            preset=(
+                f"preset '{preset}'" if isinstance(preset, str) else "the PresetDef"
+            ),
             roles=flavor.roles,
             max_output_ratio=max_output_ratio,
             syntax=flavor.syntax,
@@ -387,7 +393,9 @@ class BBCode:
         )
         self._config = config.with_tags(
             _bind_roles(
-                {**resolved_profile.tags, **(extra_tags or {})}, flavor.roles, preset
+                {**resolved_profile.tags, **(extra_tags or {})},
+                flavor.roles,
+                config.preset,
             )
         )
 

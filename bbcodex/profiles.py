@@ -6,11 +6,12 @@ import functools
 import importlib.resources
 import tomllib
 import unicodedata
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast, get_args
+from typing import Any, cast, get_args, override, TYPE_CHECKING
 
 from bbcodex.escape import SYNTAX_EXTENSIONS
 from bbcodex.exceptions import (
@@ -29,6 +30,10 @@ from bbcodex.transform import (
     UnknownTagStrategy,
     VARIANT_FIELDS,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable, Iterable
+    from collections.abc import Set as AbstractSet
 
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
 _ROLE_FORBIDDEN_FIELDS = frozenset(REGEX_FIELDS) | (
@@ -216,6 +221,152 @@ class ResolvedPreset:
     hard_break: str = ""
 
 
+@dataclass(frozen=True, slots=True, kw_only=True)
+class PresetDef:
+    r"""A preset built in Python, which ``BBCode`` takes in place of a preset name.
+
+    Each field is the key of the same name in a preset file, and works the
+    same way. [Presets in Python][presets-in-python] has an example. The
+    preset is checked when it is built, by the rules of a preset file, where
+    a role field counts as set when it differs from its default. The names
+    in ``layers`` are looked up when ``BBCode`` is created. A
+    ``PresetDef`` can be pickled and copied when its role definitions can.
+
+    :param roles: Role definitions by role name, as a preset file's
+        ``[roles.<name>]`` tables. A role definition holds templates: it may
+        set ``self_closing``, but not ``role``, ``raw``, the regex fields or
+        the item fields, which belong to a profile's tag. The mapping is
+        stored read-only and takes no part in the hash.
+    :param layers: The presets this one builds on, in order. Each is the
+        name of a built-in preset, such as ``Preset.GFM``, or another
+        ``PresetDef``. A later layer's role replaces an earlier one's, and
+        the preset's own roles replace both.
+    :param syntax: The flavor extensions that the preset's Markdown reads as
+        syntax, added to those of its layers.
+    :param hard_break: What ends a line of a paragraph that the next line
+        goes on: ``"\\"``, two spaces, or ``""`` for a paragraph of its own.
+        ``None`` takes the value of the last layer that sets one, else
+        ``""``.
+    :raises TypeError: If a field holds a value of the wrong type.
+    :raises ValueError: If a role definition sets a field that belongs to a
+        profile's tag or has no template field, or if ``syntax`` or
+        ``hard_break`` holds an unknown value.
+    :raises InvalidNameError: If a layer name is not a plain name.
+    """
+
+    roles: Mapping[str, TagDef] = field(default_factory=dict, hash=False)
+    layers: Sequence[str | PresetDef] = ()
+    syntax: Collection[str] = frozenset()
+    hard_break: str | None = None
+
+    def __post_init__(self) -> None:
+        """Check every field, and store the collections read-only."""
+        object.__setattr__(self, "roles", _checked_roles(self.roles))
+        object.__setattr__(self, "layers", _checked_layers(self.layers))
+        syntax = _checked_strings("syntax", self.syntax)
+        _check_syntax(_PRESET_DEF, syntax)
+        object.__setattr__(self, "syntax", syntax)
+        if self.hard_break is not None:
+            if not isinstance(self.hard_break, str):
+                msg = (
+                    f"{_PRESET_DEF} hard_break must be a string or None, "
+                    f"got {type(self.hard_break).__name__}: {self.hard_break!r}"
+                )
+                raise TypeError(msg)
+            _check_hard_break(_PRESET_DEF, self.hard_break)
+
+    @override
+    def __reduce__(self) -> tuple[Callable[..., PresetDef], tuple[object, ...]]:
+        """Rebuild from a dict of the roles, as ``pickle`` can't store a proxy."""
+        return _rebuild_preset_def, (
+            dict(self.roles),
+            self.layers,
+            self.syntax,
+            self.hard_break,
+        )
+
+
+def _rebuild_preset_def(
+    roles: Mapping[str, TagDef],
+    layers: Sequence[str | PresetDef],
+    syntax: Collection[str],
+    hard_break: str | None,
+) -> PresetDef:
+    """Build a ``PresetDef`` from its fields in order, for ``copy`` and ``pickle``."""
+    return PresetDef(roles=roles, layers=layers, syntax=syntax, hard_break=hard_break)
+
+
+_PRESET_DEF = "PresetDef"
+
+
+def _checked_roles(roles: object) -> MappingProxyType[str, TagDef]:
+    """Check a ``PresetDef``'s roles as a preset file's are, and copy them read-only."""
+    if not isinstance(roles, Mapping):
+        msg = (
+            f"{_PRESET_DEF} roles must map role names to TagDef, "
+            f"got {type(roles).__name__}: {roles!r}"
+        )
+        raise TypeError(msg)
+    checked: dict[str, TagDef] = {}
+    for name, role_def in cast("Mapping[object, object]", roles).items():
+        if not isinstance(name, str) or not isinstance(role_def, TagDef):
+            msg = (
+                f"{_PRESET_DEF} role {name!r} must be a TagDef under a string "
+                f"name, got {type(role_def).__name__}: {role_def!r}"
+            )
+            raise TypeError(msg)
+        _check_role_fields(name, _set_fields(role_def))
+        checked[name] = role_def
+    return MappingProxyType(checked)
+
+
+def _set_fields(tag_def: TagDef) -> frozenset[str]:
+    """Return the fields of a definition that differ from their defaults."""
+    return frozenset(
+        f.name for f in fields(TagDef) if getattr(tag_def, f.name) != f.default
+    )
+
+
+def _checked_layers(layers: object) -> tuple[str | PresetDef, ...]:
+    """Check a ``PresetDef``'s layers, and copy them into a tuple."""
+    if isinstance(layers, str) or not isinstance(layers, Sequence):
+        msg = (
+            f"{_PRESET_DEF} layers must be a list of preset names and "
+            f"PresetDef objects, got {type(layers).__name__}: {layers!r}"
+        )
+        raise TypeError(msg)
+    checked: list[str | PresetDef] = []
+    for layer in cast("Sequence[object]", layers):
+        if isinstance(layer, str):
+            if not is_valid_name(layer):
+                raise InvalidNameError(layer, "layer")
+            checked.append(layer)
+        elif isinstance(layer, PresetDef):
+            checked.append(layer)
+        else:
+            msg = (
+                f"{_PRESET_DEF} layer must be a preset name or a PresetDef, "
+                f"got {type(layer).__name__}: {layer!r}"
+            )
+            raise TypeError(msg)
+    return tuple(checked)
+
+
+def _checked_strings(key: str, values: object) -> frozenset[str]:
+    """Check that a ``PresetDef`` field holds strings, and copy them to a frozenset."""
+    if (
+        isinstance(values, str)
+        or not isinstance(values, Collection)
+        or not all(isinstance(v, str) for v in cast("Collection[object]", values))
+    ):
+        msg = (
+            f"{_PRESET_DEF} {key} must be a collection of strings, "
+            f"got {type(values).__name__}: {values!r}"
+        )
+        raise TypeError(msg)
+    return frozenset(cast("Collection[str]", values))
+
+
 def load_profile(
     name: str,
     profile_dirs: list[Path],
@@ -256,70 +407,114 @@ def load_preset(name: str) -> dict[str, TagDef]:
     return resolve_preset(name).roles
 
 
-def resolve_preset(name: str) -> ResolvedPreset:
-    """Load a markdown preset's role definitions and flavor syntax by name.
+def resolve_preset(preset: str | PresetDef) -> ResolvedPreset:
+    """Resolve a preset, named or built in Python, with its layers.
 
-    The syntax is the union of the preset's ``syntax`` list and those of
-    the presets it layers on, read in the same walk as the roles. The
+    The syntax is the union of the preset's ``syntax`` and those of the
+    presets it layers on, read in the same walk as the roles. The
     ``hard_break`` is the preset's own, or else that of its last layer that
-    has one.
+    has one. A built-in preset is parsed once per process. A preset or a
+    layer that is not found raises ``PresetNotFoundError``.
 
-    :param name: Preset name (e.g. ``gfm``, ``reddit``).
+    :param preset: Preset name (e.g. ``gfm``, ``reddit``), or a
+        ``PresetDef``.
     :returns: The preset's roles, syntax and hard break.
-    :raises InvalidNameError: If ``name`` is not a plain name.
-    :raises PresetNotFoundError: If the preset or one of its layers is
-        not found.
+    :raises InvalidNameError: If ``preset`` is not a plain name.
     """
-    if not is_valid_name(name):
-        raise InvalidNameError(name, "preset")
     directory = builtin_presets_path()
-    if not (directory / f"{name}.toml").is_file():
-        raise PresetNotFoundError(name)
-    roles, syntax, hard_break = _load_builtin_preset(directory, name)
+    if isinstance(preset, PresetDef):
+        roles, syntax, hard_break = _resolve_preset(preset, directory, ())
+    elif not is_valid_name(preset):
+        raise InvalidNameError(preset, "preset")
+    else:
+        roles, syntax, hard_break = _load_builtin_preset(directory, preset)
     return ResolvedPreset(dict(roles), syntax, hard_break or "")
 
 
-def _syntax_of(name: str, data: dict[str, Any]) -> set[str]:
-    """Read a preset file's ``syntax`` list, and reject an unknown extension."""
-    syntax = set(_validate_string_list(data, _SYNTAX_KEY))
-    unknown = sorted(syntax - SYNTAX_EXTENSIONS)
+type _Flavor = tuple[MappingProxyType[str, TagDef], frozenset[str], str | None]
+"""A preset's roles, syntax and hard break, which is ``None`` when no layer sets it."""
+
+
+def _resolve_preset(
+    preset: PresetDef,
+    directory: Path,
+    path: tuple[str, ...],
+    done: dict[int, _Flavor] | None = None,
+) -> _Flavor:
+    """Merge the layers under its roles, resolving a shared ``PresetDef`` once."""
+    if done is None:
+        done = {}
+    roles: dict[str, TagDef] = {}
+    syntax = set(preset.syntax)
+    layer_break: str | None = None
+    for layer in preset.layers:
+        if isinstance(layer, PresetDef):
+            if id(layer) not in done:
+                done[id(layer)] = _resolve_preset(layer, directory, path, done)
+            layer_roles, layer_syntax, found = done[id(layer)]
+        elif layer in path:
+            raise CircularLayerError(layer, path)
+        else:
+            layer_roles, layer_syntax, found = _resolve_preset(
+                _read_preset(directory, layer), directory, (*path, layer), done
+            )
+        roles.update(layer_roles)
+        syntax |= layer_syntax
+        if found is not None:
+            layer_break = found
+    roles.update(preset.roles)
+    return (
+        MappingProxyType(roles),
+        frozenset(syntax),
+        layer_break if preset.hard_break is None else preset.hard_break,
+    )
+
+
+@functools.cache
+def _read_preset(directory: Path, name: str) -> PresetDef:
+    """Parse a built-in preset file once, with error messages that name it.
+
+    The result is immutable, so every preset that layers on the file can
+    share it. A failure is not cached.
+    """
+    path = directory / f"{name}.toml"
+    if not path.is_file():
+        raise PresetNotFoundError(name)
+    data = read_toml(path)
+    _validate_layer_keys(name, data, _ROLES_SECTION)
+    owner = f"Preset '{name}'"
+    syntax = _validate_string_list(data, _SYNTAX_KEY)
+    _check_syntax(owner, syntax)
+    hard_break = data.get(_HARD_BREAK_KEY)
+    if hard_break is not None:
+        _check_hard_break(owner, hard_break)
+    return PresetDef(
+        roles=_parse_section(data, _ROLES_SECTION),
+        layers=_validate_string_list(data, "layers"),
+        syntax=syntax,
+        hard_break=hard_break,
+    )
+
+
+def _check_syntax(owner: str, syntax: Iterable[str]) -> None:
+    """Reject a ``syntax`` name that no escaping rule handles, naming ``owner``."""
+    unknown = sorted(set(syntax) - SYNTAX_EXTENSIONS)
     if unknown:
         msg = (
-            f"Preset '{name}' names unknown syntax {quoted_names(unknown)}; "
+            f"{owner} names unknown syntax {quoted_names(unknown)}; "
             f"valid values are {quoted_names(sorted(SYNTAX_EXTENSIONS))}"
         )
         raise ValueError(msg)
-    return syntax
 
 
-def _hard_break_of(name: str, data: dict[str, Any], directory: Path) -> str | None:
-    """Read a preset's ``hard_break``, or else the one of its last layer that has one.
-
-    Every layer is loaded, so a layer's invalid value raises even when a
-    later layer or the preset sets its own.
-
-    :param name: The preset's name, for an error message.
-    :param data: The preset's parsed TOML.
-    :param directory: The directory of the built-in presets.
-    :returns: The hard break, or ``None`` when neither the preset nor its
-        layers set one.
-    :raises ValueError: If the value is not one of ``HARD_BREAKS``.
-    """
-    found: str | None = None
-    for layer in _validate_string_list(data, "layers"):
-        layer_break = _load_builtin_preset(directory, layer)[2]
-        if layer_break is not None:
-            found = layer_break
-    if _HARD_BREAK_KEY not in data:
-        return found
-    value = data[_HARD_BREAK_KEY]
+def _check_hard_break(owner: str, value: object) -> None:
+    """Reject a ``hard_break`` that is not one of ``HARD_BREAKS``."""
     if value not in HARD_BREAKS:
         msg = (
-            f"Preset '{name}' has hard_break {value!r}; "
+            f"{owner} has hard_break {value!r}; "
             f"valid values are {quoted_names(HARD_BREAKS)}"
         )
         raise ValueError(msg)
-    return str(value)
 
 
 def resolve_profile(
@@ -353,12 +548,7 @@ def resolve_profile(
     flags = _Flags()
 
     tags = _resolve_layers(
-        profile_data,
-        profile_dirs,
-        builtin_profiles_path(),
-        (),
-        _TAGS_SECTION,
-        flags=flags,
+        profile_data, profile_dirs, builtin_profiles_path(), (), flags
     )
     tags.update(_parse_section(profile_data, _TAGS_SECTION))
     flags.read(profile_data)
@@ -393,25 +583,13 @@ def _load_builtin_profile(directory: Path, name: str) -> ResolvedProfile:
 
 
 @functools.cache
-def _load_builtin_preset(
-    directory: Path, name: str
-) -> tuple[MappingProxyType[str, TagDef], frozenset[str], str | None]:
+def _load_builtin_preset(directory: Path, name: str) -> _Flavor:
     """Load a built-in preset's roles, syntax and hard break, once per name.
 
     The result is immutable, so every caller can share it. A failure is not
     cached.
     """
-    data = read_toml(directory / f"{name}.toml")
-
-    _validate_layer_keys(name, data, _ROLES_SECTION)
-    syntax = _syntax_of(name, data)
-    try:
-        roles = _resolve_layers(data, [directory], None, (), _ROLES_SECTION, syntax)
-    except ProfileNotFoundError as exc:
-        raise PresetNotFoundError(exc.name) from exc
-    roles.update(_parse_section(data, _ROLES_SECTION))
-    hard_break = _hard_break_of(name, data, directory)
-    return MappingProxyType(roles), frozenset(syntax), hard_break
+    return _resolve_preset(_read_preset(directory, name), directory, ())
 
 
 def find_profile_file(name: str, profile_dirs: list[Path]) -> Path:
@@ -454,7 +632,7 @@ def is_valid_name(name: str) -> bool:
 def _find_toml_file(
     name: str,
     search_dirs: list[Path],
-    builtin_fallback: Path | None,
+    builtin_fallback: Path,
     kind: str,
 ) -> Path:
     """Find ``name.toml`` in the directories, then in the built-in one.
@@ -470,22 +648,19 @@ def _find_toml_file(
         candidate = directory / filename
         if candidate.is_file():
             return candidate
-    if builtin_fallback is not None:
-        builtin = builtin_fallback / filename
-        if builtin.is_file():
-            return builtin
+    builtin = builtin_fallback / filename
+    if builtin.is_file():
+        return builtin
     raise ProfileNotFoundError(name)
 
 
 def _resolve_layers(
     profile_data: dict[str, Any],
     search_dirs: list[Path],
-    builtin_fallback: Path | None,
+    builtin_fallback: Path,
     path: tuple[Path, ...],
-    section: str,
-    syntax: set[str] | None = None,
+    flags: _Flags,
     accumulated: dict[str, TagDef] | None = None,
-    flags: _Flags | None = None,
 ) -> dict[str, TagDef]:
     """Merge the definitions of the layers, a later layer over an earlier one.
 
@@ -496,11 +671,8 @@ def _resolve_layers(
 
     ``path`` holds the layer files already in the chain, to detect a cycle
     (files, not names: a user's ``common.toml`` and the built-in one are two
-    layers), and ``section`` is ``tags`` for a profile or ``roles`` for a
-    preset. For a preset, each layer's ``syntax`` list is added to
-    ``syntax``, in place. For a profile, ``flags`` reads each layer, in
-    place. The layers of a built-in layer are looked up among the built-ins
-    only.
+    layers), and ``flags`` reads each layer, in place. The layers of a
+    built-in layer are looked up among the built-ins only.
     """
     layers = _validate_string_list(profile_data, "layers")
     if accumulated is None:
@@ -513,9 +685,7 @@ def _resolve_layers(
 
         layer_data = read_toml(layer_path)
 
-        _validate_layer_keys(layer_name, layer_data, section)
-        if syntax is not None:
-            syntax |= _syntax_of(layer_name, layer_data)
+        _validate_layer_keys(layer_name, layer_data, _TAGS_SECTION)
 
         new_path = (*path, layer_path)
         _resolve_layers(
@@ -523,18 +693,14 @@ def _resolve_layers(
             [] if layer_path.parent == builtin_fallback else search_dirs,
             builtin_fallback,
             new_path,
-            section,
-            syntax,
-            accumulated,
             flags,
+            accumulated,
         )
 
-        accumulated.update(_parse_section(layer_data, section))
-        if section == _TAGS_SECTION:
-            for tag_name in _validate_string_list(layer_data, _EXCLUDE_KEY):
-                accumulated.pop(tag_name, None)
-        if flags is not None:
-            flags.read(layer_data)
+        accumulated.update(_parse_section(layer_data, _TAGS_SECTION))
+        for tag_name in _validate_string_list(layer_data, _EXCLUDE_KEY):
+            accumulated.pop(tag_name, None)
+        flags.read(layer_data)
 
     return accumulated
 
@@ -569,17 +735,22 @@ def _parse_section(data: dict[str, Any], section: str) -> dict[str, TagDef]:
 
 def _parse_role_def(name: str, config: dict[str, Any]) -> TagDef:
     """Convert a preset's ``[roles.x]`` table, which holds templates only."""
-    forbidden = sorted(_ROLE_FORBIDDEN_FIELDS & config.keys())
+    _check_role_fields(name, config.keys())
+    return _parse_tag_def(name, config, label="Role")
+
+
+def _check_role_fields(name: str, set_fields: AbstractSet[str]) -> None:
+    """Give a ``[roles.x]`` table and a ``PresetDef`` role the same role checks."""
+    forbidden = sorted(_ROLE_FORBIDDEN_FIELDS & set_fields)
     if forbidden:
         msg = (
             f"Role '{name}' sets {forbidden}; presets only render roles, "
             "so set these on the profile's tag instead"
         )
         raise ValueError(msg)
-    if not config.keys() & TEMPLATE_FIELDS:
+    if not set_fields & set(TEMPLATE_FIELDS):
         msg = f"Role '{name}' has no template fields"
         raise ValueError(msg)
-    return _parse_tag_def(name, config, label="Role")
 
 
 def _parse_tag_def(name: str, config: dict[str, Any], *, label: str = "Tag") -> TagDef:

@@ -12,7 +12,7 @@ A preset defines how each role renders in one Markdown flavor. A role is a const
 | `reddit` | `commonmark` | Reddit Markdown. Reddit doesn't show HTML, so no role in this preset writes any. A tag with a template of its own in the profile still writes that template as it is |
 | `obsidian` | `commonmark` | Obsidian Markdown, with callouts and highlights |
 
-These five are the presets that bbcodex can use. You can load a [profile](profiles.md#custom-profiles) of your own from a TOML file, but not a preset: a preset for another flavor is added to bbcodex itself, as [Adding a preset](../contributing.md#adding-a-preset) describes.
+bbcodex loads presets from these five files only. To render a flavor of your own, build a preset in Python, as [Presets in Python](#presets-in-python) describes. A preset for another flavor that others can use too is added to bbcodex itself, as [Adding a preset](../contributing.md#adding-a-preset) describes.
 
 Pass a preset to the library:
 
@@ -250,7 +250,7 @@ The `gfm`, `github` and `obsidian` templates write HTML. Reddit renders no HTML,
 
 ## Preset files
 
-The built-in presets are TOML files in `bbcodex/builtins/presets/`. bbcodex loads presets only from there, so this section is for [adding a preset](../contributing.md#adding-a-preset) to bbcodex, or for reading one.
+The built-in presets are TOML files in `bbcodex/builtins/presets/`. bbcodex loads preset files only from there, so this section is for [adding a preset](../contributing.md#adding-a-preset) to bbcodex, for reading one, or for the fields of a [preset in Python](#presets-in-python).
 
 A preset has a `description`, optional `layers`, `syntax` and `hard_break`, and one `[roles.<name>]` table per role. The `gfm` preset builds on `commonmark`, adds to `syntax`, and changes `strikethrough` and the four table roles. This is the start of `gfm.toml`, with the whole `strikethrough` role:
 
@@ -268,6 +268,33 @@ skip_blank = true
 A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `pipe_table`, `single_line` and `skip_blank`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile.
 
 A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field that it still needs. The `reddit` `spoiler` sets no `template_inline`, so it doesn't keep the inline `<details>` form of the `commonmark` `spoiler`. Without `skip_blank = true`, `[s][/s]` would render as `~~~~`.
+
+## Presets in Python
+
+`PresetDef` is a preset that you build in Python and pass to `BBCode` in place of a preset name. It has the fields of a [preset file](#preset-files), with the same rules: `roles`, `layers`, `syntax` and `hard_break`. Each role definition is a [`TagDef`](../api.md#bbcodex.TagDef). Each layer is the name of a built-in preset, such as `Preset.GFM`, or another `PresetDef`.
+
+This preset builds on `gfm` and renders the `underline` and `spoiler` roles as a chat platform's Markdown does:
+
+```python
+from bbcodex import BBCode, Preset, PresetDef, TagDef
+
+chat = PresetDef(
+    layers=[Preset.GFM],
+    roles={
+        "underline": TagDef(template="__{content}__"),
+        "spoiler": TagDef(template="||{content}||"),
+    },
+)
+print(BBCode(preset=chat).convert("[u]new[/u] [s]old[/s] [spoiler]twist[/spoiler]"))
+```
+
+```markdown
+__new__ ~~old~~ ||twist||
+```
+
+bbcodex checks a `PresetDef` when you build it, by the rules of a preset file. A field that breaks one of them raises `ValueError` there, a value of the wrong type raises `TypeError`, and a layer name that is not a [valid name](profiles.md#names) raises `InvalidNameError`. A role field that only a profile's tag may set counts as set when it differs from its default, so `TagDef(template="x", raw=False)` is a valid role definition. A layer name is looked up when you create `BBCode`, and one that names no built-in preset raises `PresetNotFoundError`.
+
+The preset must define, itself or through its layers, every role that the profile's tags use. `BBCode` raises `ValueError` when it doesn't, even if the text has no tag with that role. A preset that builds on a built-in preset defines every role. A `syntax` value names a [flavor extension](#flavor-syntax) that bbcodex already escapes, so a preset can't add a new kind of syntax.
 
 ## Line breaks
 
@@ -378,7 +405,7 @@ A profile describes a platform:
 
 A preset describes a Markdown flavor: how each role renders. A preset adds no tags, so a profile recognizes the same tags under every preset.
 
-Any profile works with any preset. Here phpBB tags render as Reddit Markdown:
+Any profile works with any built-in preset. Here phpBB tags render as Reddit Markdown:
 
 ```python
 from bbcodex import BBCode
