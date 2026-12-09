@@ -26,6 +26,6 @@ and **bold** after the quote.
 
 # `A headline with code`
 
- then text and `more code`
+then text and `more code`
 
 An image, ![](https://example.com/a.png), then an example: \[img\]<https://example.com/b.png>\[/img\]
