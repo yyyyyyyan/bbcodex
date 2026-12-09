@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import re
 import tomllib
@@ -15,6 +16,7 @@ from bbcodex import BBCode
 from bbcodex.escape import SYNTAX_EXTENSIONS
 from bbcodex.exceptions import (
     CircularLayerError,
+    InvalidNameError,
     PresetNotFoundError,
     ProfileNotFoundError,
 )
@@ -24,6 +26,7 @@ from bbcodex.profiles import (
     load_preset,
     load_profile,
     Preset,
+    PresetDef,
     Profile,
     resolve_preset,
     resolve_profile,
@@ -1482,6 +1485,217 @@ class TestPresetRoles:
             load_preset("top")
 
 
+class TestPresetDef:
+    """Test presets built in Python with ``PresetDef``."""
+
+    @pytest.fixture
+    def preset_dir(self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+        """Point the built-in presets path at an empty temporary directory."""
+        monkeypatch.setattr(profiles_mod, "builtin_presets_path", lambda: tmp_path)
+        return tmp_path
+
+    def test_builds_on_a_builtin_preset_by_name(self) -> None:
+        """Take a built-in layer's roles, and replace them with the preset's own."""
+        preset = PresetDef(
+            layers=[Preset.GFM], roles={"bold": TagDef(template="__{content}__")}
+        )
+        assert BBCode(preset=preset).convert("[b]x[/b] [s]y[/s]") == "__x__ ~~y~~"
+
+    def test_later_preset_def_layer_wins(self) -> None:
+        """Take a role from the last ``PresetDef`` layer that defines it."""
+        first = PresetDef(
+            layers=["commonmark"], roles={"bold": TagDef(template="1{content}")}
+        )
+        second = PresetDef(roles={"bold": TagDef(template="2{content}")})
+        preset = PresetDef(layers=[first, second])
+        assert BBCode(preset=preset).convert("[b]x[/b] [i]y[/i]") == "2x *y*"
+
+    def test_resolves_as_the_builtin_it_layers_on(self) -> None:
+        """Resolve a preset that only layers on a built-in to that built-in."""
+        assert resolve_preset(PresetDef(layers=[Preset.GITHUB])) == resolve_preset(
+            "github"
+        )
+
+    def test_syntax_adds_to_the_layers(self) -> None:
+        """Add the preset's own extensions to those of its layers."""
+        preset = PresetDef(layers=["gfm"], syntax={"math"})
+        assert resolve_preset(preset).syntax == {
+            "autolinks",
+            "strikethrough",
+            "tables",
+            "math",
+        }
+
+    @pytest.mark.parametrize(
+        ("hard_break", "expected"),
+        [
+            pytest.param(None, "\\", id="from-the-layer"),
+            pytest.param("  ", "  ", id="own"),
+            pytest.param("", "", id="own-empty"),
+        ],
+    )
+    def test_hard_break_is_its_own_or_its_layers(
+        self, hard_break: str | None, expected: str
+    ) -> None:
+        """Take the preset's own ``hard_break``, or else its last layer's."""
+        preset = PresetDef(layers=["gfm"], hard_break=hard_break)
+        assert resolve_preset(preset).hard_break == expected
+
+    def test_roles_are_copied_read_only(self) -> None:
+        """Keep the roles as they were built, whatever happens to the dict."""
+        roles = {"bold": TagDef(template="B")}
+        preset = PresetDef(roles=roles)
+        roles["italic"] = TagDef(template="I")
+        assert (type(preset.roles), dict(preset.roles)) == (
+            types.MappingProxyType,
+            {"bold": TagDef(template="B")},
+        )
+
+    def test_shared_layer_is_resolved_once(self) -> None:
+        """Resolve a layer that many layers share once, so a deep chain stays fast."""
+        preset = PresetDef(layers=["commonmark"])
+        for _ in range(40):
+            preset = PresetDef(layers=[preset, preset])
+        assert resolve_preset(preset) == resolve_preset("commonmark")
+
+    def test_deep_copy_equals_the_original(self) -> None:
+        """Copy a preset and its ``PresetDef`` layers whole, as ``pickle`` does."""
+        inner = PresetDef(layers=["gfm"], roles={"bold": TagDef(template="B")})
+        preset = PresetDef(layers=[inner], syntax={"math"}, hard_break="  ")
+        assert copy.deepcopy(preset) == preset
+
+    def test_with_tags_binds_roles_from_the_preset_def(self) -> None:
+        """Render a tag added later with the role that the ``PresetDef`` gives."""
+        preset = PresetDef(
+            layers=["gfm"], roles={"bold": TagDef(template="__{content}__")}
+        )
+        bb = BBCode(preset=preset).with_tags(strong=TagDef(role="bold"))
+        assert bb.convert("[strong]x[/strong]") == "__x__"
+
+    def test_undefined_role_names_the_preset_def(self) -> None:
+        """Name the ``PresetDef`` when a tag uses a role that it lacks."""
+        preset = PresetDef(roles={"bold": TagDef(template="**{content}**")})
+        with pytest.raises(
+            ValueError,
+            match=r"^Tag '\w+' uses role '\w+', which the PresetDef does not define$",
+        ):
+            BBCode(preset=preset)
+
+    def test_missing_layer_raises_when_bbcode_is_created(self) -> None:
+        """Look up a layer name when ``BBCode`` is created, not when it is built."""
+        preset = PresetDef(layers=["no_such_preset"])
+        with pytest.raises(PresetNotFoundError) as info:
+            BBCode(preset=preset)
+        assert info.value.name == "no_such_preset"
+
+    def test_invalid_layer_name_raises_when_built(self) -> None:
+        """Reject a layer name that is not a plain name when the preset is built."""
+        with pytest.raises(InvalidNameError) as info:
+            PresetDef(layers=["../gfm"])
+        assert (info.value.name, info.value.kind) == ("../gfm", "layer")
+
+    @pytest.mark.parametrize(
+        ("kwargs", "error", "match"),
+        [
+            pytest.param(
+                {"roles": {"bold": {"template": "x"}}},
+                TypeError,
+                r"^PresetDef role 'bold' must be a TagDef",
+                id="role-not-a-tagdef",
+            ),
+            pytest.param(
+                {"roles": [("bold", TagDef(template="x"))]},
+                TypeError,
+                r"^PresetDef roles must map role names to TagDef",
+                id="roles-not-a-mapping",
+            ),
+            pytest.param(
+                {"roles": {"bold": TagDef(role="bold")}},
+                ValueError,
+                r"^Role 'bold' sets \['role'\]; presets only render roles",
+                id="role-sets-role",
+            ),
+            pytest.param(
+                {"roles": {"bold": TagDef(pattern="a", replace="b")}},
+                ValueError,
+                r"^Role 'bold' sets \['pattern', 'replace'\]",
+                id="role-sets-regex",
+            ),
+            pytest.param(
+                {"layers": "gfm"},
+                TypeError,
+                r"^PresetDef layers must be a list of preset names",
+                id="layers-a-string",
+            ),
+            pytest.param(
+                {"layers": [1]},
+                TypeError,
+                r"^PresetDef layer must be a preset name or a PresetDef",
+                id="layer-not-a-name",
+            ),
+            pytest.param(
+                {"syntax": "math"},
+                TypeError,
+                r"^PresetDef syntax must be a collection of strings",
+                id="syntax-a-string",
+            ),
+            pytest.param(
+                {"syntax": ["emoji"]},
+                ValueError,
+                r"^PresetDef names unknown syntax 'emoji'; valid values are ",
+                id="unknown-syntax",
+            ),
+            pytest.param(
+                {"hard_break": "<br>"},
+                ValueError,
+                r"^PresetDef has hard_break '<br>'; valid values are ",
+                id="unknown-hard-break",
+            ),
+            pytest.param(
+                {"hard_break": 0},
+                TypeError,
+                r"^PresetDef hard_break must be a string or None, got int: 0$",
+                id="hard-break-not-a-string",
+            ),
+        ],
+    )
+    def test_rejected_when_built(
+        self, kwargs: dict[str, Any], error: type[Exception], match: str
+    ) -> None:
+        """Raise where the preset is built, with the message a preset file gets."""
+        with pytest.raises(error, match=match):
+            PresetDef(**kwargs)
+
+    @pytest.mark.parametrize(
+        ("table", "role_def"),
+        [
+            pytest.param(
+                'template = "x"\nraw = true\n',
+                TagDef(template="x", raw=True),
+                id="raw",
+            ),
+            pytest.param(
+                'template = "x"\nreopen = false\n',
+                TagDef(template="x", reopen=False),
+                id="reopen",
+            ),
+            pytest.param(
+                "self_closing = true\n", TagDef(self_closing=True), id="no-template"
+            ),
+        ],
+    )
+    def test_role_error_matches_a_preset_file(
+        self, preset_dir: Path, table: str, role_def: TagDef
+    ) -> None:
+        """Give a role definition the message that the same table gets in a file."""
+        _write_toml(preset_dir / "p.toml", f"[roles.bold]\n{table}")
+        with pytest.raises(ValueError, match=r"^Role 'bold' ") as from_file:
+            load_preset("p")
+        with pytest.raises(ValueError, match=r"^Role 'bold' ") as from_code:
+            PresetDef(roles={"bold": role_def})
+        assert str(from_code.value) == str(from_file.value)
+
+
 _ROLE_VOCABULARY = frozenset(
     {
         "bold",
@@ -1704,6 +1918,11 @@ class TestBuiltinLoadedOnce:
     def test_preset_roles_are_shared(self) -> None:
         """Share each role definition between loads, so a preset is parsed once."""
         assert load_preset("gfm")["bold"] is load_preset("gfm")["bold"]
+
+    def test_preset_def_layer_is_parsed_once(self) -> None:
+        """Share a built-in layer's roles between ``PresetDef`` resolutions."""
+        first = resolve_preset(PresetDef(layers=["gfm"])).roles["bold"]
+        assert resolve_preset(PresetDef(layers=["gfm"])).roles["bold"] is first
 
 
 _LITERAL_PREFIX_RE = re.compile(r"(?:\\[^\w\s]|[\w=/:#])*")

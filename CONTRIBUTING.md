@@ -154,7 +154,7 @@ template = "{content}"
 
 ## Adding a preset
 
-Presets are TOML files in `bbcodex/builtins/presets/`, and bbcodex loads presets only from there, so a preset for another Markdown flavor is added to bbcodex in a pull request. A preset says how each role renders in one Markdown flavor. The [presets guide][presets-guide] describes every field.
+Presets are TOML files in `bbcodex/builtins/presets/`, and bbcodex loads preset files only from there, so a preset for another Markdown flavor is added to bbcodex in a pull request. A preset says how each role renders in one Markdown flavor. The [presets guide][presets-guide] describes every field.
 
 1. Create `bbcodex/builtins/presets/yourpreset.toml` with a `description` and the preset it builds on in `layers`, and add a member for it to `Preset` in `bbcodex/profiles.py`.
 2. Add a `[roles.<name>]` table for each role whose Markdown differs from the layer. A role table replaces the layer's whole definition, so repeat every field that the role still needs. Cite the flavor's specification for each one in the pull request.
