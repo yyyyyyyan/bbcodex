@@ -19,6 +19,7 @@ from bbcodex.exceptions import (
     PresetNotFoundError,
     ProfileNotFoundError,
 )
+from bbcodex.stored import STORED_FORMS
 from bbcodex.transform import (
     quoted_names,
     REGEX_FIELDS,
@@ -44,6 +45,7 @@ _SYNTAX_KEY = "syntax"
 _EXCLUDE_KEY = "exclude_tags"
 _PROFILE_FLAGS = {"html_entities": False, "raw_ends_at_parent": False, "reopen": True}
 """The flags that a profile or a layer may set, with their defaults."""
+_STORED_FORM_KEY = "stored_form"
 _HARD_BREAK_KEY = "hard_break"
 HARD_BREAKS = ("\\", "  ", "")
 """The values a preset's ``hard_break`` may take: a backslash, two spaces, or none."""
@@ -103,6 +105,9 @@ class ResolvedProfile:
     :param raw_ends_at_parent: Whether the content of a raw tag ends at
         the closing tag of a tag open around it, before its own closing
         tag (the ``raw_ends_at_parent`` key).
+    :param stored_form: The form in which the platform stores its posts,
+        a key of ``bbcodex.stored.STORED_FORMS``, or ``None`` (the
+        ``stored_form`` key).
     """
 
     tags: MappingProxyType[str, TagDef]
@@ -111,6 +116,7 @@ class ResolvedProfile:
     html_entities: bool = False
 
     raw_ends_at_parent: bool = False
+    stored_form: str | None = None
 
 
 @dataclass(slots=True)
@@ -121,13 +127,18 @@ class _Flags:
     :param own_reopen: The tags whose definition, in the last file that
         defines them, sets ``reopen`` itself, so the profile's ``reopen``
         doesn't change them.
+    :param stored_form: The ``stored_form`` of the last file that sets one.
     """
 
     values: dict[str, bool] = field(default_factory=dict)
     own_reopen: set[str] = field(default_factory=set)
+    stored_form: str | None = None
 
     def read(self, data: dict[str, Any]) -> None:
         """Take the flags and the tag definitions of a file, after its layers.
+
+        A ``stored_form`` that is not a string raises ``TypeError``, and one
+        that names no stored form raises ``ValueError``.
 
         :param data: The parsed TOML content of the file.
         :raises TypeError: If a flag is not a boolean.
@@ -140,6 +151,8 @@ class _Flags:
                 )
                 raise TypeError(msg)
             self.values[key] = value
+        if _STORED_FORM_KEY in data:
+            self.stored_form = _stored_form_of(data[_STORED_FORM_KEY])
         for name, config in data.get(_TAGS_SECTION, {}).items():
             if "reopen" in config:
                 self.own_reopen.add(name)
@@ -166,6 +179,23 @@ class _Flags:
             else replace(tag, reopen=False)
             for name, tag in tags.items()
         }
+
+
+def _stored_form_of(value: object) -> str:
+    """Check a ``stored_form`` value against the stored forms that bbcodex decodes."""
+    if not isinstance(value, str):
+        msg = (
+            f"'{_STORED_FORM_KEY}' must be a string, "
+            f"got {type(value).__name__}: {value!r}"
+        )
+        raise TypeError(msg)
+    if value not in STORED_FORMS:
+        msg = (
+            f"Unknown {_STORED_FORM_KEY} {value!r}; "
+            f"valid values are {quoted_names(sorted(STORED_FORMS))}"
+        )
+        raise ValueError(msg)
+    return value
 
 
 @dataclass(frozen=True, slots=True)
@@ -308,8 +338,9 @@ def resolve_profile(
     :param profile_data: Parsed TOML content of the profile file.
     :param profile_dirs: Directories to search for layers.
     :returns: The fully resolved profile.
-    :raises TypeError: If ``markdown_preset`` is not a string, or a flag
-        is not a boolean.
+    :raises TypeError: If ``markdown_preset`` or ``stored_form`` is not a
+        string, or a flag is not a boolean. A ``stored_form`` that names no
+        stored form raises ``ValueError``.
     """
     default_preset = profile_data.get("markdown_preset")
     if default_preset is not None and not isinstance(default_preset, str):
@@ -346,6 +377,7 @@ def resolve_profile(
         default_preset=default_preset,
         html_entities=flags.get("html_entities"),
         raw_ends_at_parent=flags.get("raw_ends_at_parent"),
+        stored_form=flags.stored_form,
     )
 
 
@@ -517,6 +549,7 @@ def _validate_layer_keys(
     else:
         allowed.add(_EXCLUDE_KEY)
         allowed |= _PROFILE_FLAGS.keys()
+        allowed.add(_STORED_FORM_KEY)
     unsupported = layer_data.keys() - allowed
     if unsupported:
         kind = "Preset" if section == _ROLES_SECTION else "Layer"

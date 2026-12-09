@@ -113,7 +113,7 @@ A profile lists the tags of one platform and what each becomes. Pass its name as
 | `gazelle` | Gazelle |
 | `unit3d` | UNIT3D |
 
-Most profiles expect BBCode as it appears in the post editor. The `gazelle` profile expects HTML-escaped text from storage. If you copied the BBCode from the editor instead, pass `html_entities=False` in Python or `--no-html-entities` on the command line. For posts from a phpBB database, [recover the editor text before converting][phpbb].
+Most profiles expect BBCode as it appears in the post editor. The `gazelle` profile expects HTML-escaped text from storage. If you copied the BBCode from the editor instead, pass `html_entities=False` in Python or `--no-html-entities` on the command line. To convert posts as phpBB 3.0 or 3.1 stores them in its database, pass `stored=True` with the `phpbb` profile, or `--stored`. [The `phpbb` profile][phpbb] says what to do for phpBB 3.2 and later.
 
 When a post uses a tag that the profile lacks, add it with `with_tags()`, which returns a new converter:
 

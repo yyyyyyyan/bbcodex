@@ -309,12 +309,14 @@ def _build_converter(
     *,
     escape: bool | None = None,
     html_entities: bool | None = None,
+    stored: bool = False,
 ) -> BBCode:
     """Build the converter from flags, config file and defaults, or fail with one line.
 
     ``escape`` is the flag's value; ``None`` takes the configuration file's
     ``escape``, else ``True``. ``html_entities`` is the flag's value;
-    ``None`` takes the profile's ``html_entities``.
+    ``None`` takes the profile's ``html_entities``. ``stored`` is the
+    flag's value.
     """
     try:
         config = _load_user_config()
@@ -328,6 +330,7 @@ def _build_converter(
             unknown_tags=effective_unknown,
             escape=escape if escape is not None else config.escape is not False,
             html_entities=html_entities,
+            stored=stored,
         )
     except _SETUP_ERRORS as exc:
         _fail(str(exc))
@@ -400,6 +403,14 @@ _EncodingOption = Annotated[
     str,
     typer.Option("--encoding", help="Encoding of the input file."),
 ]
+_StoredOption = Annotated[
+    bool,
+    typer.Option(
+        "--stored/--no-stored",
+        help="Read the input in the form in which the platform stores its "
+        "posts, such as a post from a phpBB database (default: off).",
+    ),
+]
 _ProfileDirOption = Annotated[
     Path | None,
     typer.Option(
@@ -446,6 +457,7 @@ def convert(
             "HTML-escaped (default: the profile's html_entities).",
         ),
     ] = None,
+    stored: _StoredOption = False,
     encoding: _EncodingOption = _DEFAULT_ENCODING,
 ) -> None:
     """Convert BBCode to Markdown."""
@@ -456,6 +468,7 @@ def convert(
         profile_dir,
         escape=escape,
         html_entities=html_entities,
+        stored=stored,
     )
     text, _ = _read_input(file, encoding)
     try:
@@ -487,13 +500,17 @@ def validate(
         bool,
         typer.Option("--verbose", "-v", help="Show the source line for each issue."),
     ] = False,
+    stored: _StoredOption = False,
     encoding: _EncodingOption = _DEFAULT_ENCODING,
 ) -> None:
     """Validate BBCode and report issues."""
-    converter = _build_converter(profile, None, unknown_tags, profile_dir)
+    converter = _build_converter(
+        profile, None, unknown_tags, profile_dir, html_entities=False, stored=stored
+    )
     text, display_name = _read_input(file, encoding)
     try:
         issues = converter.validate(text)
+        text = converter.decode_stored(text)
     except BBCodexError as exc:
         _fail(str(exc))
     else:
@@ -530,6 +547,7 @@ def fix(
     ] = False,
     profile: _ProfileOption = None,
     profile_dir: _ProfileDirOption = None,
+    stored: _StoredOption = False,
     encoding: Annotated[
         str,
         typer.Option(
@@ -543,11 +561,15 @@ def fix(
     if inplace and file is None:
         _fail("--inplace requires a FILE argument")
 
-    converter = _build_converter(profile, None, None, profile_dir)
+    converter = _build_converter(
+        profile, None, None, profile_dir, html_entities=False, stored=stored
+    )
     text, _ = _read_input(file, encoding)
     try:
         before_issues = converter.validate(text)
         result = converter.fix(text)
+        if stored:
+            converter = _build_converter(profile, None, None, profile_dir)
         after_issues = converter.validate(result)
     except BBCodexError as exc:
         _fail(str(exc))

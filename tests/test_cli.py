@@ -38,7 +38,8 @@ def _layer_error(key: str) -> str:
     return (
         f"\u2717 Error: Layer 'bad_layer' contains unsupported top-level keys: "
         f"'{key}'. Layers only support 'description', 'exclude_tags', "
-        "'html_entities', 'layers', 'raw_ends_at_parent', 'reopen', 'tags'."
+        "'html_entities', 'layers', 'raw_ends_at_parent', 'reopen', "
+        "'stored_form', 'tags'."
     )
 
 
@@ -144,6 +145,18 @@ class TestConvert:
                 "It&#39;s",
                 "It&amp;#39;s",
                 id="no-html-entities",
+            ),
+            pytest.param(
+                ["--profile", "phpbb", "--stored"],
+                "[b:1abcd2ef]&quot;x&quot;[/b:1abcd2ef]",
+                '**"x"**',
+                id="stored",
+            ),
+            pytest.param(
+                ["--profile", "phpbb", "--no-stored"],
+                "[b:1abcd2ef]x[/b:1abcd2ef]",
+                "\\[b:1abcd2ef\\]x\\[/b:1abcd2ef\\]",
+                id="no-stored",
             ),
         ],
     )
@@ -1419,4 +1432,70 @@ class TestModuleEntryPoint:
         assert exit_info.value.code == 0
         assert capsys.readouterr().out == (
             f"bbcodex {importlib.metadata.version('bbcodex')}\n"
+        )
+
+
+class TestStored:
+    """Test ``--stored``, which reads the form in which phpBB stores a post."""
+
+    def test_validate_shows_the_decoded_line(self) -> None:
+        """Count lines and show the source line in the text as typed."""
+        stored = "[quote=&quot;a&quot;:1abcd2ef]x<br />[b:1abcd2ef]y[/b:1abcd2ef]"
+        result = runner.invoke(
+            app, ["validate", "--profile", "phpbb", "--stored", "-v"], input=stored
+        )
+        assert (result.exit_code, result.output) == (
+            1,
+            '✗ <stdin>:1  Unclosed tag [quote]\n  [quote="a"]x\n\n1 issue found\n',
+        )
+
+    def test_fix_writes_typed_bbcode(self) -> None:
+        """Write the fixed BBCode as typed, and count the issues left in it."""
+        stored = "[quote=&quot;a&quot;:1abcd2ef][b:1abcd2ef]x[/b:1abcd2ef]"
+        result = runner.invoke(
+            app, ["fix", "--profile", "phpbb", "--stored"], input=stored
+        )
+        assert (result.exit_code, result.output) == (
+            0,
+            '✓ Fixed 1 issue\n[quote="a"][b]x[/b][/quote]',
+        )
+
+    @pytest.mark.parametrize("command", ["convert", "validate", "fix"])
+    def test_profile_without_stored_form_fails(self, command: str) -> None:
+        """Fail with one line when the profile names no stored form."""
+        result = runner.invoke(app, [command, "--stored"], input="x")
+        assert (result.exit_code, result.output) == (
+            1,
+            "✗ Error: Profile 'common' has no stored_form to decode\n",
+        )
+
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            pytest.param("validate", _NO_ISSUES, id="validate"),
+            pytest.param("fix", f"{_NO_ISSUES}[b]x[/b]", id="fix"),
+        ],
+    )
+    def test_profile_with_html_entities_validates_and_fixes(
+        self, tmp_path: Path, command: str, expected: str
+    ) -> None:
+        """Ignore ``html_entities``, which only ``convert`` uses."""
+        (tmp_path / "site.toml").write_text(
+            'layers = ["phpbb"]\nhtml_entities = true\n', encoding="utf-8"
+        )
+        args = [command, "--profile", "site", "--profile-dir", str(tmp_path)]
+        result = runner.invoke(
+            app, [*args, "--stored"], input="[b:1abcd2ef]x[/b:1abcd2ef]"
+        )
+        assert (result.exit_code, result.output) == (0, expected)
+
+    def test_stored_with_html_entities_fails(self) -> None:
+        """Fail with one line rather than decode the entities twice."""
+        result = runner.invoke(
+            app, ["convert", "--profile", "phpbb", "--stored", "--html-entities"]
+        )
+        assert (result.exit_code, result.output) == (
+            1,
+            "✗ Error: Stored form 'phpbb' decodes HTML entities; "
+            "turn html_entities off\n",
         )

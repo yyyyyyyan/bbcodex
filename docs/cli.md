@@ -32,6 +32,7 @@ bbcodex convert [OPTIONS] [file]
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `--escape`, `--no-escape` | Escape plain text that Markdown would read as syntax. The default is the configuration file's `escape`, else on |
 | `--html-entities`, `--no-html-entities` | Decode HTML entities such as `&quot;`, for text that its platform stores HTML-escaped once. The default is the profile's `html_entities`, which is on in `gazelle` and off in the other profiles |
+| `--stored`, `--no-stored` | Read the input in the form in which its platform stores posts, which the profile's `stored_form` names, such as a post from a phpBB 3.0 or 3.1 database. Off by default. It can't be used with `--html-entities` |
 | `--encoding NAME` | Encoding of the input file. The default is `utf-8`. The output is always UTF-8 |
 
 When you leave out `--preset` or `--unknown-tags`, bbcodex takes the profile's own setting, then the configuration file's, then the built-in default. See [Configuration](guide/configuration.md#which-setting-applies).
@@ -107,6 +108,7 @@ bbcodex validate [OPTIONS] [file]
 | `--unknown-tags VALUE` | `error` reports each unknown tag as an issue. `strip` and `error` also report an unknown tag left open as unclosed. `passthrough` ignores unknown tags. See [Unknown tag handling](guide/profiles.md#unknown-tag-handling) |
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `-v`, `--verbose` | Show the source line for each issue |
+| `--stored`, `--no-stored` | Read the input in the form in which its platform stores posts, which the profile's `stored_form` names. Off by default. The line numbers and source lines are those of the text as typed |
 | `--encoding NAME` | Encoding of the input file. The default is `utf-8` |
 
 `validate` takes its unknown-tag handling from the same places as `convert`, in the same order: the flag, then the profile's own setting, then the configuration file, then `passthrough`. See [Configuration](guide/configuration.md#which-setting-applies).
@@ -146,6 +148,7 @@ bbcodex fix [OPTIONS] [file]
 | `-i`, `--inplace` | Fix the file in place |
 | `--profile NAME` | BBCode profile name |
 | `--profile-dir DIR` | Extra directory to search for profiles |
+| `--stored`, `--no-stored` | Read the input in the form in which its platform stores posts, which the profile's `stored_form` names. Off by default. `fix` writes the BBCode as typed, not in the stored form |
 | `--encoding NAME` | Encoding of the input file and of the file written. The default is `utf-8` |
 
 `--inplace` and `--output` can't be used together, and `--inplace` needs a `file` argument.
