@@ -129,7 +129,7 @@ Most changes to a profile add one tag to a built-in profile, or fix one.
 
 Profiles are TOML files in `bbcodex/builtins/profiles/`. A profile says which tags a platform has, how they parse, and which role each tag renders as. The [profiles guide][profiles-guide] describes every field.
 
-1. Create `bbcodex/builtins/profiles/yourprofile.toml` with a `description` and `layers = ["common"]`.
+1. Create `bbcodex/builtins/profiles/yourprofile.toml` with a `description` and `layers = ["common"]`, and add a member for it to `Profile` in `bbcodex/profiles.py`.
 2. Map each tag that has a [role][roles] to that role, including platform aliases such as Gazelle's `[hide]`. Give a tag a `template` only when no role describes it.
 3. Add test fixtures in `tests/fixtures/yourprofile/`, as `.bbcode` input files and `.md` expected output files. The tests find every fixture in that directory and render it with the `gfm` preset. A `.bbcode` file without its `.md` fails.
 4. Add `tests/fixtures/yourprofile/matrix.bbcode`: the contents of `tests/fixtures/presets/input.bbcode`, followed by the tags your profile adds. Every profile renders its matrix sample under every preset, and each result is a golden file, `matrix.<preset>.md`.
@@ -156,7 +156,7 @@ template = "{content}"
 
 Presets are TOML files in `bbcodex/builtins/presets/`, and bbcodex loads presets only from there, so a preset for another Markdown flavor is added to bbcodex in a pull request. A preset says how each role renders in one Markdown flavor. The [presets guide][presets-guide] describes every field.
 
-1. Create `bbcodex/builtins/presets/yourpreset.toml` with a `description` and the preset it builds on in `layers`.
+1. Create `bbcodex/builtins/presets/yourpreset.toml` with a `description` and the preset it builds on in `layers`, and add a member for it to `Preset` in `bbcodex/profiles.py`.
 2. Add a `[roles.<name>]` table for each role whose Markdown differs from the layer. A role table replaces the layer's whole definition, so repeat every field that the role still needs. Cite the flavor's specification for each one in the pull request.
 3. Add the preset's expected output for the shared sample to `_SAMPLE_BY_PRESET` in `tests/test_e2e.py`. The tests find the preset by themselves.
 4. Generate its golden files with `UPDATE_GOLDENS=1 uv run --locked pytest tests/test_e2e.py -k yourpreset`. That writes `tests/fixtures/presets/yourpreset.md` and a `matrix.yourpreset.md` for every profile, and the run fails once for each file it writes. Read each file before you commit it, because the command writes whatever the code produces, right or wrong. Then run the tests again without the flag.

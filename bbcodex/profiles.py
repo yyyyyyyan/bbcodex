@@ -7,6 +7,7 @@ import importlib.resources
 import tomllib
 import unicodedata
 from dataclasses import dataclass, field, fields, replace
+from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
 from typing import Any, cast, get_args
@@ -50,6 +51,43 @@ HARD_BREAKS = ("\\", "  ", "")
 """The values a preset's ``hard_break`` may take: a backslash, two spaces, or none."""
 _TAG_DEF_FIELDS = frozenset(f.name for f in fields(TagDef))
 _REGEX_PAIRS = (("pattern", "replace"), ("sub_pattern", "sub_replace"))
+
+
+class Profile(StrEnum):
+    """Names that match the built-in profiles.
+
+    Each member is named for a profile in upper case, such as
+    ``Profile.BBCODE_ORG`` for ``bbcode_org``. [Built-in
+    profiles][built-in-profiles] lists them. A member is a string equal to
+    the profile's name, so it goes wherever a profile name does:
+    ``BBCode(Profile.PHPBB)`` is ``BBCode("phpbb")``. Like the name, it
+    loads a profile of that name from ``profile_dirs`` when one is there.
+    """
+
+    COMMON = "common"
+    BBCODE_ORG = "bbcode_org"
+    PHPBB = "phpbb"
+    XENFORO = "xenforo"
+    VBULLETIN = "vbulletin"
+    GAZELLE = "gazelle"
+    UNIT3D = "unit3d"
+
+
+class Preset(StrEnum):
+    """The names of the built-in presets.
+
+    Each member is named for a preset in upper case, such as
+    ``Preset.COMMONMARK`` for ``commonmark``. [Built-in
+    presets][built-in-presets] lists them. A member is a string equal to the
+    preset's name, so it goes wherever a preset name does:
+    ``BBCode(preset=Preset.REDDIT)`` is ``BBCode(preset="reddit")``.
+    """
+
+    COMMONMARK = "commonmark"
+    GFM = "gfm"
+    GITHUB = "github"
+    REDDIT = "reddit"
+    OBSIDIAN = "obsidian"
 
 
 @dataclass(frozen=True, slots=True)

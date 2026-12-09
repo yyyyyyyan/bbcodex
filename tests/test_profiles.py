@@ -23,6 +23,8 @@ from bbcodex.profiles import (
     _parse_tag_def,
     load_preset,
     load_profile,
+    Preset,
+    Profile,
     resolve_preset,
     resolve_profile,
     ResolvedProfile,
@@ -38,6 +40,7 @@ from tests.conftest import (
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+    from enum import StrEnum
     from pathlib import Path
     from typing import Any
 
@@ -1232,6 +1235,24 @@ class TestResolvedProfile:
 
 class TestBuiltinProfilesAndPresets:
     """Test the contents of the built-in profiles and presets."""
+
+    @pytest.mark.parametrize(
+        ("names", "builtins"),
+        [
+            pytest.param(Profile, ALL_PROFILES, id="profiles"),
+            pytest.param(Preset, ALL_PRESETS, id="presets"),
+        ],
+    )
+    def test_enum_names_each_builtin(
+        self, names: type[StrEnum], builtins: list[str]
+    ) -> None:
+        """Have one enum member for each built-in TOML file, and no other."""
+        assert sorted(names) == builtins
+
+    @pytest.mark.parametrize("names", [Profile, Preset], ids=["profiles", "presets"])
+    def test_enum_member_is_named_for_its_value(self, names: type[StrEnum]) -> None:
+        """Name each member for its built-in in upper case, as the docstrings say."""
+        assert [m.name for m in names] == [m.value.upper() for m in names]
 
     @pytest.mark.parametrize(
         ("name", "present", "absent"),

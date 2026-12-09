@@ -4,6 +4,8 @@
     options:
       members:
         - BBCode
+        - Profile
+        - Preset
         - TagDef
         - BBCodexError
         - CircularLayerError

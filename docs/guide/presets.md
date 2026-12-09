@@ -26,6 +26,18 @@ print(BBCode(preset="reddit").convert("[s]old[/s] [spoiler]twist[/spoiler]"))
 ~~old~~ >!twist!<
 ```
 
+`Preset` holds the names of the built-in presets, so an editor can complete them. Each member is a string equal to the preset's name, so `Preset.REDDIT` selects the same preset as `"reddit"`:
+
+```python
+from bbcodex import BBCode, Preset
+
+print(BBCode(preset=Preset.REDDIT).convert("[s]old[/s]"))
+```
+
+```markdown
+~~old~~
+```
+
 Or to the CLI:
 
 ```bash { .cli }
