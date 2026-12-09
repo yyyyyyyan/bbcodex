@@ -2430,7 +2430,12 @@ class TestHeadingTemplateIsABlock:
     _TAGS = MappingProxyType(
         {
             "h": TagDef(template="## {content}"),
+            "level": TagDef(
+                template="**{content}**",
+                variants={"2": TagDef(template="## {content}")},
+            ),
             "b": TagDef(template="**{content}**"),
+            "bold": TagDef(template="**{content}**", distribute=True),
             "table": TagDef(template="<table>\n{content}</table>", pipe_table="table"),
             "tr": TagDef(template="<tr>\n{content}</tr>\n", pipe_table="row"),
             "td": TagDef(template="<td>\n\n{content}\n\n</td>", pipe_table="cell"),
@@ -2446,19 +2451,38 @@ class TestHeadingTemplateIsABlock:
             pytest.param("[b][h]T[/h][/b]", "**## T**", id="inside-bold"),
             pytest.param("[h]#1[/h]", "## #1", id="hash-in-content"),
             pytest.param("#[h]T[/h]", "\\#\n\n## T", id="hash-before"),
+            pytest.param(
+                "[bold]x\n[h]T[/h]\ny[/bold]",
+                "**x**\n\n## T\n\n**y**",
+                id="line-of-distributed-bold",
+            ),
+            pytest.param(
+                "[bold]x\n[level=2]T[/level]\ny[/bold]",
+                "**x**\n\n## T\n\n**y**",
+                id="variant-in-distributed-bold",
+            ),
         ],
     )
     def test_heading_breaks_out_of_its_line(self, source: str, expected: str) -> None:
         """Start a paragraph for the heading, and another for the text after it."""
         assert BBCode(extra_tags=dict(self._TAGS)).convert(source) == expected
 
-    def test_table_that_holds_a_heading_is_html(self) -> None:
+    @pytest.mark.parametrize(
+        "cell", ["[h]T[/h]", "[level=2]T[/level]"], ids=["template", "variant"]
+    )
+    def test_table_that_holds_a_heading_is_html(self, cell: str) -> None:
         """Write HTML, since a pipe table's cell can't hold a heading."""
         result = BBCode(extra_tags=dict(self._TAGS)).convert(
-            "[table][tr][td][h]T[/h][/td][/tr][/table]"
+            f"[table][tr][td]{cell}[/td][/tr][/table]"
         )
-        assert result.startswith("<table>")
-        assert "## T" in result
+        assert result == "<table>\n\n<tr>\n\n<td>\n\n## T\n\n</td></tr>\n\n</table>"
+
+    def test_variant_that_is_no_heading_keeps_a_pipe_table(self) -> None:
+        """Read the variant that the attribute picks, not the others."""
+        result = BBCode(extra_tags=dict(self._TAGS)).convert(
+            "[table][tr][td][level=9]T[/level][/td][/tr][/table]"
+        )
+        assert result == "| **T** |\n| --- |"
 
 
 class TestTagDefPipeTable:

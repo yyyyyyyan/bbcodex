@@ -93,7 +93,7 @@ _RULE_RE = re.compile(r"[-*_]{3,}$")
 _EDGE = f"[{EDGE_WHITESPACE}]"
 _STRUCTURE = (
     rf"{_EDGE}*(?:[>\d]|[-+*](?:{_EDGE}|(?=\n|\Z))|[-*_]+{_EDGE}*(?=\n|\Z)"
-    r"|</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[!)"
+    r"|#{1,6} |</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[!)"
 )
 _FIRST_STRUCTURE_RE = re.compile(_STRUCTURE)
 _NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
@@ -101,7 +101,8 @@ _BLOCK_TEMPLATE_RE = re.compile(
     r"(?:[`~]{3,}|[-*_]{3,}$|#{1,6}[ ]|</?(?:table|details)\b)", re.IGNORECASE
 )
 _BLOCK_ONLY_RE = re.compile(
-    r"(?:</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[![A-Za-z]+\]|[-*_]{3,}$)"
+    r"(?:</?(?:details|summary|table|tr|td|th|ol|ul|li)\b|\[![A-Za-z]+\]|[-*_]{3,}$"
+    r"|#{1,6}[ ])"
 )
 _NON_MARKER_RE = re.compile(r"[^>+*\-0-9.) \t]")
 _MARKER_SCAN_LIMIT = 256
@@ -1897,7 +1898,7 @@ def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
             if "\n" in node.text:
                 return False
             continue
-        tag_def = tags.get(node.name)
+        tag_def = _definition(tags, node)
         if tag_def is not None and (
             tag_def.pipe_table is not None or _renders_as_block(tag_def)
         ):
