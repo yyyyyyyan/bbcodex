@@ -70,6 +70,7 @@ _TAG_HEAD_RE = re.compile(
 
 
 _BRACKET_RE = re.compile(r"[\[\]]")
+_LINE_END_RE = re.compile(r"[\r\n]")
 _BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
 
@@ -148,7 +149,10 @@ class _DelimitedScanner:
         "_found",
         "_from",
         "_kinds",
+        "_line",
+        "_next_close",
         "_opener_re",
+        "_parent_ends",
         "_raw",
         "_raw_ends",
         "_raw_re",
@@ -163,9 +167,14 @@ class _DelimitedScanner:
         delimited: Mapping[str, Delimiters],
         raw_tags: set[str],
         tags: _TagScanner,
+        *,
+        raw_ends_at_parent: bool = False,
     ) -> None:
         self._text = text
         self._tags = tags
+        self._parent_ends = raw_ends_at_parent
+        self._line = (len(text) + 1, len(text))
+        self._next_close = (len(text) + 1, -1)
         self._kinds = {d.open: (name, d) for name, d in delimited.items()}
         openers = sorted(self._kinds, key=len, reverse=True)
         self._opener_re = re.compile("|".join(map(re.escape, openers)))
@@ -246,12 +255,13 @@ class _DelimitedScanner:
         """Return where the content from ``start`` meets a delimiter character.
 
         Return ``None`` when the line ends first, or when a raw tag on the
-        line is not closed on it.
+        line is not closed on it. With ``raw_ends_at_parent``, a raw tag's
+        content ends at the first closing tag after it, as on such a
+        platform it ends at the closing tag of a tag around it, and the
+        scan goes on from there.
         """
         text = self._text
-        eol = text.find("\n", start)
-        if eol == -1:
-            eol = len(text)
+        eol = self._line_end(start)
         stops = self._stops[name]
         pos = start
         while True:
@@ -267,9 +277,18 @@ class _DelimitedScanner:
                 pos = raw.start() + 1
                 continue
             raw_name = tag.name.lower()
-            close = self._raw_close(raw_name, tag.end)
-            if close == -1 or close >= eol:
-                return None
+            if self._parent_ends:
+                close = self._closing_tag(tag.end)
+                if close == -1 or close >= eol:
+                    return None
+                own = text[close : close + len(raw_name) + _CLOSING_TAG_OVERHEAD]
+                if own.lower() != f"[/{raw_name}]":
+                    pos = close
+                    continue
+            else:
+                close = self._raw_close(raw_name, tag.end)
+                if close == -1 or close >= eol:
+                    return None
             pos = close + len(raw_name) + _CLOSING_TAG_OVERHEAD
 
     def _raw_stop(self, name: str, start: int) -> int | None:
@@ -281,18 +300,38 @@ class _DelimitedScanner:
         cached = self._raw_ends.get(name)
         if cached is not None and cached[0] <= start:
             last = cached[1]
-            eol = self._text.find("\n", cached[0])
-            end = len(self._text) if eol == -1 else eol
             if last is not None and start <= last:
                 return last
-            if last is None and start <= end:
+            if last is None and start <= self._line_end(cached[0]):
                 return None
         text = self._text
-        eol = text.find("\n", start)
-        found = self._stops[name].search(text, start, len(text) if eol == -1 else eol)
+        found = self._stops[name].search(text, start, self._line_end(start))
         stop = None if found is None else found.start()
         self._raw_ends[name] = (start, stop)
         return stop
+
+    def _line_end(self, start: int) -> int:
+        """Return where the line that holds ``start`` ends, at a CR or LF or the end.
+
+        ``validate`` and ``fix`` read the text before ``convert`` turns each
+        CR into a line break, so a CR ends a line here too. The last line
+        found is kept, so the openers on one line don't search it again.
+        """
+        line_start, line_end = self._line
+        if not (line_start <= start <= line_end):
+            found = _LINE_END_RE.search(self._text, start)
+            line_end = len(self._text) if found is None else found.start()
+            self._line = (start, line_end)
+        return line_end
+
+    def _closing_tag(self, start: int) -> int:
+        """Find the first closing tag from ``start``, or ``-1``, reusing the last."""
+        searched, found = self._next_close
+        if not (searched <= start and (found == -1 or start <= found)):
+            m = _CLOSE_RE.search(self._text, start)
+            found = -1 if m is None else m.start()
+            self._next_close = (start, found)
+        return found
 
     def _raw_close(self, name: str, start: int) -> int:
         """Find a raw tag's closing tag from ``start``, reusing the last search."""
@@ -1453,7 +1492,9 @@ def _tokenize(
     found = (
         None
         if delimited is None or not delimited
-        else _DelimitedScanner(text, delimited, raw_tags, scanner)
+        else _DelimitedScanner(
+            text, delimited, raw_tags, scanner, raw_ends_at_parent=raw_ends_at_parent
+        )
     )
     closers: list[_Delimited] = []
 

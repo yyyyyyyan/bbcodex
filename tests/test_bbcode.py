@@ -1586,6 +1586,19 @@ class TestGazelleHeadings:
         )
 
     @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("==[b]x\ry==\nmore", id="carriage-return"),
+            pytest.param("==[b][code]x[/b]=y[/code]==", id="raw-ends-at-parent"),
+            pytest.param("==[code]a==b[/code]==", id="raw-closed-on-the-line"),
+        ],
+    )
+    def test_fix_keeps_what_convert_shows(self, source: str) -> None:
+        """Read the same headings before and after ``fix``, with a CR or a raw tag."""
+        bb = BBCode(profile="gazelle")
+        assert bb.convert(bb.fix(source)) == bb.convert(source)
+
+    @pytest.mark.parametrize(
         "source", ["[b]==[/b]==", "[b]==[/b]x==", "a[u]===[/u]===b"]
     )
     def test_fix_leaves_out_an_empty_heading(self, source: str) -> None:
@@ -1612,7 +1625,9 @@ class TestGazelleHeadings:
             pytest.param(lambda n: "[[==x" * n, id="heading-openers-in-wiki-openers"),
             pytest.param(lambda n: "==[[x" * n, id="wiki-openers-in-heading-openers"),
             pytest.param(lambda n: "==[[x]]" * n, id="wiki-links-in-heading-openers"),
-            pytest.param(lambda n: "[[" * (4 * n), id="wiki-openers"),
+            pytest.param(lambda n: "[[" * (4 * n), id="wiki-opener-runs"),
+            pytest.param(lambda n: "==x== " * n, id="headings-on-one-line"),
+            pytest.param(lambda n: "==x== " * n + "[" * n, id="headings-then-brackets"),
         ],
     )
     def test_time_is_linear(self, operation: str, build: Callable[[int], str]) -> None:
