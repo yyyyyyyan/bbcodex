@@ -1,0 +1,38 @@
+{% extends "main.html" %}
+
+{% block hero %}
+<section class="bbx-hero">
+  <div class="md-grid bbx-hero__inner">
+    <div class="bbx-hero__text">
+      <p class="bbx-hero__title"><span class="bbx-br">[</span>bbcodex<span class="bbx-br">]</span></p>
+      <p class="bbx-hero__lede">{{ config.site_description }}</p>
+      <p class="bbx-hero__actions">
+        <a class="md-button md-button--primary" href="{{ 'getting-started/' | url }}">Get started</a>
+        <a class="md-button" href="https://play.bbcodex.md/">Try the playground</a>
+      </p>
+    </div>
+    <div class="bbx-hero__demo">
+      <figure>
+        <figcaption>BBCode</figcaption>
+        <pre><code>[b]Release notes[/b]
+[quote=ann]Use [i]this[/i] build.[/quote]
+[spoiler]It fixes the crash.[/spoiler]</code></pre>
+      </figure>
+      <figure>
+        <figcaption>Markdown, with <code>--preset reddit</code></figcaption>
+        <pre><code>**Release notes**
+
+**ann:**
+
+&gt; Use *this* build.
+
+&gt;!It fixes the crash.!&lt;</code></pre>
+      </figure>
+    </div>
+  </div>
+</section>
+{% endblock %}
+
+{% block content %}
+<div class="bbx-home">{{ super() }}</div>
+{% endblock %}
