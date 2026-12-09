@@ -11,7 +11,7 @@ from typing import Any, cast, TYPE_CHECKING
 
 import pytest
 
-from bbcodex import BBCode, ValidationIssue
+from bbcodex import BBCode, PresetDef, ValidationIssue
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN, TEXT_CLOSE, TEXT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
@@ -31,6 +31,7 @@ from bbcodex.transform import (
 )
 from tests.conftest import (
     ALL_PRESETS,
+    ALL_PROFILES,
     assert_scales_linearly,
     golden_cases,
     read_fixture,
@@ -4350,6 +4351,73 @@ class TestItemTemplates:
         """Indent an item numbered 10 by four columns, the width of ``10. ``."""
         source = "[ol=1]" + "[li]x" * 9 + "[li]a\nb[/ol]"
         assert _render_list(source).endswith("10. a\n    b")
+
+
+class TestVariantKey:
+    """Pick a variant by the attribute's first value, as ``{attr.0}`` reads it."""
+
+    _BOX = TagDef(
+        template="{content}",
+        variants={
+            "wide": TagDef(template="wide {content}"),
+            "a": TagDef(template="lower {content}"),
+            "A": TagDef(template="upper {content}"),
+            "": TagDef(template="empty {content}"),
+            "type=round": TagDef(template="round {content}"),
+            "Tall": TagDef(template="Tall {content}"),
+            "TALL": TagDef(template="TALL {content}"),
+            "straße": TagDef(template="sharp {content}"),
+        },
+    )
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[box=wide]x[/box]", "wide x", id="as-written"),
+            pytest.param('[box="wide"]x[/box]', "wide x", id="double-quotes"),
+            pytest.param("[box='wide']x[/box]", "wide x", id="single-quotes"),
+            pytest.param('[box=" wide "]x[/box]', "wide x", id="spaces-in-quotes"),
+            pytest.param(
+                '[box="wide" title=t]x[/box]', "wide x", id="named-pair-after"
+            ),
+            pytest.param("[box=WIDE]x[/box]", "wide x", id="other-case"),
+            pytest.param("[box=a]x[/box]", "lower x", id="exact-lower"),
+            pytest.param("[box=A]x[/box]", "upper x", id="exact-upper"),
+            pytest.param("[box=narrow]x[/box]", "x", id="no-such-variant"),
+            pytest.param('[box=""]x[/box]', "empty x", id="empty-quotes"),
+            pytest.param("[box='']x[/box]", "empty x", id="empty-single-quotes"),
+            pytest.param("[box=type=round]x[/box]", "round x", id="named-pair"),
+            pytest.param(
+                '[box="type=round"]x[/box]', "round x", id="quoted-named-pair"
+            ),
+            pytest.param("[box=tall]x[/box]", "x", id="two-keys-differ-in-case"),
+            pytest.param("[box=TALL]x[/box]", "TALL x", id="exact-of-two"),
+            pytest.param("[box=STRASSE]x[/box]", "x", id="lower-not-casefold"),
+        ],
+    )
+    def test_picks_the_variant(self, source: str, expected: str) -> None:
+        """Match without quotes, then without case, and an exact key first."""
+        assert transform(parse(source), {"box": self._BOX}) == expected
+
+    def test_role_variant_field_matches_the_same_way(self) -> None:
+        """Pick the role's variant that a tag's ``variant`` names, in any case."""
+        roles = {
+            "box": TagDef(
+                template="{content}",
+                variants={"wide": TagDef(template="wide {content}")},
+            )
+        }
+        bb = BBCode(
+            preset=PresetDef(roles=roles, layers=["gfm"]),
+            extra_tags={"x": TagDef(role="box", variant="WIDE")},
+        )
+        assert bb.convert("[x]y[/x]") == "wide y"
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_quoted_list_attribute_numbers_the_list(self, profile: str) -> None:
+        """Number a ``[list="1"]``, as the built-in ``list`` role does ``[list=1]``."""
+        bb = BBCode(profile=profile)
+        assert bb.convert('[list="1"][*]a[*]b[/list]') == "1. a\n2. b"
 
 
 class TestItemDefinitionFields:

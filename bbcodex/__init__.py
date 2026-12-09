@@ -48,6 +48,7 @@ from bbcodex.transform import (
     delimited_tags,
     item_rules,
     mask_regex_tags,
+    pick_variant,
     regex_role_replacement,
     restore_regex_tags,
     TagDef,
@@ -287,7 +288,7 @@ def _bind_roles(
             raise ValueError(msg)
         if tag_def.variant is not None:
             role_def = dataclasses.replace(
-                (role_def.variants or {}).get(tag_def.variant, role_def),
+                pick_variant(role_def, tag_def.variant),
                 self_closing=role_def.self_closing,
                 variants=None,
             )
