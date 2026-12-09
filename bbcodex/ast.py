@@ -22,10 +22,13 @@ class TagNode:
     """Represent a BBCode tag with optional attribute and children.
 
     :param name: Tag name (lowercase, e.g. ``b``, ``url``).
-    :param attr: Attribute value after ``=``, or ``None``.
+    :param attr: Attribute text after the ``=`` or the space, or ``None``.
     :param children: Child nodes (empty tuple for self-closing tags).
     :param self_closing: Whether this tag is self-closing (e.g. ``[hr]``, ``[*]``).
     :param position: Character offset of the opening ``[`` in the source text.
+    :param spaced: Whether the attribute follows a space, as in
+        ``[img alt=x]``, instead of ``=``. ``emit_bbcode`` writes it back
+        the same way.
     """
 
     name: str
@@ -33,6 +36,7 @@ class TagNode:
     children: tuple[Node, ...]
     self_closing: bool = False
     position: int = 0
+    spaced: bool = False
 
 
 type Node = TextNode | TagNode
