@@ -1179,23 +1179,6 @@ class TestBuiltinRegexTags:
             large=10_000,
         )
 
-    @pytest.mark.parametrize(
-        ("profile", "source", "expected"),
-        [
-            pytest.param("gazelle", "[[a[b]]", "a[b", id="wiki-link-with-bracket"),
-            pytest.param("gazelle", "[[a [[b]]", "[[a b", id="wiki-link-innermost"),
-        ],
-    )
-    def test_tag_inside_another_kind_matches(
-        self, profile: str, source: str, expected: str
-    ) -> None:
-        """Convert a tag nested in another kind of the same family.
-
-        Each pattern stops its body only at its own opening tag.
-        """
-        tags = dict(load_profile(profile, []).tags)
-        assert apply_regex_tags(source, tags) == expected
-
 
 class TestRegexTagWithRole:
     """Test a regex tag that renders through a role of the preset."""
@@ -2530,7 +2513,14 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-4:] == ["attr_pattern", "reopen", "variant", "attr_as_text"]
+        assert names[-6:] == [
+            "attr_pattern",
+            "reopen",
+            "variant",
+            "attr_as_text",
+            "open",
+            "close",
+        ]
 
     def test_reopen_allowed_with_role(self) -> None:
         """Allow ``reopen``, which sets how a tag parses, on a role."""

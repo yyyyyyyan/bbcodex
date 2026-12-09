@@ -699,6 +699,14 @@ class TestDelimitedTags:
                 ),
                 id="brackets-in-brackets",
             ),
+            pytest.param(
+                "[[a [[b]]",
+                (
+                    TextNode("[[a ", 0),
+                    TagNode("wiki", None, (TextNode("b", 6),), position=4),
+                ),
+                id="innermost-brackets",
+            ),
         ],
     )
     def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
