@@ -381,18 +381,33 @@ class TestFixKeepsNamedAttributes:
         assert bb.validate(text) == []
 
     @pytest.mark.parametrize("text", _NAMED_ATTR_POSTS)
-    def test_fixed_text_converts_the_same(self, text: str) -> None:
-        """Convert the fixed text as the original, for every profile."""
-        for profile in ALL_PROFILES:
-            bb = BBCode(profile=profile)
-            assert bb.convert(bb.fix(text)) == bb.convert(text)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_fixed_text_converts_the_same(self, profile: str, text: str) -> None:
+        """Convert the fixed text as the original."""
+        bb = BBCode(profile=profile)
+        assert bb.convert(bb.fix(text)) == bb.convert(text)
 
-    @pytest.mark.parametrize("text", _NAMED_ATTR_POSTS)
-    def test_the_forms_parse_to_different_trees(self, text: str) -> None:
-        """Keep the separator in the tree, so a space is never read as ``=``."""
+    @pytest.mark.parametrize(
+        ("text", "separator"),
+        [
+            pytest.param('[img width="100"]u[/img]', " ", id="space"),
+            pytest.param('[img=width="100"]u[/img]', "=", id="equals-sign"),
+            pytest.param('[quote="bob" post=1]x[/quote]', "=", id="value-and-named"),
+        ],
+    )
+    def test_the_separator_is_kept_in_the_tree(self, text: str, separator: str) -> None:
+        """Tell ``[img x]`` from ``[img=x]`` in the tree."""
         node = parse(text)[0]
         assert isinstance(node, TagNode)
-        assert node.spaced == (text[len(node.name) + 1] == " ")
+        assert node.spaced == (separator == " ")
+
+    def test_the_separator_is_kept_in_a_nested_tag(self) -> None:
+        """Keep it on a tag inside another one, which has no attribute."""
+        outer = parse('[b][i width="1"]x[/i][/b]')[0]
+        assert isinstance(outer, TagNode)
+        inner = outer.children[0]
+        assert isinstance(inner, TagNode)
+        assert (outer.spaced, inner.spaced) == (False, True)
 
 
 class TestFixDeepMisnesting:
