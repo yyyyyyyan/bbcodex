@@ -388,6 +388,7 @@
   font-family: var(--md-code-font-family);
   font-size: 2.4rem;
   font-weight: 600;
+  line-height: 1.2;
   letter-spacing: -0.03em;
 }
 
