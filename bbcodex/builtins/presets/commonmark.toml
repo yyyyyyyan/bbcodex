@@ -53,6 +53,43 @@ template = "<details><summary>Spoiler</summary>\n\n{content}\n\n</details>"
 template_with_attr = "<details><summary>{attr|html}</summary>\n\n{content}\n\n</details>"
 template_inline = "<details><summary>Spoiler</summary>{content}</details>"
 
+# Headings. The variant is the level: [heading=2], or [h2] whose tag sets
+# variant = "2". A heading with no level, or one past 6, is a bold line.
+[roles.heading]
+template = "**{content}**"
+single_line = true
+skip_blank = true
+
+[roles.heading.variants.1]
+template = "# {content}"
+single_line = true
+skip_blank = true
+
+[roles.heading.variants.2]
+template = "## {content}"
+single_line = true
+skip_blank = true
+
+[roles.heading.variants.3]
+template = "### {content}"
+single_line = true
+skip_blank = true
+
+[roles.heading.variants.4]
+template = "#### {content}"
+single_line = true
+skip_blank = true
+
+[roles.heading.variants.5]
+template = "##### {content}"
+single_line = true
+skip_blank = true
+
+[roles.heading.variants.6]
+template = "###### {content}"
+single_line = true
+skip_blank = true
+
 # Horizontal rule
 [roles.hr]
 template = "---"

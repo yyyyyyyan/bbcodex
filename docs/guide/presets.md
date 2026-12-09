@@ -82,7 +82,7 @@ The CLI uses the first of these that is set:
 
 ## Roles
 
-Every built-in preset defines these 28 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` shows only the main template of each role.
+Every built-in preset defines these 29 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` shows only the main template of each role.
 
 | Role | Tags in `common` | `commonmark` template |
 |---|---|---|
@@ -102,6 +102,7 @@ Every built-in preset defines these 28 roles. The table shows the tags of the `c
 | `preformatted` | `[pre]` | `` ```\n{content}\n``` `` |
 | `spoiler` | `[spoiler]` | `<details><summary>Spoiler</summary>\n\n{content}\n\n</details>` |
 | `hr` | `[hr]` | `---` |
+| `heading` | (none) | `**{content}**`, with a variant for each level from `# {content}` to `###### {content}` |
 | `note` | `[note]` | `> **Note:**\n{content}` |
 | `tip` | (none) | `> **Tip:**\n{content}` |
 | `important` | `[important]` | `> **Important:**\n{content}` |
@@ -158,6 +159,23 @@ The `list_ordered` role is a list that is always numbered, whatever its attribut
 [bbcode-org]: https://www.bbcode.org/reference.php
 
 The `list_item` role renders an item that is not directly inside a list, as a bullet of its own.
+
+The `heading` role renders a heading, and its variants `1` to `6` are the levels: `1` is `# {content}`, and `6` is `###### {content}`. A tag picks the level with its attribute, as XenForo's `[heading=2]` does, or with `variant`, as UNIT3D's `[h2]` does in [role mode](profiles.md#role-mode). Each level from 1 to 6 is a heading, also one that the platform itself doesn't have, such as XenForo's `[heading=5]`. A heading with no level, or with any other level, such as `7` or `02`, is the bold line `**{content}**`. A heading's content stays on one line, and an empty heading renders nothing. A heading of level 1 to 6 next to text on its line gets a paragraph of its own, and the bold line stays in its line:
+
+```python
+from bbcodex import BBCode
+
+bb = BBCode(profile="xenforo")
+print(bb.convert("Intro [heading=2]Setup[/heading] then text."))
+```
+
+```markdown
+Intro
+
+## Setup
+
+then text.
+```
 
 The roles that render a blockquote (`quote`, the callouts, and the `obsidian` spoiler) set `content_prefix = "> "`, so every line of the content stays inside the quote. Lines of text in the quote are joined by the preset's hard break, as they are outside a quote: see [Line breaks](#line-breaks). A callout's first line of content stays right under its type, such as `> [!NOTE]`, with no break after the type. In the middle of a line, a quote starts a paragraph of its own.
 
@@ -450,7 +468,7 @@ caution        template  > **Caution:**
                          {content}
 code           template  `{content}`
 email          template  [{content}](mailto:{attr.0|url})
-highlight      template  <mark>{content}</mark>
+heading        template  **{content}**
 ```
 
 To see what a preset writes for a given post, convert the post with it. The `spoiler` template in the summary says `Spoiler`, but a spoiler with a title uses `template_with_attr`, which shows the title:
