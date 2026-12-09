@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import dataclasses
 import re
 import tomllib
@@ -1512,6 +1513,19 @@ class TestPresetDef:
             {"bold": TagDef(template="B")},
         )
 
+    def test_shared_layer_is_resolved_once(self) -> None:
+        """Resolve a layer that many layers share once, so a deep chain stays fast."""
+        preset = PresetDef(layers=["commonmark"])
+        for _ in range(40):
+            preset = PresetDef(layers=[preset, preset])
+        assert resolve_preset(preset) == resolve_preset("commonmark")
+
+    def test_deep_copy_equals_the_original(self) -> None:
+        """Copy a preset and its ``PresetDef`` layers whole, as ``pickle`` does."""
+        inner = PresetDef(layers=["gfm"], roles={"bold": TagDef(template="B")})
+        preset = PresetDef(layers=[inner], syntax={"math"}, hard_break="  ")
+        assert copy.deepcopy(preset) == preset
+
     def test_with_tags_binds_roles_from_the_preset_def(self) -> None:
         """Render a tag added later with the role that the ``PresetDef`` gives."""
         preset = PresetDef(
@@ -1598,6 +1612,12 @@ class TestPresetDef:
                 ValueError,
                 r"^PresetDef has hard_break '<br>'; valid values are ",
                 id="unknown-hard-break",
+            ),
+            pytest.param(
+                {"hard_break": 0},
+                TypeError,
+                r"^PresetDef hard_break must be a string or None, got int: 0$",
+                id="hard-break-not-a-string",
             ),
         ],
     )
@@ -1860,6 +1880,11 @@ class TestBuiltinLoadedOnce:
     def test_preset_roles_are_shared(self) -> None:
         """Share each role definition between loads, so a preset is parsed once."""
         assert load_preset("gfm")["bold"] is load_preset("gfm")["bold"]
+
+    def test_preset_def_layer_is_parsed_once(self) -> None:
+        """Share a built-in layer's roles between ``PresetDef`` resolutions."""
+        first = resolve_preset(PresetDef(layers=["gfm"])).roles["bold"]
+        assert resolve_preset(PresetDef(layers=["gfm"])).roles["bold"] is first
 
 
 _LITERAL_PREFIX_RE = re.compile(r"(?:\\[^\w\s]|[\w=/:#])*")

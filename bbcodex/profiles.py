@@ -11,7 +11,7 @@ from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from pathlib import Path
 from types import MappingProxyType
-from typing import Any, cast, get_args, TYPE_CHECKING
+from typing import Any, cast, get_args, override, TYPE_CHECKING
 
 from bbcodex.escape import SYNTAX_EXTENSIONS
 from bbcodex.exceptions import (
@@ -31,7 +31,7 @@ from bbcodex.transform import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Callable, Iterable
     from collections.abc import Set as AbstractSet
 
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
@@ -197,8 +197,10 @@ class PresetDef:
 
     Each field is the key of the same name in a preset file, and works the
     same way. [Presets in Python][presets-in-python] has an example. The
-    preset is checked when it is built, with the messages that a preset file
-    gets. The names in ``layers`` are looked up when ``BBCode`` is created.
+    preset is checked when it is built, by the rules of a preset file, where
+    a role field counts as set when it differs from its default. The names
+    in ``layers`` are looked up when ``BBCode`` is created. A
+    ``PresetDef`` can be pickled and copied when its role definitions can.
 
     :param roles: Role definitions by role name, as a preset file's
         ``[roles.<name>]`` tables. A role definition holds templates: it may
@@ -235,7 +237,33 @@ class PresetDef:
         _check_syntax(_PRESET_DEF, syntax)
         object.__setattr__(self, "syntax", syntax)
         if self.hard_break is not None:
+            if not isinstance(self.hard_break, str):
+                msg = (
+                    f"{_PRESET_DEF} hard_break must be a string or None, "
+                    f"got {type(self.hard_break).__name__}: {self.hard_break!r}"
+                )
+                raise TypeError(msg)
             _check_hard_break(_PRESET_DEF, self.hard_break)
+
+    @override
+    def __reduce__(self) -> tuple[Callable[..., PresetDef], tuple[object, ...]]:
+        """Rebuild from a dict of the roles, as ``pickle`` can't store a proxy."""
+        return _rebuild_preset_def, (
+            dict(self.roles),
+            self.layers,
+            self.syntax,
+            self.hard_break,
+        )
+
+
+def _rebuild_preset_def(
+    roles: Mapping[str, TagDef],
+    layers: Sequence[str | PresetDef],
+    syntax: Collection[str],
+    hard_break: str | None,
+) -> PresetDef:
+    """Build a ``PresetDef`` from its fields in order, for ``copy`` and ``pickle``."""
+    return PresetDef(roles=roles, layers=layers, syntax=syntax, hard_break=hard_break)
 
 
 _PRESET_DEF = "PresetDef"
@@ -378,26 +406,27 @@ type _Flavor = tuple[MappingProxyType[str, TagDef], frozenset[str], str | None]
 
 
 def _resolve_preset(
-    preset: PresetDef, directory: Path, path: tuple[str, ...]
+    preset: PresetDef,
+    directory: Path,
+    path: tuple[str, ...],
+    done: dict[int, _Flavor] | None = None,
 ) -> _Flavor:
-    """Merge a preset's layers under its own roles, a later layer over an earlier one.
-
-    ``path`` holds the names of the built-in layers already in the chain, to
-    detect a cycle. A ``PresetDef`` can't be in one, because it can't hold
-    a preset built after it. Every layer is resolved, so a layer's invalid
-    ``hard_break`` raises even when a later one sets its own.
-    """
+    """Merge the layers under its roles, resolving a shared ``PresetDef`` once."""
+    if done is None:
+        done = {}
     roles: dict[str, TagDef] = {}
     syntax = set(preset.syntax)
     layer_break: str | None = None
     for layer in preset.layers:
         if isinstance(layer, PresetDef):
-            layer_roles, layer_syntax, found = _resolve_preset(layer, directory, path)
+            if id(layer) not in done:
+                done[id(layer)] = _resolve_preset(layer, directory, path, done)
+            layer_roles, layer_syntax, found = done[id(layer)]
         elif layer in path:
             raise CircularLayerError(layer, path)
         else:
             layer_roles, layer_syntax, found = _resolve_preset(
-                _read_preset(directory, layer), directory, (*path, layer)
+                _read_preset(directory, layer), directory, (*path, layer), done
             )
         roles.update(layer_roles)
         syntax |= layer_syntax
@@ -411,8 +440,13 @@ def _resolve_preset(
     )
 
 
+@functools.cache
 def _read_preset(directory: Path, name: str) -> PresetDef:
-    """Parse a built-in preset file, with error messages that name it."""
+    """Parse a built-in preset file once, with error messages that name it.
+
+    The result is immutable, so every preset that layers on the file can
+    share it. A failure is not cached.
+    """
     path = directory / f"{name}.toml"
     if not path.is_file():
         raise PresetNotFoundError(name)
@@ -433,11 +467,7 @@ def _read_preset(directory: Path, name: str) -> PresetDef:
 
 
 def _check_syntax(owner: str, syntax: Iterable[str]) -> None:
-    """Reject a ``syntax`` name that no escaping rule handles.
-
-    ``owner`` starts the message: ``Preset 'gfm'`` for a file, or
-    ``PresetDef``.
-    """
+    """Reject a ``syntax`` name that no escaping rule handles, naming ``owner``."""
     unknown = sorted(set(syntax) - SYNTAX_EXTENSIONS)
     if unknown:
         msg = (
@@ -677,12 +707,7 @@ def _parse_role_def(name: str, config: dict[str, Any]) -> TagDef:
 
 
 def _check_role_fields(name: str, set_fields: AbstractSet[str]) -> None:
-    """Reject a role definition that sets a profile's field, or no template.
-
-    ``set_fields`` are the keys of a ``[roles.x]`` table, or the fields of a
-    ``PresetDef`` role that differ from their defaults, so both give the
-    same message.
-    """
+    """Give a ``[roles.x]`` table and a ``PresetDef`` role the same role checks."""
     forbidden = sorted(_ROLE_FORBIDDEN_FIELDS & set_fields)
     if forbidden:
         msg = (

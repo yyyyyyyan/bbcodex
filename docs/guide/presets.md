@@ -292,7 +292,9 @@ print(BBCode(preset=chat).convert("[u]new[/u] [s]old[/s] [spoiler]twist[/spoiler
 __new__ ~~old~~ ||twist||
 ```
 
-bbcodex checks a `PresetDef` when you build it, and a definition that a preset file can't hold raises `ValueError` or `TypeError` there, with the message that the file would get. A layer name is looked up when you create `BBCode`, and one that names no built-in preset raises `PresetNotFoundError`. A `syntax` value names a [flavor extension](#flavor-syntax) that bbcodex already escapes, so a preset can't add a new kind of syntax.
+bbcodex checks a `PresetDef` when you build it, by the rules of a preset file. A field that breaks one of them raises `ValueError` there, a value of the wrong type raises `TypeError`, and a layer name that is not a [valid name](profiles.md#names) raises `InvalidNameError`. A role field that only a profile's tag may set counts as set when it differs from its default, so `TagDef(template="x", raw=False)` is a valid role definition. A layer name is looked up when you create `BBCode`, and one that names no built-in preset raises `PresetNotFoundError`.
+
+The preset must define, itself or through its layers, every role that the profile's tags use. `BBCode` raises `ValueError` when it doesn't, even if the text has no tag with that role. A preset that builds on a built-in preset defines every role. A `syntax` value names a [flavor extension](#flavor-syntax) that bbcodex already escapes, so a preset can't add a new kind of syntax.
 
 ## Line breaks
 
@@ -403,7 +405,7 @@ A profile describes a platform:
 
 A preset describes a Markdown flavor: how each role renders. A preset adds no tags, so a profile recognizes the same tags under every preset.
 
-Any profile works with any preset. Here phpBB tags render as Reddit Markdown:
+Any profile works with any built-in preset. Here phpBB tags render as Reddit Markdown:
 
 ```python
 from bbcodex import BBCode
