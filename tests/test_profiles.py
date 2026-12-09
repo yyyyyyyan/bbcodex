@@ -1894,7 +1894,7 @@ class TestProfileDef:
             pytest.param(
                 {"tags": {"b": {"template": "x"}}},
                 TypeError,
-                r"^ProfileDef tag 'b' must be a TagDef",
+                r"^ProfileDef tags\['b'\] must be a TagDef, got dict",
                 id="tag-not-a-tagdef",
             ),
             pytest.param(

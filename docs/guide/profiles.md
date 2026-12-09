@@ -265,6 +265,23 @@ A tag definition has one of three modes, which says where the tag's Markdown com
 
 A tag that sets only `self_closing = true` has no mode. It parses without a closing tag, but has no rendering of its own, so bbcodex handles it like an [unknown tag](#unknown-tag-handling).
 
+A tag with no mode that is not self-closing renders nothing, so bbcodex rejects it with `ValueError`, and so it rejects a regex tag that sets only half of a pair, such as `pattern` without `replace`. A profile file, a [`ProfileDef`](#profiles-in-python), `BBCode(extra_tags=...)` and `with_tags()` all check a tag definition this way:
+
+```python
+from bbcodex import BBCode, TagDef
+
+for tag_def in [TagDef(), TagDef(pattern="a")]:
+    try:
+        BBCode(extra_tags={"z": tag_def})
+    except ValueError as error:
+        print(error)
+```
+
+```text
+Tag 'z' has no template or regex fields
+Tag 'z' has regex mode but is missing 'replace'
+```
+
 #### Role mode
 
 A role-mode tag names a [role](presets.md#roles), and the active preset renders it. Use it for every tag that has a role, so that the tag follows the preset.
