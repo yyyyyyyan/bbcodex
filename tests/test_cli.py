@@ -520,8 +520,12 @@ class TestFix:
         [
             ("[b]unclosed", "\u2713 Fixed 1 issue\n[b]unclosed[/b]"),
             ("[b]ok[/b]", f"{_NO_ISSUES}[b]ok[/b]"),
+            (
+                '[img width="100"]u[/img]',
+                f'{_NO_ISSUES}[img width="100"]u[/img]',
+            ),
         ],
-        ids=["fixed", "no-issues"],
+        ids=["fixed", "no-issues", "named-attribute-kept"],
     )
     def test_stdin_to_stdout(self, text: str, expected: str) -> None:
         """Print the status line, then the fixed BBCode."""
