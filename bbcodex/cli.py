@@ -505,7 +505,7 @@ def validate(
 ) -> None:
     """Validate BBCode and report issues."""
     converter = _build_converter(
-        profile, None, unknown_tags, profile_dir, stored=stored
+        profile, None, unknown_tags, profile_dir, html_entities=False, stored=stored
     )
     text, display_name = _read_input(file, encoding)
     try:
@@ -561,7 +561,9 @@ def fix(
     if inplace and file is None:
         _fail("--inplace requires a FILE argument")
 
-    converter = _build_converter(profile, None, None, profile_dir, stored=stored)
+    converter = _build_converter(
+        profile, None, None, profile_dir, html_entities=False, stored=stored
+    )
     text, _ = _read_input(file, encoding)
     try:
         before_issues = converter.validate(text)

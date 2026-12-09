@@ -534,7 +534,8 @@ class BBCode:
 
         With ``stored=True``, ``fix`` fixes the text that
         ``decode_stored()`` returns, and the result is BBCode as typed, not
-        the stored form.
+        the stored form. Check or fix the result again with a converter
+        without ``stored``, because this one would decode it a second time.
 
         ```python
         >>> BBCode().fix("[b][i]x[/b][/i]")

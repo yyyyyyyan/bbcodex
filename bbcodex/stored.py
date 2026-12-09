@@ -18,6 +18,8 @@ if TYPE_CHECKING:
 
 _CLOSING_UID_RE = re.compile(r"\[/[^\[\]:\s]+(?::[mou])?:([0-9a-z]{5,})\]")
 """A closing tag as phpBB 3.0 and 3.1 store it, with the post's id last."""
+_TAG_UID_RE = re.compile(r":([0-9a-z]{5,})\]")
+"""The end of any tag that phpBB 3.0 and 3.1 store, opening or closing."""
 
 _XML_RE = re.compile(r"<[rt][ >]")
 """The start of a post as phpBB 3.2 and later store it, as phpBB itself tells it."""
@@ -25,12 +27,12 @@ _XML_RE = re.compile(r"<[rt][ >]")
 _LINE_BREAK = "<br />"
 _COMMENT_OPEN = "<!-- "
 _COMMENT_CLOSE = " -->"
-_LINK_KINDS = frozenset({"e", "l", "m", "w"})
+_LINK_PREFIXES = MappingProxyType({"e": "mailto:", "l": "", "m": "", "w": "http://"})
+"""What phpBB put before the typed address of each kind of link."""
+_LOCAL_LINK = "l"
 _SMILEY_PREFIX = "s"
-_MAILTO = "mailto:"
-_HTTP = "http://"
 _NBSP = "&nbsp;"
-_LINK_RE = re.compile(r'<a (?:class="[\w-]+" )?href="([^"\n]*)">([^\n]*)</a>')
+_LINK_RE = re.compile(r'<a (?:class="[\w-]+" )?href="([^"\n]*)">[^\n]*</a>')
 _SMILEY_RE = re.compile(r'<img src="\{SMILIES_PATH\}/[^\n]* />')
 _SESSION_ID_RE = re.compile(r"(?:&amp;|\?)sid=[0-9a-f]{32}\Z")
 
@@ -40,12 +42,15 @@ def _bbcode_uid(text: str) -> str | None:
 
     Every tag of a post carries the same id. Text that looks like a
     closing tag with another id can only be typed text, so the id that
-    the most closing tags carry wins.
+    the most closing tags carry wins. Between ids that as many closing
+    tags carry, the one on the most tags in all wins, as phpBB puts the id
+    on each opening tag too.
     """
-    counts = Counter(str(match[1]) for match in _CLOSING_UID_RE.finditer(text))
-    if not counts:
+    closing = Counter(str(match[1]) for match in _CLOSING_UID_RE.finditer(text))
+    if not closing:
         return None
-    return counts.most_common(1)[0][0]
+    tagged = Counter(str(match[1]) for match in _TAG_UID_RE.finditer(text))
+    return max(closing, key=lambda uid: (closing[uid], tagged[uid]))
 
 
 def _unhighlight_code(text: str, uid: str) -> str:
@@ -74,9 +79,11 @@ def _special(kind: str, segment: str) -> str | None:
     """Return what the author typed for a link or smiley that phpBB put in comments.
 
     A link gives its address, as phpBB's edit box does: an e-mail address
-    without its ``mailto:``, a link to the forum without its session id,
-    and a link that phpBB made from a typed ``www.`` address as it was
-    typed. A smiley gives its code, which the comment holds.
+    without its ``mailto:`` and a link to the forum without its session
+    id. phpBB links a typed ``www.`` address to ``http://`` and the
+    address, so that link gives the address without ``http://``, as it
+    was typed, also when phpBB shortened the text it shows. A smiley
+    gives its code, which the comment holds.
 
     :param kind: The text of the comments: ``e``, ``l``, ``m`` or ``w`` for
         a link, ``s`` and the code for a smiley.
@@ -84,16 +91,12 @@ def _special(kind: str, segment: str) -> str | None:
     :returns: The text, or ``None`` when ``segment`` is not what phpBB
         writes there.
     """
-    if kind in _LINK_KINDS:
+    if kind in _LINK_PREFIXES:
         link = _LINK_RE.fullmatch(segment)
         if link is None:
             return None
-        href, shown = str(link[1]), str(link[2])
-        if kind == "e":
-            return href.removeprefix(_MAILTO)
-        if kind == "l":
-            return _SESSION_ID_RE.sub("", href)
-        return shown if href == _HTTP + shown else href
+        href = str(link[1]).removeprefix(_LINK_PREFIXES[kind])
+        return _SESSION_ID_RE.sub("", href) if kind == _LOCAL_LINK else href
     if kind.startswith(_SMILEY_PREFIX) and _SMILEY_RE.fullmatch(segment):
         return kind.removeprefix(_SMILEY_PREFIX)
     return None
@@ -172,7 +175,8 @@ def decode_phpbb(text: str) -> str:
 
     phpBB 3.0 and 3.1 store BBCode in which each tag carries the post's
     id, as in ``[b:1abcd2ef]``, the text is HTML-escaped, and smilies and
-    links are HTML between comments. The id comes off the tags,
+    links are HTML between comments. The id comes off the end of each
+    tag, and only there, so typed text that holds it stays.
     ``[/list:u:1abcd2ef]`` becomes ``[/list]``, and the closing tag that
     phpBB added to a list item goes. A smiley becomes its code and a link
     its address, as phpBB's edit box shows them. Then the rest of the HTML
@@ -188,8 +192,9 @@ def decode_phpbb(text: str) -> str:
         text = _unhighlight_code(text, uid)
     text = text.replace(_LINE_BREAK, "\n")
     if uid is not None:
-        for added in (f"[/*:m:{uid}]", f":u:{uid}", f":o:{uid}", f":{uid}"):
-            text = text.replace(added, "")
+        text = text.replace(f"[/*:m:{uid}]", "")
+        for added in (f":u:{uid}]", f":o:{uid}]", f":{uid}]"):
+            text = text.replace(added, "]")
     return html.unescape(_strip_markup(text))
 
 
