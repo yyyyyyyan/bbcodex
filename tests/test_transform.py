@@ -11,8 +11,7 @@ from typing import Any, cast, TYPE_CHECKING
 
 import pytest
 
-from bbcodex import BBCode, PresetDef
-from bbcodex import BBCode, ValidationIssue
+from bbcodex import BBCode, PresetDef, ValidationIssue
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN, TEXT_CLOSE, TEXT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
