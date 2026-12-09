@@ -32,7 +32,7 @@ bbcodex convert [OPTIONS] [file]
 | `--profile-dir DIR` | Extra directory to search for profiles |
 | `--escape`, `--no-escape` | Escape plain text that Markdown would read as syntax. The default is the configuration file's `escape`, else on |
 | `--html-entities`, `--no-html-entities` | Decode HTML entities such as `&quot;`, for text that its platform stores HTML-escaped once. The default is the profile's `html_entities`, which is on in `gazelle` and off in the other profiles |
-| `--stored`, `--no-stored` | Read the input in the form in which its platform stores posts, which the profile's `stored_form` names, such as a post from a phpBB 3.0 or 3.1 database. Off by default. It can't be used with `--html-entities` |
+| `--stored`, `--no-stored` | Read the input in the form in which its platform stores posts, which the profile's `stored_form` names, such as a post from a phpBB database. Off by default. It can't be used with `--html-entities` |
 | `--encoding NAME` | Encoding of the input file. The default is `utf-8`. The output is always UTF-8 |
 
 When you leave out `--preset` or `--unknown-tags`, bbcodex takes the profile's own setting, then the configuration file's, then the built-in default. See [Configuration](guide/configuration.md#which-setting-applies).
