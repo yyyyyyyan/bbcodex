@@ -31,8 +31,15 @@ Type \[b\]bold\[/b\] to write **bold**.
 
 > Thanks for playing.
 
+**Player:**
+
+> Great update.
+
+A stray \[/hr\] stays as typed.
+
 | Mode | Players |
 | --- | --- |
 | Solo | 1 |
 
-[Store page](https://store.steampowered.com/)
+[Store page](https://store.steampowered.com/)\
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ>

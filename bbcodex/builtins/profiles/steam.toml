@@ -19,11 +19,23 @@ variant = "3"
 [tags.strike]
 role = "strikethrough"
 
-# Steam's editor writes a rule as [hr][/hr]. The rule holds nothing, so the
-# closing tag goes.
-[tags.hr_close]
-pattern = '\[/hr\]'
-replace = ""
+# Steam's editor writes a rule as an empty pair, [hr][/hr]. The pair becomes
+# one [hr]; a [/hr] anywhere else stays an orphan closing tag.
+[tags.hr_pair]
+pattern = '\[hr\]\[/hr\]'
+replace = "[hr]"
+
+# A forum quote names its author and comment as [quote=Name;123]. The role
+# shows the author alone.
+[tags.quote]
+role = "quote"
+attr_pattern = '''["']?([^";]++)'''
+
+# A news announcement embeds a video as [previewyoutube=ID;full], with an
+# empty pair, and the part after ; sets the size.
+[tags.previewyoutube]
+pattern = '''\[previewyoutube=([A-Za-z0-9_-]+)(?:;[A-Za-z]*)?\]\s*\[/previewyoutube\]'''
+replace = "<https://www.youtube.com/watch?v={1}>"
 
 [tags.noparse]
 template = "{content}"

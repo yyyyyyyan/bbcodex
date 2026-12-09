@@ -1283,8 +1283,8 @@ class TestBuiltinProfilesAndPresets:
             ),
             pytest.param(
                 "steam",
-                {"h1", "h2", "h3", "strike", "olist", "noparse", "hr_close", "*"}
-                | {"spoiler", "table", "quote"},
+                {"h1", "h2", "h3", "strike", "olist", "noparse", "hr_pair", "*"}
+                | {"previewyoutube", "spoiler", "table", "quote"},
                 {"h4"},
                 id="steam",
             ),
