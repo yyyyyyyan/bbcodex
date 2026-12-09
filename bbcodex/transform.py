@@ -254,9 +254,11 @@ class TagDef:
         definition.
     :param attr_as_text: Regular expression that an attribute matches in
         full when it is the tag's text, as the URL is in Gazelle's
-        ``[img=URL]``. Such a tag is whole at its opening tag: it has no
-        content and no closing tag, and it renders as the same tag with the
-        attribute as its text and no attribute.
+        ``[img=URL]``. It matches the attribute as written, quotes included.
+        Such a tag is whole at its opening tag: it has no content and no
+        closing tag, and it renders as the same tag with the attribute as
+        its text and no attribute, so ``attr_pattern`` applies only to the
+        tag when it is not whole.
     :raises ValueError: If the fields mix two modes, or break a rule for
         templates, items, variants, ``attr_pattern`` or ``attr_as_text``.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
@@ -1588,22 +1590,12 @@ class _Walk:
     def enter(self, node: TagNode) -> TagNode:
         """Ready a tag to render, without the markers a regex tag left in its attribute.
 
-        A tag that is whole because its attribute is its text renders as the
-        same tag with that text as its content and no attribute, so it
-        writes what ``[img]URL[/img]`` writes for ``[img=URL]``. The text
-        keeps its markers, as any text does until it is marked.
+        A tag that is whole because its attribute is its text renders as
+        ``_with_attr_text`` makes it.
         """
-        tag_def = self.tags.get(node.name)
-        if (
-            node.self_closing
-            and node.attr is not None
-            and tag_def is not None
-            and tag_def.attr_as_text is not None
-        ):
-            start = node.position + len(node.name) + _ATTR_OVERHEAD
-            return TagNode(
-                node.name, None, (TextNode(node.attr, start),), position=node.position
-            )
+        texted = _with_attr_text(node, self.tags)
+        if texted is not node:
+            return texted
         if not (self.escape or self.decode) or node.attr is None:
             return node
         return replace(node, attr=strip_markers(node.attr))
@@ -1957,6 +1949,28 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
     )
 
 
+def _with_attr_text(node: TagNode, tags: dict[str, TagDef]) -> TagNode:
+    """Return a tag whose attribute is its text as the tag it stands for.
+
+    That is the same tag with the attribute as its only text and no
+    attribute, so ``[img=URL]`` renders as ``[img]URL[/img]`` does. The text
+    keeps its markers, as any text does until it is marked. Any other tag
+    comes back as it is.
+    """
+    tag_def = tags.get(node.name)
+    if (
+        not node.self_closing
+        or node.attr is None
+        or tag_def is None
+        or tag_def.attr_as_text is None
+    ):
+        return node
+    start = node.position + len(node.name) + _ATTR_OVERHEAD
+    return TagNode(
+        node.name, None, (TextNode(node.attr, start),), position=node.position
+    )
+
+
 def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
     """Tell whether a table is rows of cells that each hold one line of inline content.
 
@@ -1978,6 +1992,7 @@ def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
             if "\n" in node.text:
                 return False
             continue
+        node = _with_attr_text(node, tags)
         tag_def = _definition(tags, node)
         if tag_def is not None and (
             tag_def.pipe_table is not None or _renders_as_block(tag_def)

@@ -11,7 +11,7 @@ from typing import Any, cast, TYPE_CHECKING
 
 import pytest
 
-from bbcodex import BBCode
+from bbcodex import BBCode, ValidationIssue
 from bbcodex.ast import TagNode, TextNode
 from bbcodex.escape import PROTECT_CLOSE, PROTECT_OPEN, TEXT_CLOSE, TEXT_OPEN
 from bbcodex.exceptions import OutputTooLargeError, UnknownTagError
@@ -2935,6 +2935,32 @@ class TestAttrAsText:
         )
         bb = BBCode(profile="forum", preset="gfm", profile_dirs=[tmp_path])
         assert bb.convert("[img=/a.png]") == "![](/a.png)"
+
+    def test_a_self_closing_role_raises(self) -> None:
+        """Name the tag and the role when the preset's role has no text to show."""
+        with pytest.raises(
+            ValueError, match=r"Tag 'line' sets attr_as_text, but role 'hr'"
+        ):
+            BBCode(extra_tags={"line": TagDef(role="hr", attr_as_text="x")})
+
+    def test_quoted_attribute_is_matched_as_written(self) -> None:
+        """Match the attribute with its quotes, so a quoted URL opens a tag."""
+        img = TagDef(role="image", attr_as_text=r"https?://\S+")
+        bb = BBCode(preset="gfm", extra_tags={"img": img})
+        assert bb.validate('[img="https://e.com/a.png"]') == [
+            ValidationIssue("img", "Unclosed tag", 0)
+        ]
+
+    def test_text_with_a_line_break_keeps_a_table_from_being_a_pipe_table(
+        self,
+    ) -> None:
+        """Read a whole tag's text for line breaks, as a pipe table needs one line."""
+        user = TagDef(template="@{content}", attr_as_text=".+")
+        bb = BBCode(preset="gfm", extra_tags={"user": user})
+        source = "[table][tr][td][user=a\nb][/td][/tr][/table]"
+        expected = bb.convert("[table][tr][td][user]a\nb[/user][/td][/tr][/table]")
+        assert bb.convert(source) == expected
+        assert expected.startswith("<table>")
 
     def test_a_preset_role_may_not_set_it(self) -> None:
         """Reject ``attr_as_text`` in a preset, since it says how a tag parses."""

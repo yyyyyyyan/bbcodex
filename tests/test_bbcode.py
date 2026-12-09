@@ -1695,12 +1695,14 @@ class TestGazelleImageWithUrl:
         assert bb.fix(source) == "[b][img=/up/x.png] bold[/b]"
         assert bb.convert(bb.fix(source)) == bb.convert(source)
 
-    @pytest.mark.parametrize("operation", ["convert", "validate"])
+    @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
     @pytest.mark.parametrize(
         "build",
         [
             pytest.param(lambda n: "[img=https://e.com/x.png" * n, id="unclosed-tags"),
             pytest.param(lambda n: "[img=https://" + "a" * (20 * n), id="long-url"),
+            pytest.param(lambda n: "[img=https://e.com/x.png]" * n, id="whole-tags"),
+            pytest.param(lambda n: "[img=/[img=/a.png]" * n, id="nested-openers"),
         ],
     )
     def test_time_is_linear(self, operation: str, build: Callable[[int], str]) -> None:

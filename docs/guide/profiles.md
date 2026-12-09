@@ -528,11 +528,11 @@ print(bb.convert("Cover: [img=https://example.com/a.png] and [img=300]https://ex
 Cover: ![](https://example.com/a.png) and ![](https://example.com/b.png)
 ```
 
-`attr_as_text` is a regular expression that the whole attribute must match, as written. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute matches ends at its opening tag, as a `self_closing` tag does. It renders as the same tag with the attribute as its content and no attribute, so `[img=URL]` writes what `[img]URL[/img]` writes, under every preset.
+`attr_as_text` is a regular expression that the whole attribute must match, as written, quotes included, so `[img="https://example.com/a.png"]` opens a tag here. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute matches ends at its opening tag, as a `self_closing` tag does. It renders as the same tag with the attribute as its content and no attribute, so `[img=URL]` writes what `[img]URL[/img]` writes, under every preset.
 
 `validate()` reports no unclosed tag for such a tag, and `fix()` writes it back as it is. The tags around it are read as for any other tag, so `fix()` turns `[b][img=https://example.com/a.png] bold` into `[b][img=https://example.com/a.png] bold[/b]`.
 
-A raw, `self_closing` or regex tag, or an item, may not set `attr_as_text`: bbcodex raises `ValueError`. The pattern runs on one attribute at a time, so write it to take time linear in the length of the attribute.
+An `attr_pattern` on the same tag applies only when the tag is not whole, because a whole tag renders with no attribute. A raw, `self_closing` or regex tag, or an item, may not set `attr_as_text`, and neither may a tag whose role the preset makes self-closing: bbcodex raises `ValueError`. The pattern runs on one attribute at a time, so write it to take time linear in the length of the attribute.
 
 ### Lists
 

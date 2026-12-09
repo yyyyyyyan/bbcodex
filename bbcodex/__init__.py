@@ -261,7 +261,8 @@ def _bind_roles(
     :param preset: How the error message names the preset, such as
         ``preset 'gfm'``.
     :returns: Tag definitions with every role resolved.
-    :raises ValueError: If a tag names a role the preset does not define.
+    :raises ValueError: If a tag names a role the preset does not define, or
+        sets ``attr_as_text`` with a role that the preset makes self-closing.
     """
     bound: dict[str, TagDef] = {}
     for name, tag_def in tags.items():
@@ -273,6 +274,13 @@ def _bind_roles(
             msg = (
                 f"Tag '{name}' uses role '{tag_def.role}', "
                 f"which {preset} does not define"
+            )
+            raise ValueError(msg)
+        if tag_def.attr_as_text is not None and role_def.self_closing:
+            msg = (
+                f"Tag '{name}' sets attr_as_text, but role '{tag_def.role}' is "
+                f"self-closing in {preset}, so it has no text to show; remove "
+                "attr_as_text or use another role"
             )
             raise ValueError(msg)
         if tag_def.variant is not None:
