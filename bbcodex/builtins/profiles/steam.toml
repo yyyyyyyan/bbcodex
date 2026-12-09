@@ -1,0 +1,49 @@
+# Steam: the tags of Steam's formatting help, which forum posts, reviews,
+# guides, Workshop items, store pages and news announcements share.
+
+description = "Steam store pages, Workshop, news and forums"
+layers = ["common"]
+
+[tags.h1]
+role = "heading"
+variant = "1"
+
+[tags.h2]
+role = "heading"
+variant = "2"
+
+[tags.h3]
+role = "heading"
+variant = "3"
+
+[tags.strike]
+role = "strikethrough"
+
+# Steam's editor writes a rule as an empty pair, [hr][/hr]. The pair becomes
+# one [hr]; a [/hr] anywhere else stays an orphan closing tag.
+[tags.hr_pair]
+pattern = '\[hr\]\[/hr\]'
+replace = "[hr]"
+
+# A forum quote names its author and comment as [quote=Name;123]. The role
+# shows the author alone.
+[tags.quote]
+role = "quote"
+attr_pattern = '''["']?([^";]++)'''
+
+# A news announcement embeds a video as [previewyoutube=ID;full], with an
+# empty pair, and the part after ; sets the size.
+[tags.previewyoutube]
+pattern = '''\[previewyoutube=([A-Za-z0-9_-]+)(?:;[A-Za-z]*)?\]\s*\[/previewyoutube\]'''
+replace = "<https://www.youtube.com/watch?v={1}>"
+
+[tags.noparse]
+template = "{content}"
+raw = true
+
+[tags.olist]
+role = "list_ordered"
+
+[tags."*"]
+role = "list_item"
+item_of = ["list", "olist"]
