@@ -128,7 +128,7 @@ print(bb.convert("Press [kbd]Ctrl[/kbd]+[kbd]C[/kbd]."))
 Press <kbd>Ctrl</kbd>+<kbd>C</kbd>.
 ```
 
-To describe a whole platform, write a profile of your own in TOML and load it from a directory. The [profiles guide][profiles] shows how. You can add a profile but not a preset: the five presets above are built in.
+To describe a whole platform, write a profile of your own in TOML and load it from a directory. The [profiles guide][profiles] shows how. A preset can't come from a file of your own, but you can build one in Python on top of the five above, as the [presets guide][presets-in-python] shows.
 
 ## Plain text and line breaks
 
@@ -216,6 +216,7 @@ bbcodex is licensed under the GNU General Public License, version 3 or (at your 
 [profiles]: https://bbcodex.md/guide/profiles/
 [presets]: https://bbcodex.md/guide/presets/
 [line-breaks]: https://bbcodex.md/guide/presets/#line-breaks
+[presets-in-python]: https://bbcodex.md/guide/presets/#presets-in-python
 [configuration]: https://bbcodex.md/guide/configuration/
 [cli]: https://bbcodex.md/cli/
 [api]: https://bbcodex.md/api/

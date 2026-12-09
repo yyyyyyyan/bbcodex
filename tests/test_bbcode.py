@@ -56,6 +56,7 @@ _PUBLIC_NAMES = [
     "InvalidNameError",
     "OutputTooLargeError",
     "Preset",
+    "PresetDef",
     "PresetNotFoundError",
     "Profile",
     "ProfileNotFoundError",

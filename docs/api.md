@@ -6,6 +6,7 @@
         - BBCode
         - Profile
         - Preset
+        - PresetDef
         - TagDef
         - BBCodexError
         - CircularLayerError
