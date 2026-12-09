@@ -49,12 +49,10 @@ role = "quote"
 attr_pattern = '''["']?([^"|]++)'''
 
 # Gazelle reads [img=URL] as a whole tag, with no [/img]. A number after the
-# = sets a size, as in [img=500]URL[/img], so only a URL counts. The URL stops
-# at a [, so an unclosed tag doesn't scan to the end of the text. The preset's
-# image role writes the image, with the URL as its text.
-[tags.img_attr]
+# = sets a size, as in [img=500]URL[/img], so only a URL counts.
+[tags.img]
 role = "image"
-pattern = '\[img=((?:https?://|/)[^\]\[\s]+)\]'
+attr_as_text = '(?:https?://|/)[^\[\]\s]+'
 
 [tags.hide]
 role = "spoiler"

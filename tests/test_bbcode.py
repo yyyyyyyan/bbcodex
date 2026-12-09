@@ -1680,6 +1680,20 @@ class TestGazelleImageWithUrl:
         """Report no unclosed ``[img]`` for a tag that needs no closing tag."""
         assert BBCode(profile="gazelle").validate("a [img=https://e.com/x.png] b") == []
 
+    def test_validate_reports_the_tags_around_it(self) -> None:
+        """Report an unclosed tag around the image."""
+        issues = BBCode(profile="gazelle").validate("[b][img=/up/x.png] bold")
+        assert [(issue.tag, issue.message) for issue in issues] == [
+            ("b", "Unclosed tag")
+        ]
+
+    def test_fix_closes_the_tags_around_it(self) -> None:
+        """Close an unclosed tag around the image, and leave the image as it is."""
+        source = "[b][img=/up/x.png] bold"
+        bb = BBCode(profile="gazelle")
+        assert bb.fix(source) == "[b][img=/up/x.png] bold[/b]"
+        assert bb.convert(bb.fix(source)) == bb.convert(source)
+
     @pytest.mark.parametrize("operation", ["convert", "validate"])
     @pytest.mark.parametrize(
         "build",

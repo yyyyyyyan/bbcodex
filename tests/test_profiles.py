@@ -641,7 +641,7 @@ class TestGazelleTagsStayClosed:
         ]
         assert reopened == []
 
-    @pytest.mark.parametrize("tag", ["b", "img", "size", "spoiler"])
+    @pytest.mark.parametrize("tag", ["b", "sub", "size", "spoiler"])
     def test_tag_from_common_changes_only_in_reopen(self, tag: str) -> None:
         """Take ``common``'s definition as it is, with ``reopen`` turned off."""
         gazelle = load_profile("gazelle", []).tags[tag]
@@ -1041,7 +1041,8 @@ class TestParseTagDef:
             (
                 _parse_tag_def,
                 "Tag",
-                "'attr_pattern', 'content_prefix', 'distribute', 'item_of', "
+                "'attr_as_text', 'attr_pattern', 'content_prefix', 'distribute', "
+                "'item_of', "
                 "'line_item', 'own_template', 'pattern', 'pipe_table', 'raw', "
                 "'reopen', 'replace', 'role', 'self_closing', 'single_line', "
                 "'skip_blank', "

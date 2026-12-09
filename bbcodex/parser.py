@@ -463,6 +463,9 @@ class Token:
     :param position: Character offset in the source text.
     :param spaced: Whether the attribute follows a space, as in
         ``[img alt=x]``, instead of ``=``.
+    :param whole: Whether an OPEN token is a whole tag because its attribute
+        is its text (see ``TagEnds.attr_texts``), so that it has no content
+        and no closing tag.
     """
 
     kind: TokenKind
@@ -470,6 +473,7 @@ class Token:
     attr: str | None
     position: int
     spaced: bool = False
+    whole: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -491,12 +495,16 @@ class TagEnds:
         the closing tag of a tag open around it, when that comes before its
         own closing tag, as on a platform that parses the content of each
         tag on its own. The raw tag is then unclosed.
+    :param attr_texts: The tags that end at their own opening tag when their
+        attribute matches a pattern in full, as Gazelle's ``[img=URL]`` does,
+        each with its pattern. The attribute is then the tag's text.
     """
 
     paragraph: frozenset[str] = frozenset()
     regex_spans: tuple[tuple[int, int], ...] = ()
     no_reopen: frozenset[str] = frozenset()
     raw_ends_at_parent: bool = False
+    attr_texts: Mapping[str, re.Pattern[str]] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -844,6 +852,8 @@ class _TagState:
     :param raw_ends_at_parent: Whether the content of a raw tag ends at the
         closing tag of a tag open around it even when its own closing tag
         comes later (see ``TagEnds``).
+    :param attr_texts: The tags whose attribute can be their text, with the
+        pattern it must match (see ``TagEnds``).
     """
 
     __slots__ = (
@@ -852,6 +862,7 @@ class _TagState:
         "_open",
         "_reopens",
         "_unknown",
+        "attr_texts",
         "known_tags",
         "raw_ends_at_parent",
         "raw_tags",
@@ -869,8 +880,10 @@ class _TagState:
         no_reopen: frozenset[str] = frozenset(),
         *,
         raw_ends_at_parent: bool = False,
+        attr_texts: Mapping[str, re.Pattern[str]] | None = None,
     ) -> None:
         self._open = _NameStack(items)
+        self.attr_texts = attr_texts or {}
         self._no_reopen = no_reopen | self._open.scopes.containers
         self._reopens = reopen_budget > 0
         self.raw_ends_at_parent = raw_ends_at_parent
@@ -1078,8 +1091,14 @@ def _tokenize_tag(
             state.close(name)
         return m.end
 
-    tokens.append(Token(TokenKind.OPEN, name, m.attr, m.start, m.spaced))
-    if name in state.self_closing_tags:
+    pattern = state.attr_texts.get(name)
+    whole = (
+        pattern is not None
+        and m.attr is not None
+        and pattern.fullmatch(m.attr) is not None
+    )
+    tokens.append(Token(TokenKind.OPEN, name, m.attr, m.start, m.spaced, whole))
+    if whole or name in state.self_closing_tags:
         return m.end
     if name in state.raw_tags:
         return _emit_raw_content(tokens, text, name, m.end, state)
@@ -1097,6 +1116,7 @@ def _tokenize(
     no_reopen: frozenset[str] = frozenset(),
     *,
     raw_ends_at_parent: bool = False,
+    attr_texts: Mapping[str, re.Pattern[str]] | None = None,
 ) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
@@ -1109,7 +1129,9 @@ def _tokenize(
     ``reopen_budget``, ``items`` and ``no_reopen`` are the parser's, so that
     the tags it opens again count as open here too, and the items it ends
     do not. With ``raw_ends_at_parent``, the closing tag of a tag open
-    around a raw tag ends its content even before its own closing tag.
+    around a raw tag ends its content even before its own closing tag. A tag
+    in ``attr_texts`` whose attribute matches its pattern in full is whole
+    at its opening tag, as a self-closing tag is.
     """
     if raw_tags is None:
         raw_tags = set()
@@ -1125,6 +1147,7 @@ def _tokenize(
         items,
         no_reopen,
         raw_ends_at_parent=raw_ends_at_parent,
+        attr_texts=attr_texts,
     )
     last_end = 0
     scanner = _TagScanner(text)
@@ -1319,6 +1342,7 @@ def _tokenize_for_parse(
         items,
         frozenset(tag.lower() for tag in ends.no_reopen) if ends else frozenset(),
         raw_ends_at_parent=ends is not None and ends.raw_ends_at_parent,
+        attr_texts=ends.attr_texts if ends else None,
     )
 
 
@@ -1815,8 +1839,9 @@ def parse(
         kept as text, exactly as written, so it is never reported, closed or
         reordered. ``None`` means that every tag structures the text.
     :param ends: Which unclosed tags end at the first blank line in their
-        text, such as a link, which blank lines count, and which tags are
-        not opened again after a misnest. Tags past the nesting cap that are
+        text, such as a link, which blank lines count, which tags are not
+        opened again after a misnest, and which are whole when their
+        attribute is their text. Tags past the nesting cap that are
         kept as text and left open turn the blank line ends off, so that
         ``fix`` closes them where it always has.
     :param items: The tags that need no closing tag, such as ``*``, and how
@@ -1850,7 +1875,7 @@ def parse(
             case TokenKind.TEXT | TokenKind.LITERAL:
                 _add_text(token, stack, root, on_recovery)
 
-            case TokenKind.OPEN if token.name in self_closing_tags:
+            case TokenKind.OPEN if token.whole or token.name in self_closing_tags:
                 stack.children_or(root).append(
                     TagNode(
                         token.name,

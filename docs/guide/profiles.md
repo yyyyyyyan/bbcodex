@@ -295,18 +295,18 @@ role = "code"
 raw = true
 ```
 
-Only `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
 ```
 
-A `pattern` next to `role` makes a [regex tag](#regex-mode) that writes what the role writes. The first group of the match is the role's `{text}`, so the tag follows each preset, as a tag in role mode does. The role must have a plain `template` that uses only `{text}` and the attributes, which are empty. The `gazelle` profile reads `[img=URL]`, which has no closing tag, this way:
+A `pattern` next to `role` makes a [regex tag](#regex-mode) that writes what the role writes. The first group of the match is the role's `{text}`, so the tag follows each preset, as a tag in role mode does. The role must have a plain `template` that uses only `{text}` and the attributes, which are empty. A platform that writes an image as `{{img:URL}}` can be read this way:
 
 ```toml
-[tags.img_attr]
+[tags.img_braces]
 role = "image"
-pattern = '\[img=((?:https?://|/)[^\]\[\s]+)\]'
+pattern = '\{\{img:(https?://[^\s{}]++)\}\}'
 ```
 
 With the `gfm` preset it gives `![](https://example.com/a.png)`, and with `reddit`, which has no inline image, `[image](https://example.com/a.png)`.
@@ -435,6 +435,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `skip_blank` | bool | Render the content alone, without the template, when it is empty or only whitespace. Bold, italic, underline, strikethrough, subscript, superscript and highlight set it in every built-in preset, so `[b][/b]` renders nothing, not `****`, which is a thematic break |
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
 | `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
+| `attr_as_text` | string | A regular expression that the whole attribute matches when it is the tag's text, as the URL is in Gazelle's `[img=URL]`. Such a tag has no content and no closing tag. [An attribute that is the text](#an-attribute-that-is-the-text) shows it |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
 | `item_of` | string, or array of strings | The tag that holds this one as an item, as `list` holds `*`. An array names several tags that count as one container, as [Lists](#lists) shows. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
 | `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
@@ -443,7 +444,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The value is matched as written, without its edge whitespace, so `a` and `A` are two variants. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern` and `pattern` apply. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern`.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text` and `pattern` apply. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
 
 #### Raw tags
 
@@ -496,6 +497,28 @@ The pattern never sees the quotes around the first value, or a named pair after 
 A tag whose attribute does not match, or matches with an empty group 1, keeps its whole attribute. So does a tag that no template renders, so an unknown `[q=bob|123]` keeps `bob|123` in its output. `validate()` and `fix()` don't read the attribute, so they report and keep it as written.
 
 A regex tag may not set `attr_pattern`, and neither may a template tag that never uses `{attr}`: bbcodex raises `ValueError` for both. Write the pattern so that it takes time linear in the length of the attribute, because bbcodex matches it once for each tag.
+
+#### An attribute that is the text
+
+Some platforms let a tag hold its text in its attribute, with no closing tag. Gazelle writes an image as `[img=URL]`, and as `[img]URL[/img]` too. `attr_as_text` says which attributes are the text. Here an attribute that is a URL makes a whole image, and any other attribute, such as a size, opens a tag that `[/img]` closes:
+
+```python
+from bbcodex import BBCode, TagDef
+
+img = TagDef(role="image", attr_as_text=r"https?://[^\s\[\]]+")
+bb = BBCode(preset="gfm", extra_tags={"img": img})
+print(bb.convert("Cover: [img=https://example.com/a.png] and [img=300]https://example.com/b.png[/img]"))
+```
+
+```markdown
+Cover: ![](https://example.com/a.png) and ![](https://example.com/b.png)
+```
+
+`attr_as_text` is a regular expression that the whole attribute must match, as written. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute matches ends at its opening tag, as a `self_closing` tag does. It renders as the same tag with the attribute as its content and no attribute, so `[img=URL]` writes what `[img]URL[/img]` writes, under every preset.
+
+`validate()` reports no unclosed tag for such a tag, and `fix()` writes it back as it is. The tags around it are read as for any other tag, so `fix()` turns `[b][img=https://example.com/a.png] bold` into `[b][img=https://example.com/a.png] bold[/b]`.
+
+A raw, `self_closing` or regex tag, or an item, may not set `attr_as_text`: bbcodex raises `ValueError`. The pattern runs on one attribute at a time, so write it to take time linear in the length of the attribute.
 
 ### Lists
 
