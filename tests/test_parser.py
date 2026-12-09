@@ -1,5 +1,6 @@
 """Test BBCode tokenizer and parser."""
 
+import re
 from collections.abc import Callable
 from typing import Any
 
@@ -524,6 +525,56 @@ class TestParseTags:
     def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
         """Build exactly this tree, with the lowercased names and the positions."""
         assert parse(source) == expected
+
+
+class TestAttrTexts:
+    """Parse a tag whose attribute is its text as whole at its opening tag."""
+
+    _ENDS = TagEnds(attr_texts={"img": re.compile(r"/[^\s\[\]]+")})
+
+    def test_tokenizer_marks_the_tag_whole(self) -> None:
+        """Mark the opening tag whole when its attribute matches the pattern."""
+        tokens = _tokenize("[img=/a.png]", attr_texts=self._ENDS.attr_texts)
+        assert tokens == [Token(TokenKind.OPEN, "img", "/a.png", 0, whole=True)]
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[img=/a.png] x",
+                (
+                    TagNode("img", "/a.png", (), self_closing=True, position=0),
+                    TextNode(" x", 12),
+                ),
+                id="whole",
+            ),
+            pytest.param(
+                "[img=500]/a.png[/img]",
+                (TagNode("img", "500", (TextNode("/a.png", 9),), position=0),),
+                id="attribute-that-does-not-match",
+            ),
+            pytest.param(
+                "[img=/a b]x[/img]",
+                (TagNode("img", "/a b", (TextNode("x", 10),), position=0),),
+                id="attribute-that-matches-only-in-part",
+            ),
+            pytest.param(
+                "[img]/a.png[/img]",
+                (TagNode("img", None, (TextNode("/a.png", 5),), position=0),),
+                id="no-attribute",
+            ),
+        ],
+    )
+    def test_parse(self, source: str, expected: tuple[Node, ...]) -> None:
+        """Make a self-closing node only when the whole attribute matches."""
+        assert parse(source, ends=self._ENDS) == expected
+
+    def test_whole_tag_is_not_open_around_a_raw_tag(self) -> None:
+        """Keep ``[/img]`` in an unclosed raw tag after a whole ``[img=...]``."""
+        source = "[img=/a.png][code]x[/img]"
+        assert raw_contents(source, {"code"}, ends=self._ENDS) == [
+            RawContent(18, len(source), "code", "text")
+        ]
 
 
 class TestParseOptions:
