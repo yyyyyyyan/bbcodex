@@ -44,6 +44,7 @@ from bbcodex.profiles import (
 from bbcodex.stored import STORED_FORMS
 from bbcodex.transform import (
     apply_regex_tags,
+    attr_text_patterns,
     item_rules,
     mask_regex_tags,
     pick_variant,
@@ -140,9 +141,10 @@ class _ResolvedConfig:
     :param raw_tags: Names of the tags whose content is not parsed as BBCode.
     :param ends: Where a tag that its own closing tag doesn't end stops:
         the ``single_line`` tags at a blank line, the tags that set
-        ``reopen = False`` at the misnest that ends them, and a raw tag at
-        the closing tag of a tag around it when the profile sets
-        ``raw_ends_at_parent``.
+        ``reopen = False`` at the misnest that ends them, a raw tag at the
+        closing tag of a tag around it when the profile sets
+        ``raw_ends_at_parent``, and a tag that sets ``attr_as_text`` at its
+        opening tag when its attribute is its text.
     :param known_tags: The names of the tags that structure the text, or
         ``None`` if every tag does. Set only when ``unknown_tags`` is
         ``passthrough``, where any other tag is text, written as it is. A
@@ -179,6 +181,7 @@ class _ResolvedConfig:
                 self.ends,
                 paragraph=frozenset(name for name, tag in defs if tag.single_line),
                 no_reopen=frozenset(name for name, tag in defs if not tag.reopen),
+                attr_texts=attr_text_patterns(tags),
             ),
             known_tags=(
                 {name for name, tag in defs if tag.pattern is None}
@@ -247,19 +250,20 @@ def _bind_roles(
     """Replace each role-mode tag with the preset's definition of its role.
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
-    ``line_item``, ``reopen`` and ``attr_pattern``, and is self-closing if
-    either the tag or the role is. A tag that names a ``variant`` gets that
-    variant of the role, or the role's own definition if the preset has no
-    such variant, and never another variant. A role tag that has a
-    ``pattern`` is a regex tag that writes what the role writes, with the
-    first group of the match as its text.
+    ``line_item``, ``reopen``, ``attr_pattern`` and ``attr_as_text``, and is
+    self-closing if either the tag or the role is. A tag that names a
+    ``variant`` gets that variant of the role, or the role's own definition
+    if the preset has no such variant, and never another variant. A role tag
+    that has a ``pattern`` is a regex tag that writes what the role writes,
+    with the first group of the match as its text.
 
     :param tags: Tag definitions, some of which may name a ``role``.
     :param roles: Role definitions of the active preset.
     :param preset: How the error message names the preset, such as
         ``preset 'gfm'``.
     :returns: Tag definitions with every role resolved.
-    :raises ValueError: If a tag names a role the preset does not define.
+    :raises ValueError: If a tag names a role the preset does not define, or
+        sets ``attr_as_text`` with a role that the preset makes self-closing.
     """
     bound: dict[str, TagDef] = {}
     for name, tag_def in tags.items():
@@ -271,6 +275,13 @@ def _bind_roles(
             msg = (
                 f"Tag '{name}' uses role '{tag_def.role}', "
                 f"which {preset} does not define"
+            )
+            raise ValueError(msg)
+        if tag_def.attr_as_text is not None and role_def.self_closing:
+            msg = (
+                f"Tag '{name}' sets attr_as_text, but role '{tag_def.role}' is "
+                f"self-closing in {preset}, so it has no text to show; remove "
+                "attr_as_text or use another role"
             )
             raise ValueError(msg)
         if tag_def.variant is not None:
@@ -293,6 +304,7 @@ def _bind_roles(
             line_item=tag_def.line_item,
             reopen=tag_def.reopen,
             attr_pattern=tag_def.attr_pattern,
+            attr_as_text=tag_def.attr_as_text,
         )
     return bound
 

@@ -1681,12 +1681,28 @@ class TestGazelleImageWithUrl:
         """Report no unclosed ``[img]`` for a tag that needs no closing tag."""
         assert BBCode(profile="gazelle").validate("a [img=https://e.com/x.png] b") == []
 
-    @pytest.mark.parametrize("operation", ["convert", "validate"])
+    def test_validate_reports_the_tags_around_it(self) -> None:
+        """Report an unclosed tag around the image."""
+        issues = BBCode(profile="gazelle").validate("[b][img=/up/x.png] bold")
+        assert [(issue.tag, issue.message) for issue in issues] == [
+            ("b", "Unclosed tag")
+        ]
+
+    def test_fix_closes_the_tags_around_it(self) -> None:
+        """Close an unclosed tag around the image, and leave the image as it is."""
+        source = "[b][img=/up/x.png] bold"
+        bb = BBCode(profile="gazelle")
+        assert bb.fix(source) == "[b][img=/up/x.png] bold[/b]"
+        assert bb.convert(bb.fix(source)) == bb.convert(source)
+
+    @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
     @pytest.mark.parametrize(
         "build",
         [
             pytest.param(lambda n: "[img=https://e.com/x.png" * n, id="unclosed-tags"),
             pytest.param(lambda n: "[img=https://" + "a" * (20 * n), id="long-url"),
+            pytest.param(lambda n: "[img=https://e.com/x.png]" * n, id="whole-tags"),
+            pytest.param(lambda n: "[img=/[img=/a.png]" * n, id="nested-openers"),
         ],
     )
     def test_time_is_linear(self, operation: str, build: Callable[[int], str]) -> None:
