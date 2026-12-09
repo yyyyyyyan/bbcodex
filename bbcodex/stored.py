@@ -19,6 +19,9 @@ if TYPE_CHECKING:
 _CLOSING_UID_RE = re.compile(r"\[/[^\[\]:\s]+(?::[mou])?:([0-9a-z]{5,})\]")
 """A closing tag as phpBB 3.0 and 3.1 store it, with the post's id last."""
 
+_XML_RE = re.compile(r"<[rt][ >]")
+"""The start of a post as phpBB 3.2 and later store it, as phpBB itself tells it."""
+
 _LINE_BREAK = "<br />"
 _COMMENT_OPEN = "<!-- "
 _COMMENT_CLOSE = " -->"
@@ -137,20 +140,49 @@ def _strip_markup(text: str) -> str:
     return "".join(parts)
 
 
+def _strip_tags(text: str) -> str:
+    """Remove each tag, from a ``<`` to the next ``>``, and keep the text between.
+
+    A ``<`` that no ``>`` follows stays, and so does the text after it.
+    """
+    parts: list[str] = []
+    pos = 0
+    while (start := text.find("<", pos)) != -1:
+        end = text.find(">", start + 1)
+        if end == -1:
+            break
+        parts.append(text[pos:start])
+        pos = end + 1
+    parts.append(text[pos:])
+    return "".join(parts)
+
+
 def decode_phpbb(text: str) -> str:
     """Return the text that the author of a phpBB post typed.
 
-    This reads the form that phpBB 3.0 and 3.1 store: each tag carries the
-    post's id, as in ``[b:1abcd2ef]``, the text is HTML-escaped, and
-    smilies and links are HTML between comments. The id comes off the
-    tags, ``[/list:u:1abcd2ef]`` becomes ``[/list]``, and the closing tag
-    that phpBB added to a list item goes. A smiley becomes its code and a
-    link its address, as phpBB's edit box shows them. Then the rest of the
-    HTML goes and the entities are decoded once.
+    phpBB stores a post in one of two forms. A post that starts with
+    ``<r>`` or ``<t>`` is in the XML form, as phpBB itself tells them
+    apart.
+
+    phpBB 3.2 and later store XML, such as
+    ``<r><B><s>[b]</s>bold<e>[/b]</e></B></r>``, that holds every
+    character the author typed. The tags go and the entities are decoded
+    once, as phpBB's edit box does it. The XML is not parsed, so a post
+    that is not well-formed decodes too.
+
+    phpBB 3.0 and 3.1 store BBCode in which each tag carries the post's
+    id, as in ``[b:1abcd2ef]``, the text is HTML-escaped, and smilies and
+    links are HTML between comments. The id comes off the tags,
+    ``[/list:u:1abcd2ef]`` becomes ``[/list]``, and the closing tag that
+    phpBB added to a list item goes. A smiley becomes its code and a link
+    its address, as phpBB's edit box shows them. Then the rest of the HTML
+    goes and the entities are decoded once.
 
     :param text: A post as phpBB stores it.
     :returns: The post as its author typed it.
     """
+    if _XML_RE.match(text):
+        return html.unescape(_strip_tags(text))
     uid = _bbcode_uid(text)
     if uid is not None:
         text = _unhighlight_code(text, uid)

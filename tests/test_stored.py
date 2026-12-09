@@ -178,3 +178,82 @@ class TestPhpbbHtml:
         assert_scales_linearly(
             lambda n: unit * n, decode_phpbb, small=2_000, large=8_000
         )
+
+
+class TestPhpbbXml:
+    """Turn the XML that phpBB 3.2 and later store back into typed text."""
+
+    @pytest.mark.parametrize(
+        ("stored", "typed"),
+        [
+            pytest.param("<t>plain text</t>", "plain text", id="plain"),
+            pytest.param("<t>a<br/>\nb</t>", "a\nb", id="line-break"),
+            pytest.param(
+                "<r><B><s>[b]</s>bold<e>[/b]</e></B></r>", "[b]bold[/b]", id="tag"
+            ),
+            pytest.param(
+                '<r><QUOTE author="bob"><s>[quote="bob"]</s>hi<e>[/quote]</e>'
+                "</QUOTE></r>",
+                '[quote="bob"]hi[/quote]',
+                id="quote",
+            ),
+            pytest.param(
+                "<r><LIST><s>[list]</s><i>\n</i><LI><s>[*]</s>a</LI><i>\n</i>"
+                "<e>[/list]</e></LIST></r>",
+                "[list]\n[*]a\n[/list]",
+                id="list",
+            ),
+            pytest.param(
+                '<r>Hi <E>:)</E> <URL url="http://e.com/">http://e.com/</URL></r>',
+                "Hi :) http://e.com/",
+                id="smiley-and-link",
+            ),
+            pytest.param(
+                "<t>a &lt;b&gt; &amp;amp; &quot;c&quot; &#128512;</t>",
+                'a <b> &amp; "c" \U0001f600',
+                id="entities-once",
+            ),
+            pytest.param(
+                '<r xmlns:html="urn:x"><B><s>[b]</s>x<e>[/b]</e></B></r>',
+                "[b]x[/b]",
+                id="namespaced-root",
+            ),
+            pytest.param("<r>a < b", "a < b", id="unended-tag"),
+        ],
+    )
+    def test_xml(self, stored: str, typed: str) -> None:
+        """Remove the tags and decode the entities once."""
+        assert decode_phpbb(stored) == typed
+
+    @pytest.mark.parametrize(
+        ("stored", "typed"),
+        [
+            pytest.param(
+                f"{_SMILE}[b:{_UID}]x[/b:{_UID}]", ":)[b]x[/b]", id="legacy-smiley"
+            ),
+            pytest.param("<rx>[b]x[/b]", "[b]x[/b]", id="other-tag"),
+            pytest.param(" <t>x</t>", " x", id="space-first"),
+        ],
+    )
+    def test_other_starts_are_legacy(self, stored: str, typed: str) -> None:
+        """Read a post that doesn't start with ``<r>`` or ``<t>`` as the older form."""
+        assert decode_phpbb(stored) == typed
+
+    def test_xml_keeps_typed_text_like_a_tag_id(self) -> None:
+        """Take no id off typed text in XML, which never carries one."""
+        stored = "<t>[b:1abcd2ef]x[/b:1abcd2ef]</t>"
+        assert decode_phpbb(stored) == "[b:1abcd2ef]x[/b:1abcd2ef]"
+
+    @pytest.mark.parametrize(
+        "unit",
+        [
+            pytest.param("<", id="unended-tags"),
+            pytest.param("<B><s>[b]</s>x", id="tags"),
+            pytest.param("&amp;&#", id="entities"),
+        ],
+    )
+    def test_time_is_linear(self, unit: str) -> None:
+        """Decode adversarial XML in time linear in its length."""
+        assert_scales_linearly(
+            lambda n: "<r>" + unit * n, decode_phpbb, small=2_000, large=8_000
+        )
