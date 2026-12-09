@@ -82,15 +82,31 @@ class TestPhpbbTags:
                 "[code][/b:zzzzzzzz][/code]",
                 id="closer-in-code",
             ),
+            pytest.param(
+                f"Type [/b:zzzzz] to close. [b:{_UID}]x[/b:{_UID}]",
+                "Type [/b:zzzzz] to close. [b]x[/b]",
+                id="tie-goes-to-the-id-on-more-tags",
+            ),
         ],
     )
     def test_id_is_the_one_most_tags_carry(self, stored: str, typed: str) -> None:
         """Keep typed text that looks like a tag with another id."""
         assert decode_phpbb(stored) == typed
 
-    def test_text_without_tags_keeps_its_colons(self) -> None:
-        """Remove no id from a post with no closing tag, which has none."""
-        assert decode_phpbb(f"time:{_UID}") == f"time:{_UID}"
+    @pytest.mark.parametrize(
+        ("stored", "typed"),
+        [
+            pytest.param(f"time:{_UID}", f"time:{_UID}", id="no-tags"),
+            pytest.param(
+                f"[b:{_UID}]time:{_UID}[/b:{_UID}]",
+                f"[b]time:{_UID}[/b]",
+                id="in-a-tag",
+            ),
+        ],
+    )
+    def test_typed_id_stays(self, stored: str, typed: str) -> None:
+        """Take the id off the end of each tag only, not out of typed text."""
+        assert decode_phpbb(stored) == typed
 
 
 class TestPhpbbHtml:
@@ -126,6 +142,12 @@ class TestPhpbbHtml:
                 "<!-- w -->",
                 "www.e.com",
                 id="www-address",
+            ),
+            pytest.param(
+                '<!-- w --><a class="postlink" href="http://www.e.com/aaaaaaaaaa">'
+                "www.e.com/a ... a</a><!-- w -->",
+                "www.e.com/aaaaaaaaaa",
+                id="shortened-www-address",
             ),
             pytest.param(
                 '<!-- e --><a href="mailto:a@e.com">a@e.com</a><!-- e -->',

@@ -1465,6 +1465,26 @@ class TestStored:
             "✗ Error: Profile 'common' has no stored_form to decode\n",
         )
 
+    @pytest.mark.parametrize(
+        ("command", "expected"),
+        [
+            pytest.param("validate", _NO_ISSUES, id="validate"),
+            pytest.param("fix", f"{_NO_ISSUES}[b]x[/b]", id="fix"),
+        ],
+    )
+    def test_profile_with_html_entities_validates_and_fixes(
+        self, tmp_path: Path, command: str, expected: str
+    ) -> None:
+        """Ignore ``html_entities``, which only ``convert`` uses."""
+        (tmp_path / "site.toml").write_text(
+            'layers = ["phpbb"]\nhtml_entities = true\n', encoding="utf-8"
+        )
+        args = [command, "--profile", "site", "--profile-dir", str(tmp_path)]
+        result = runner.invoke(
+            app, [*args, "--stored"], input="[b:1abcd2ef]x[/b:1abcd2ef]"
+        )
+        assert (result.exit_code, result.output) == (0, expected)
+
     def test_stored_with_html_entities_fails(self) -> None:
         """Fail with one line rather than decode the entities twice."""
         result = runner.invoke(

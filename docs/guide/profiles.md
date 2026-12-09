@@ -48,7 +48,7 @@ print(converter.convert(stored))
 > Use **this** :)
 ```
 
-`validate` and `fix` decode the post first too. The position of each issue that `validate` returns is an offset into the text that `decode_stored()` returns, and `fix` returns BBCode as its author would type it, not in the stored form. `stored=True` with `html_entities` raises `ValueError`, because the decoding already decodes the entities. The decoding comes from the profile's `stored_form` key, so a profile that layers on `phpbb` reads the stored form too.
+`validate` and `fix` decode the post first too. The position of each issue that `validate` returns is an offset into the text that `decode_stored()` returns, and `fix` returns BBCode as its author would type it, not in the stored form. To check or fix that result again, use a converter without `stored`. `stored=True` with `html_entities` raises `ValueError`, because the decoding already decodes the entities. The decoding comes from the profile's `stored_form` key, so a profile that layers on `phpbb` reads the stored form too.
 
 phpBB 3.2 and later store XML, which bbcodex can't convert as it is. To convert those posts, get the typed text back first. phpBB's `generate_text_for_edit()`, in `includes/functions_content.php`, turns a stored post back into that text, with the same `decode_message()` that fills the edit box when someone edits a post. A script that runs inside phpBB can call it for each post. It returns the text HTML-escaped, as the edit box receives it, so decode it once with `html.unescape` and convert the result with the `phpbb` profile. [What bbcodex reads](../getting-started.md#what-bbcodex-reads) says why the order of decoding matters.
 
