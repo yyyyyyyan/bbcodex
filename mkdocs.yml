@@ -6,6 +6,12 @@ repo_name: yyyyyyyan/bbcodex
 
 theme:
   name: material
+  custom_dir: docs/overrides
+  font:
+    text: IBM Plex Sans
+    code: IBM Plex Mono
+  icon:
+    logo: material/language-markdown-outline
   palette:
     - media: "(prefers-color-scheme)"
       toggle:
@@ -13,25 +19,28 @@ theme:
         name: Switch to light mode
     - media: "(prefers-color-scheme: light)"
       scheme: default
-      primary: deep purple
-      accent: deep purple
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-7
         name: Switch to dark mode
     - media: "(prefers-color-scheme: dark)"
       scheme: slate
-      primary: deep purple
-      accent: deep purple
+      primary: custom
+      accent: custom
       toggle:
         icon: material/brightness-4
         name: Switch to system preference
   features:
     - content.code.copy
     - content.tabs.link
+    - navigation.footer
     - navigation.indexes
     - navigation.sections
+    - navigation.top
     - search.highlight
     - search.suggest
+    - toc.follow
 
 extra_css:
   - stylesheets/extra.css
@@ -57,6 +66,7 @@ plugins:
 
 exclude_docs: |
   code-standard.md
+  overrides/
   readme/
   writing-standard.md
 
