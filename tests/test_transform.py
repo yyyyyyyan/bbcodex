@@ -4149,6 +4149,44 @@ class TestItemTemplates:
         assert _render_list(source).endswith("10. a\n    b")
 
 
+class TestVariantKey:
+    """Pick a variant by the attribute's first value, as ``{attr.0}`` reads it."""
+
+    _BOX = TagDef(
+        template="{content}",
+        variants={
+            "wide": TagDef(template="wide {content}"),
+            "a": TagDef(template="lower {content}"),
+            "A": TagDef(template="upper {content}"),
+        },
+    )
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[box=wide]x[/box]", "wide x", id="as-written"),
+            pytest.param('[box="wide"]x[/box]', "wide x", id="double-quotes"),
+            pytest.param("[box='wide']x[/box]", "wide x", id="single-quotes"),
+            pytest.param('[box=" wide "]x[/box]', "wide x", id="spaces-in-quotes"),
+            pytest.param(
+                '[box="wide" title=t]x[/box]', "wide x", id="named-pair-after"
+            ),
+            pytest.param("[box=WIDE]x[/box]", "wide x", id="other-case"),
+            pytest.param("[box=a]x[/box]", "lower x", id="exact-lower"),
+            pytest.param("[box=A]x[/box]", "upper x", id="exact-upper"),
+            pytest.param("[box=narrow]x[/box]", "x", id="no-such-variant"),
+            pytest.param('[box=""]x[/box]', "x", id="empty-quotes"),
+        ],
+    )
+    def test_picks_the_variant(self, source: str, expected: str) -> None:
+        """Match without quotes, then without case, and an exact key first."""
+        assert transform(parse(source), {"box": self._BOX}) == expected
+
+    def test_quoted_list_attribute_numbers_the_list(self) -> None:
+        """Number a ``[list="1"]``, as the built-in ``list`` role does ``[list=1]``."""
+        assert BBCode().convert('[list="1"][*]a[*]b[/list]') == "1. a\n2. b"
+
+
 class TestItemDefinitionFields:
     """Check ``template_item`` and ``variants`` on a definition."""
 

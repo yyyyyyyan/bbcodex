@@ -1843,11 +1843,26 @@ def _holds_blocks(tag_def: TagDef) -> bool:
 
 
 def _definition(tags: dict[str, TagDef], node: TagNode) -> TagDef | None:
-    """Return a tag's definition, or its variant for the tag's attribute."""
+    """Return a tag's definition, or its variant for the tag's attribute.
+
+    The key is the attribute's first value, as ``{attr.0}`` writes it,
+    without its quotes and edge whitespace, or the whole attribute, stripped,
+    when it holds only named pairs. A key that matches exactly wins, so
+    ``a`` and ``A`` can be two variants. Otherwise a key that differs only
+    in case matches, as tag names do.
+    """
     tag_def = tags.get(node.name)
     if tag_def is None or tag_def.variants is None or node.attr is None:
         return tag_def
-    return tag_def.variants.get(node.attr.strip(), tag_def)
+    key = parse_attrs(node.attr).get(_POSITIONAL_KEY, node.attr).strip()
+    variant = tag_def.variants.get(key)
+    if variant is None:
+        folded = key.casefold()
+        variant = next(
+            (v for name, v in tag_def.variants.items() if name.casefold() == folded),
+            tag_def,
+        )
+    return variant
 
 
 def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Frame:
