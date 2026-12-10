@@ -52,7 +52,8 @@ def _reopen_cost(name: str, attr: str | None) -> int:
 _TRAILING_WHITESPACE = " \t\r\n"
 _CLOSING_TAG_OVERHEAD = len("[/]")
 
-_NAME_PATTERN = r"[a-zA-Z0-9*#]+"
+TAG_NAME_PATTERN = r"[a-zA-Z0-9*#][a-zA-Z0-9_*#]*"
+"""The name of a tag in brackets, as in ``[b]`` or ``[font_size=24]``."""
 ATTR_NAME_PATTERN = r"[a-zA-Z_][a-zA-Z0-9_]*"
 """The name of a named pair in an attribute, as in ``[img alt=x]``."""
 QUOTES = frozenset("\"'")
@@ -65,7 +66,7 @@ _SPACE_RE = re.compile(r"\s")
 _NON_SPACE_RE = re.compile(r"\S")
 
 _TAG_HEAD_RE = re.compile(
-    rf"\[(?P<close>/)?(?P<name>{_NAME_PATTERN})(?:(?P<separator>[= ])|\])"
+    rf"\[(?P<close>/)?(?P<name>{TAG_NAME_PATTERN})(?:(?P<separator>[= ])|\])"
 )
 
 
@@ -74,9 +75,9 @@ _LINE_END_RE = re.compile(r"[\r\n]")
 _BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
 
-_CLOSE_RE = re.compile(rf"\[/(?P<name>{_NAME_PATTERN})\]")
+_CLOSE_RE = re.compile(rf"\[/(?P<name>{TAG_NAME_PATTERN})\]")
 
-_BRACKET_IN_ATTR_RE = re.compile(rf"\[/?{_NAME_PATTERN}[= ][^\[\]]*\[")
+_BRACKET_IN_ATTR_RE = re.compile(rf"\[/?{TAG_NAME_PATTERN}[= ][^\[\]]*\[")
 
 
 @dataclass(frozen=True, slots=True)

@@ -118,6 +118,25 @@ class TestTokenizer:
                 id="close-with-named-pair-is-text",
             ),
             pytest.param(
+                "[font_size=24]x[/FONT_SIZE]",
+                [
+                    Token(TokenKind.OPEN, "font_size", "24", 0),
+                    Token(TokenKind.TEXT, "x", None, 14),
+                    Token(TokenKind.CLOSE, "font_size", None, 15),
+                ],
+                id="underscore-in-name",
+            ),
+            pytest.param(
+                "[theme_item_ a=b]",
+                [Token(TokenKind.OPEN, "theme_item_", "a=b", 0, spaced=True)],
+                id="underscore-at-the-end-of-a-name",
+            ),
+            pytest.param(
+                "[_x] [__]",
+                [Token(TokenKind.TEXT, "[_x] [__]", None, 0)],
+                id="underscore-first-is-text",
+            ),
+            pytest.param(
                 "[MP3 / 320]",
                 [Token(TokenKind.TEXT, "[MP3 / 320]", None, 0)],
                 id="space-without-named-pair-is-text",

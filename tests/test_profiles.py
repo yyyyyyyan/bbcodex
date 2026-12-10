@@ -534,6 +534,21 @@ class TestInvalidProfile:
                 r"Layer 'base'.*'roles'",
                 id="roles-in-layer",
             ),
+            pytest.param(
+                {"top": '[tags.font-size]\ntemplate = "{content}"\n'},
+                ValueError,
+                r"^Tag 'font-size' can't be written as \[font-size\]",
+                id="tag-name-the-parser-cant-read",
+            ),
+            pytest.param(
+                {
+                    "base": '[tags."x y"]\nrole = "bold"\n',
+                    "top": 'layers = ["base"]\n',
+                },
+                ValueError,
+                r"^Tag 'x y' can't be written as \[x y\]",
+                id="tag-name-the-parser-cant-read-in-a-layer",
+            ),
         ],
     )
     def test_rejected(
