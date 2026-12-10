@@ -16,9 +16,11 @@ The built-in profiles describe the BBCode that most platforms share, the BBCode 
 | `gazelle` | Gazelle | `common` | `[hide]` spoilers and `[*]` lines without a `[list]`. It decodes HTML entities in the text, ends a `[code]` at the closing tag of the tag around it, and never opens a tag again after a misnest |
 | `unit3d` | UNIT3D | `common` | `[h1]` to `[h6]`, `[small]`, `[youtube]`, `[video]` and `[comparison]` |
 | `steam` | Steam | `common` | The tags of [Steam's formatting help][steam-help]: `[h1]` to `[h3]`, `[strike]`, `[olist]`, `[noparse]`, `[quote=Name;id]`, and `[hr][/hr]` as one rule |
+| `godot` | Godot | none | The tags of [`RichTextLabel`][godot-rtl]: the effects, fonts and colors, `[ul]` and `[ol]` lists, `[table]`, `[lb]` and `[rb]`, and `[char]`. It takes no layer, because `RichTextLabel` shows `[quote]`, `[list]` and the other tags of `common` as text |
 
 [bbcode-org]: https://www.bbcode.org/reference.php
 [steam-help]: https://steamcommunity.com/comment/Recommendation/formattinghelp
+[godot-rtl]: https://docs.godotengine.org/en/stable/tutorials/ui/bbcode_in_richtextlabel.html
 
 The `phpbb` profile reads BBCode as its author typed it, which is what phpBB's edit box shows. phpBB stores a post in another form:
 
@@ -59,6 +61,43 @@ print(converter.convert(xml))
 `validate` and `fix` decode the post first too. The position of each issue that `validate` returns is an offset into the text that `decode_stored()` returns, and `fix` returns BBCode as its author would type it, not in the stored form. To check or fix that result again, use a converter without `stored`. `stored=True` with `html_entities` raises `ValueError`, because the decoding already decodes the entities. The decoding comes from the profile's `stored_form` key, so a profile that layers on `phpbb` reads the stored form too.
 
 The `steam` profile also reads the `[previewyoutube=ID;full][/previewyoutube]` tag of Steam's news announcements, as a link to the video. An announcement writes its images as `[img]{STEAM_CLAN_IMAGE}/...[/img]`, and `{STEAM_CLAN_IMAGE}` stands for the address of Steam's image server, which the post doesn't hold. Replace it with that address before you convert, or the images point nowhere.
+
+The `godot` profile reads the BBCode that Godot's `RichTextLabel` shows. Markdown has no fonts, colors, alignment or text effects, so `[color]`, `[font_size]`, `[wave]` and the other tags of that kind keep only their content. `[p]`, `[center]`, `[left]`, `[right]`, `[fill]`, `[indent]` and `[table]` start a paragraph, as they do in `RichTextLabel`. `[bgcolor]` is a highlight. `[br]` is a line break, and `[lb]` and `[rb]` write `[` and `]`, escaped so that they never form a link. `[char=2665]` writes the numeric character reference `&#x2665;`, which Markdown shows as the character, through the [`codepoint` filter](#template-mode). The joiners and the soft hyphen, `[zwj]`, `[zwnj]`, `[wj]` and `[shy]`, are written the same way. The direction controls, such as `[lrm]`, `[rlo]` and `[lri]`, are dropped, and so is a `[char]` that names one, such as `[char=202E]`: they are invisible, and text that hides them can look different from what it holds. Dropping them loses no visible text. A `[char]` whose value is not a hexadecimal code point writes the value as text. The tags of Godot's class reference, such as `[kbd]`, `[codeblock]` and `[method]`, are text in `godot`, because `RichTextLabel` doesn't read them.
+
+```python
+from bbcodex import BBCode
+
+source = """[center][font_size=24][wave]Patch notes[/wave][/font_size][/center]
+Press [lb]E[rb] to [bgcolor=yellow]interact[/bgcolor] [char=2665]
+[ul]
+Faster loading
+New [b]maps[/b]
+[/ul]"""
+print(BBCode(profile="godot").convert(source))
+```
+
+```markdown
+Patch notes
+
+Press \[E\] to <mark>interact</mark> &#x2665;
+
+- Faster loading
+- New **maps**
+```
+
+Some of `RichTextLabel`'s BBCode has no form in Markdown that bbcodex can write:
+
+| Tag | What `RichTextLabel` shows | What bbcodex writes |
+|---|---|---|
+| `[ul]`, `[ol]` | A list with one item for each line | A list with one item for each line, which starts a paragraph of its own. A `[br]` in an item starts a new item, and an empty list writes nothing |
+| `[ol]` that holds `[ul]` | A list nested in an item | The inner list's items, each with both markers, inner first, as in `- 1. Nested item`, after a blank line. Markdown shows them as items of a list of their own |
+| Text right after `[/ul]`, on its line | A new line after the list | The text joined to the last item, as in `- LastText`. Start the text on a line of its own |
+| `[code]` with a line break, in a list | Lines of code, each an item of the list | A code block, with no list around it |
+| `[ol type=a]`, `[ol type=I]` | Items numbered with letters or Roman numerals | Items numbered 1, 2, 3, because Markdown numbers with digits only |
+| `[table=N]` with `[cell]` | A table with a new row after every N cells | Each cell on a line of its own, with no table |
+| `[code]` | The text of the tags inside it, in a monospaced font | The tags inside it as written, `[lb]` and `[rb]` included, so that a code block keeps its lines |
+| `[url={"a": 1}]` | A link whose value goes to the program, not to a browser | A link to that value |
+| `[img]res://icon.svg[/img]` | An image from the game's files | An image with the `res://` path as written, which a Markdown viewer can't load |
 
 Name a profile when you create the converter:
 
@@ -382,6 +421,7 @@ A `{text}` or `{attr}` value is escaped for Markdown, so `[quote=[x](http://evil
 | `query` | one component of a query string, such as a name to search for | Percent-encodes every character but letters, digits, `-`, `.`, `_` and `~`, as UTF-8, so a `&`, `#` or `+` stays in the value. The value is not a link target by itself: write the fixed start of the URL in the template |
 | `html` | HTML text, such as the text of `<summary>`, and a quoted text attribute, such as `title` | Escapes `&`, `<`, `>`, `"` and `'`. It doesn't make a value safe in an event-handler attribute or in CSS |
 | `raw` | a value that must stay as written | Inserts the value unchanged |
+| `codepoint` | a hexadecimal code point, such as `2665`, that names a character | Writes the numeric character reference `&#x2665;`, which Markdown shows as the character. A value that names a control of the text's direction, such as `202E`, writes nothing. Any other value, such as `zz`, `0` or `110000`, is written as text |
 
 `{content}` takes no filter, because it is Markdown already. An unknown filter raises `ValueError`, and so does a filter on a fence line, where the value becomes the info string. No check reads the scheme of an `html` value, so write a URL in an HTML attribute with `url`, as in `<a href="{attr|url}">`, or use a Markdown link.
 

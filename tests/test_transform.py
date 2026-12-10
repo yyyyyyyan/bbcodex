@@ -31,8 +31,8 @@ from bbcodex.transform import (
 )
 from tests.conftest import (
     ALL_PRESETS,
-    ALL_PROFILES,
     assert_scales_linearly,
+    COMMON_PROFILES,
     golden_cases,
     read_fixture,
     SITE_PROFILE,
@@ -3351,8 +3351,8 @@ class TestPlaceholderFilters:
         [
             pytest.param(
                 lambda: TagDef(template="[{content}]({attr|link})"),
-                r"unknown filter 'link'; valid filters are 'html', 'image', "
-                r"'query', 'raw', 'url'",
+                r"unknown filter 'link'; valid filters are 'codepoint', 'html', "
+                r"'image', 'query', 'raw', 'url'",
                 id="unknown-filter",
             ),
             pytest.param(
@@ -4429,7 +4429,7 @@ class TestVariantKey:
         )
         assert bb.convert("[x]y[/x]") == "wide y"
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_quoted_list_attribute_numbers_the_list(self, profile: str) -> None:
         """Number a ``[list="1"]``, as the built-in ``list`` role does ``[list=1]``."""
         bb = BBCode(profile=profile)

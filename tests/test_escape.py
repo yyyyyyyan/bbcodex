@@ -20,6 +20,7 @@ from bbcodex.escape import (
     decode_html_entities,
     decode_url_entities,
     encode,
+    encode_code_point,
     encode_query,
     encode_regex_url,
     encode_url,
@@ -560,6 +561,7 @@ class TestEncode:
             ("url", "%3Cb%3E%20%22x%22%20[y]"),
             ("image", "%3Cb%3E%20%22x%22%20[y]"),
             ("query", "%3Cb%3E%20%22x%22%20%5By%5D"),
+            ("codepoint", '&lt;b> "x" \\[y\\]'),
             (None, '&lt;b> "x" \\[y\\]'),
         ],
     )
@@ -584,6 +586,33 @@ class TestEncode:
 
 
 _MD = MarkdownIt("commonmark")
+
+
+class TestEncodeCodePoint:
+    """Test the ``codepoint`` filter, which writes the character of a hex code point."""
+
+    @pytest.mark.parametrize(
+        ("value", "expected", "shown"),
+        [
+            pytest.param("2665", "&#x2665;", "\u2665", id="heart"),
+            pytest.param("02665", "&#x2665;", "\u2665", id="leading-zero"),
+            pytest.param("1f600", "&#x1F600;", "\U0001f600", id="astral"),
+            pytest.param("200D", "&#x200D;", "\u200d", id="joiner-kept"),
+            pytest.param("202E", "", "", id="override-dropped"),
+            pytest.param("200e", "", "", id="mark-dropped"),
+            pytest.param("2066", "", "", id="isolate-dropped"),
+            pytest.param("zz", "zz", "zz", id="not-hex"),
+            pytest.param("0", "0", "0", id="null"),
+            pytest.param("D800", "D800", "D800", id="surrogate"),
+            pytest.param("110000", "110000", "110000", id="past-the-last"),
+            pytest.param("0002665", "0002665", "0002665", id="seven-digits"),
+            pytest.param("41;<b>", "41;&lt;b>", "41;<b>", id="markup"),
+        ],
+    )
+    def test_value(self, value: str, expected: str, shown: str) -> None:
+        """Write a reference, nothing for a direction control, or the value as text."""
+        encoded = encode_code_point(value, line_start=False)
+        assert (encoded, _shown_author(f"a{encoded}b")) == (expected, f"a{shown}b")
 
 
 def _shown_author(markdown: str) -> str:
