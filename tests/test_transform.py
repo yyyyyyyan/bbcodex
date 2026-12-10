@@ -453,6 +453,9 @@ class TestCodeSpanWithFixedText:
             ),
             pytest.param("`` `{content}` ``", "*a*", "`` `*a*` ``", id="nested-span"),
             pytest.param(
+                "`x\r\r{content}`", "*a*", "`x\r\r\\*a\\*`", id="carriage-returns"
+            ),
+            pytest.param(
                 "`a` {content} `b`", "x`y", "`a` x\\`y `b`", id="between-spans"
             ),
             pytest.param(

@@ -153,12 +153,13 @@ MIN_FENCE_LENGTH = 3
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
 _ONE_CODE_SPAN_RE = re.compile(
-    r"(`+)(?P<before>[^`{}\n]*)\{content\}(?P<after>[^`{}\n]*)\1"
+    r"(`+)(?P<before>[^`{}\r\n]*)\{content\}(?P<after>[^`{}\r\n]*)\1"
 )
 """A whole template that is one code span, with fixed text beside ``{content}``.
 
-The fixed text holds no backtick, brace or line break, so the first and last
-backtick runs pair, and nothing before the span can escape it.
+The fixed text holds no backtick, brace, line feed or carriage return, so
+the first and last backtick runs pair, and nothing before the span can
+escape it.
 """
 _MATH_BLOCK_RE = re.compile(r"\$\$\n?\{content\}\n?\$\$")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
