@@ -70,6 +70,13 @@ _NAME_TAGS = (
 _NAME_OPENERS = ("[b]", "[url]", "[code]", "[Node]", "[N", "[class]")
 """The openers of the sweep of a tag written as its text alone in brackets."""
 _FILLERS = ("x", "\n", " ")
+_RAW_IN_DELIMITED_OPENERS = ("==", "[code]", "[pre]", "[plain]", "[tex]", "[[")
+"""Gazelle's raw tags and delimited tags, for the sweep with a stray closing tag."""
+_STRAY_FILLERS = ("Q", "[/b]")
+"""Fillers with a closing tag of no open tag, which ends no raw tag in Gazelle.
+
+``Q`` is in no tag name, so the text of a document holds each ``Q`` once.
+"""
 _SHORT_PIECES = 3
 _LONG_PIECES = 4
 _ORPHAN = "Orphan closing tag"
@@ -92,7 +99,11 @@ def _closer(opener: str) -> str:
     return f"[/{name}]"
 
 
-def _documents(max_pieces: int, openers: tuple[str, ...] = _OPENERS) -> tuple[str, ...]:
+def _documents(
+    max_pieces: int,
+    openers: tuple[str, ...] = _OPENERS,
+    fillers: tuple[str, ...] = _FILLERS,
+) -> tuple[str, ...]:
     """Yield every document of up to ``max_pieces`` pieces, in a fixed order.
 
     A piece is an opening tag, a closing tag of a tag that is open at that
@@ -103,6 +114,7 @@ def _documents(max_pieces: int, openers: tuple[str, ...] = _OPENERS) -> tuple[st
 
     :param max_pieces: The most pieces in a document.
     :param openers: The opening tags and strings to build from.
+    :param fillers: The pieces that open and close nothing.
     :returns: The documents, shortest first.
     """
     level: list[tuple[str, tuple[str, ...]]] = [("", ())]
@@ -110,7 +122,7 @@ def _documents(max_pieces: int, openers: tuple[str, ...] = _OPENERS) -> tuple[st
     for _ in range(max_pieces):
         following: list[tuple[str, tuple[str, ...]]] = []
         for text, stack in level:
-            following.extend((text + piece, stack) for piece in _FILLERS)
+            following.extend((text + piece, stack) for piece in fillers)
             following.extend((text + opener, (*stack, opener)) for opener in openers)
             for opener in dict.fromkeys(stack):
                 index = stack.index(opener)
@@ -148,6 +160,7 @@ def _broken(
     pieces: int,
     openers: tuple[str, ...] = _OPENERS,
     extra_tags: tuple[tuple[str, TagDef], ...] = (),
+    fillers: tuple[str, ...] = _FILLERS,
 ) -> dict[str, tuple[str, ...]]:
     """Find the documents that break each rule, once for all the tests.
 
@@ -156,11 +169,12 @@ def _broken(
     :param pieces: The most pieces in a document.
     :param openers: The opening tags and strings to build from.
     :param extra_tags: Tags to add to the profile, as name and definition.
+    :param fillers: The pieces that open and close nothing.
     :returns: For each rule, up to five of the shortest documents that break it.
     """
     bb = BBCode(profile=profile, unknown_tags=unknown_tags, extra_tags=dict(extra_tags))
     broken: dict[str, list[str]] = {rule: [] for rule in _RULES}
-    for text in _documents(pieces, openers):
+    for text in _documents(pieces, openers, fillers):
         fixed = bb.fix(text)
         for rule, holds in _RULES.items():
             if len(broken[rule]) < 5 and not holds(bb, text, fixed):
@@ -196,6 +210,32 @@ class TestFixAgreesWithConvert:
         """Hold one rule for Gazelle's headings and wiki links, in up to four pieces."""
         broken = _broken("gazelle", "passthrough", _LONG_PIECES, _DELIMITED_OPENERS)
         assert broken[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_every_longer_raw_in_delimited_document(self, rule: str) -> None:
+        """Hold one rule for a raw tag in a heading or wiki link, with a stray close."""
+        broken = _broken(
+            "gazelle",
+            "passthrough",
+            _LONG_PIECES,
+            _RAW_IN_DELIMITED_OPENERS,
+            fillers=_STRAY_FILLERS,
+        )
+        assert broken[rule] == ()
+
+    def test_every_longer_raw_in_delimited_document_shows_its_text_once(self) -> None:
+        """Render each ``Q`` once, with one more ``Q`` after each document."""
+        bb = BBCode(profile="gazelle")
+        texts = [
+            document + "Q"
+            for document in _documents(
+                _LONG_PIECES, _RAW_IN_DELIMITED_OPENERS, _STRAY_FILLERS
+            )
+        ]
+        twice = [
+            text for text in texts if bb.convert(text).count("Q") > text.count("Q")
+        ]
+        assert twice[:5] == []
 
     @pytest.mark.parametrize("rule", _RULES)
     @pytest.mark.parametrize("profile", sorted(_TEXT_PATTERN_OPENERS))
