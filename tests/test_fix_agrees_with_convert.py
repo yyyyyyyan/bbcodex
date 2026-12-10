@@ -37,8 +37,13 @@ _DELIMITED_OPENERS = ("[b]", "[u]", "[code]", "==", "===", "[[")
 _TEXT_PATTERN_OPENERS = {
     "vbulletin": ("[b]", "[url]", "[mention=1]"),
     "xenforo": ("[b]", "[url]", "[media=youtube]"),
+    "godot_classref": ("[b]", "[code]", "[method a.b]", "[Node]", "[kbd]"),
 }
-"""The openers of the longer sweep of the tags that read their text."""
+"""The openers of the longer sweep of the tags that read their text.
+
+``godot_classref`` reads its references from a value after a space and from
+a name alone in brackets.
+"""
 _AFTER_SPACE_TAGS = (
     (
         "method",

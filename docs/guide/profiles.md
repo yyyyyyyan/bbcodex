@@ -17,10 +17,12 @@ The built-in profiles describe the BBCode that most platforms share, the BBCode 
 | `unit3d` | UNIT3D | `common` | `[h1]` to `[h6]`, `[small]`, `[youtube]`, `[video]` and `[comparison]` |
 | `steam` | Steam | `common` | The tags of [Steam's formatting help][steam-help]: `[h1]` to `[h3]`, `[strike]`, `[olist]`, `[noparse]`, `[quote=Name;id]`, and `[hr][/hr]` as one rule |
 | `godot` | Godot | none | The tags of [`RichTextLabel`][godot-rtl]: the effects, fonts and colors, `[ul]` and `[ol]` lists, `[table]`, `[lb]` and `[rb]`, and `[char]`. It takes no layer, because `RichTextLabel` shows `[quote]`, `[list]` and the other tags of `common` as text |
+| `godot_classref` | Godot | `godot` | The tags of Godot's [class reference][godot-classref]: links to classes and members, such as `[Sprite2D]` and `[method Node3D.hide]`, `[param]`, `[kbd]`, and `[codeblock]` and `[codeblocks]` |
 
 [bbcode-org]: https://www.bbcode.org/reference.php
 [steam-help]: https://steamcommunity.com/comment/Recommendation/formattinghelp
 [godot-rtl]: https://docs.godotengine.org/en/stable/tutorials/ui/bbcode_in_richtextlabel.html
+[godot-classref]: https://docs.godotengine.org/en/latest/engine_details/class_reference/index.html
 
 The `phpbb` profile reads BBCode as its author typed it, which is what phpBB's edit box shows. phpBB stores a post in another form:
 
@@ -62,7 +64,7 @@ print(converter.convert(xml))
 
 The `steam` profile also reads the `[previewyoutube=ID;full][/previewyoutube]` tag of Steam's news announcements, as a link to the video. An announcement writes its images as `[img]{STEAM_CLAN_IMAGE}/...[/img]`, and `{STEAM_CLAN_IMAGE}` stands for the address of Steam's image server, which the post doesn't hold. Replace it with that address before you convert, or the images point nowhere.
 
-The `godot` profile reads the BBCode that Godot's `RichTextLabel` shows. Markdown has no fonts, colors, alignment or text effects, so `[color]`, `[font_size]`, `[wave]` and the other tags of that kind keep only their content. `[p]`, `[center]`, `[left]`, `[right]`, `[fill]`, `[indent]` and `[table]` start a paragraph, as they do in `RichTextLabel`. `[bgcolor]` is a highlight. `[br]` is a line break, and `[lb]` and `[rb]` write `[` and `]`, escaped so that they never form a link. `[char=2665]` writes the numeric character reference `&#x2665;`, which Markdown shows as the character, through the [`codepoint` filter](#template-mode). The joiners and the soft hyphen, `[zwj]`, `[zwnj]`, `[wj]` and `[shy]`, are written the same way. The direction controls, such as `[lrm]`, `[rlo]` and `[lri]`, are dropped, and so is a `[char]` that names one, such as `[char=202E]`: they are invisible, and text that hides them can look different from what it holds. Dropping them loses no visible text. A `[char]` whose value is not a hexadecimal code point writes the value as text. The tags of Godot's class reference, such as `[kbd]`, `[codeblock]` and `[method]`, are text in `godot`, because `RichTextLabel` doesn't read them.
+The `godot` profile reads the BBCode that Godot's `RichTextLabel` shows. Markdown has no fonts, colors, alignment or text effects, so `[color]`, `[font_size]`, `[wave]` and the other tags of that kind keep only their content. `[p]`, `[center]`, `[left]`, `[right]`, `[fill]`, `[indent]` and `[table]` start a paragraph, as they do in `RichTextLabel`. `[bgcolor]` is a highlight. `[br]` is a line break, and `[lb]` and `[rb]` write `[` and `]`, escaped so that they never form a link. `[char=2665]` writes the numeric character reference `&#x2665;`, which Markdown shows as the character, through the [`codepoint` filter](#template-mode). The joiners and the soft hyphen, `[zwj]`, `[zwnj]`, `[wj]` and `[shy]`, are written the same way. The direction controls, such as `[lrm]`, `[rlo]` and `[lri]`, are dropped, and so is a `[char]` that names one, such as `[char=202E]`: they are invisible, and text that hides them can look different from what it holds. Dropping them loses no visible text. A `[char]` whose value is not a hexadecimal code point writes the value as text. The tags of Godot's class reference, such as `[kbd]`, `[codeblock]` and `[method]`, are text in `godot`, because `RichTextLabel` doesn't read them. The `godot_classref` profile reads them.
 
 ```python
 from bbcodex import BBCode
@@ -95,6 +97,33 @@ Some of `RichTextLabel`'s BBCode has no form in Markdown that bbcodex can write:
 | `[code]` | The text of the tags inside it, in a monospaced font | The tags inside it as written, `[lb]` and `[rb]` included, so that a code block keeps its lines |
 | `[url={"a": 1}]` | A link whose value goes to the program, not to a browser | A link to that value |
 | `[img]res://icon.svg[/img]` | An image from the game's files | An image with the `res://` path as written, which a Markdown viewer can't load |
+
+The `godot_classref` profile reads the BBCode of Godot's class reference: the text of a `<description>` or `<brief_description>` in Godot's class XML, as an XML parser returns it. It takes every tag of `godot`. A link to a class, such as `[Sprite2D]` or `[@GlobalScope]`, and a link to a member, such as `[method Node3D.hide]`, `[member Node2D.scale]` or `[signal Node.renamed]`, writes its name as code, with `()` after a method or a constructor. `[param size]` writes `size` as code. `[code]`, `[kbd]` and `[codeblock]` show their content as written, as the class reference reads them, and a code block with no language is GDScript.
+
+```python
+from bbcodex import BBCode
+
+source = """Moves the [Sprite2D] by [param offset], as [method Node2D.translate] does.
+[b]Note:[/b] [Color] is a class, and [color=red]red[/color] is a color.
+Press [kbd]Ctrl + C[/kbd]."""
+print(BBCode(profile="godot_classref").convert(source))
+```
+
+```markdown
+Moves the `Sprite2D` by `offset`, as `Node2D.translate()` does.\
+**Note:** `Color` is a class, and red is a color.\
+Press <kbd>Ctrl + C</kbd>.
+```
+
+A link has no address, because the address of a class depends on the version of Godot, and the classes of a GDExtension are not on Godot's site. To link the names, give the tags a template with a link in a profile of your own that layers on `godot_classref`. A class name is a word in brackets that starts with a capital letter, as Godot's own tags are lowercase, or one of the three classes with a lowercase name, `[int]`, `[float]` and `[bool]`. So `[Note]` is a link to a class named `Note`. Godot's class XML links to its manual as `[url=$DOCS_URL/tutorials/...]`, and Godot's doc tool puts the manual's address in place of `$DOCS_URL`. bbcodex writes the link as it is, so replace `$DOCS_URL` with the address of the manual for your Godot version, such as `https://docs.godotengine.org/en/stable`, before you convert. `[kbd]` is a key to press, which the `reddit` preset writes as code, as it shows no HTML. A reference with no name, such as `[signal]` alone, is an unclosed tag, as any tag that opens and isn't closed: it takes the text after it as its name, and `validate()` reports it. Godot's class XML always names the reference. Some of the class reference has no form in Markdown that bbcodex can write:
+
+| What the class XML holds | What Godot shows | What bbcodex writes |
+|---|---|---|
+| A line break | A new paragraph | A line break, as for any text. Join the lines with a blank line before you convert, to get paragraphs |
+| The tabs that indent each line | Nothing | Up to three spaces, which Markdown doesn't show |
+| The indentation of a `[codeblock]` | A code block without it | A code block with it, and a last line that holds the tabs before `[/codeblock]`. Remove the indentation before you convert |
+| `[operator Array.operator []]` | A link to the operator | Text, because the name holds brackets |
+| `[codeblock=python]`, a language with no `lang=` | Godot reads only `lang=` | A code block with no language, as only `lang=` is read |
 
 Name a profile when you create the converter:
 

@@ -9,7 +9,8 @@ from typer.testing import CliRunner
 
 from bbcodex import BBCode
 from bbcodex.cli import app
-from bbcodex.transform import TagDef
+from bbcodex.profiles import load_profile
+from bbcodex.transform import name_text_tag, TagDef
 from tests.conftest import (
     ALL_PRESETS,
     ALL_PROFILES,
@@ -418,6 +419,19 @@ def _raw_tag_pairs() -> list[tuple[str, str]]:
     ]
 
 
+_TAG_NAMES_IN_CAPITALS = [
+    profile
+    for profile in ALL_PROFILES
+    if (found := name_text_tag(load_profile(profile, []).tags)) is None
+    or found[1].fullmatch("CODE") is None
+]
+"""The built-in profiles that read ``[CODE]`` as the ``code`` tag.
+
+A profile whose ``name_as_text`` pattern matches ``CODE``, as
+``godot_classref``'s does, reads ``[CODE]`` as that tag instead, as Godot
+reads ``[CODE]`` as a class.
+"""
+
 _UNCLOSED_RAW_MARKDOWN = {
     "code": "```\n[b]x\n```",
     "php": "```php\n[b]x\n```",
@@ -428,6 +442,10 @@ _UNCLOSED_RAW_MARKDOWN = {
     "attachment": r"[Attachment: \[b\]x]",
     "noparse": r"\[b\]x",
     "attach": r"[Attachment: \[b\]x]",
+    "kbd": r"<kbd>\[b\]x</kbd>",
+    "codeblock": "```gdscript\n[b]x\n```",
+    "gdscript": "```gdscript\n[b]x\n```",
+    "csharp": "```csharp\n[b]x\n```",
 }
 """Markdown of ``[<tag>][b]x`` for each raw tag, the same in every profile."""
 
@@ -493,7 +511,7 @@ class TestUnclosedRawTag:
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", _TAG_NAMES_IN_CAPITALS)
     def test_closing_tag_in_a_different_case_still_closes_it(
         self, profile: str
     ) -> None:
@@ -501,6 +519,15 @@ class TestUnclosedRawTag:
         bb = BBCode(profile=profile)
         assert bb.convert("[CODE][b]x[/Code]") == "```\n[b]x\n```"
         assert bb.validate("[CODE][b]x[/Code]") == []
+
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_closing_tag_in_capitals_closes_a_lowercase_one(self, profile: str) -> None:
+        """Treat ``[code]...[/CODE]`` as a closed raw tag in every profile."""
+        bb = BBCode(profile=profile)
+        assert (bb.convert("[code][b]x[/CODE]"), bb.validate("[code][b]x[/CODE]")) == (
+            "```\n[b]x\n```",
+            [],
+        )
 
     @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_the_closing_tag_of_an_enclosing_tag_ends_it(self, profile: str) -> None:

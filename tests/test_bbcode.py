@@ -3101,6 +3101,20 @@ class TestRegexPrePassSpeed:
                 "gazelle", lambda n: "[[" * n, 1_250, 10_000, id="wiki-link-brackets"
             ),
             pytest.param(
+                "godot_classref",
+                lambda n: "[method]" * n + "x`y" + "[/method]" * n,
+                1_250,
+                10_000,
+                id="nested-code-span-templates",
+            ),
+            pytest.param(
+                "godot_classref",
+                lambda n: "[Color][method a.b][operator a *]" * n,
+                1_250,
+                10_000,
+                id="class-and-member-references",
+            ),
+            pytest.param(
                 "common",
                 lambda n: "[list][*][code]x[/code]" * n,
                 1_250,

@@ -1,0 +1,107 @@
+# Godot's class reference: the BBCode in the descriptions of Godot's class
+# XML, as the class reference primer in Godot's documentation lists it. It
+# takes every tag of godot, which reads RichTextLabel's BBCode.
+
+description = "Godot's class reference"
+layers = ["godot"]
+
+# The class reference reads no tag inside [code], [kbd] and [codeblock]. A
+# code example that Godot's doc checker skips is marked [code skip-lint].
+[tags.code]
+role = "code"
+raw = true
+attr_words = ["skip-lint"]
+
+[tags.kbd]
+role = "kbd"
+raw = true
+
+# A [codeblock] without a language holds GDScript.
+[tags.codeblock]
+template_no_attr = "```gdscript\n{content}\n```"
+template_with_attr = "```{attr.lang}\n{content}\n```"
+raw = true
+attr_words = ["skip-lint"]
+
+[tags.codeblocks]
+template = "{content}"
+
+[tags.gdscript]
+template = "```gdscript\n{content}\n```"
+raw = true
+attr_words = ["skip-lint"]
+
+[tags.csharp]
+template = "```csharp\n{content}\n```"
+raw = true
+attr_words = ["skip-lint"]
+
+# A link to a class, written as its name alone, such as [Sprite2D]. Godot's
+# own tags are lowercase, and so are only three classes: int, float and bool.
+[tags.class]
+template = "`{content}`"
+name_as_text = '(?-i:@?[A-Z][A-Za-z0-9_]*+|int|float|bool)'
+
+# A link to a member, written as [method Node3D.hide], or [method hide] for
+# a member of the same class.
+[tags.method]
+template = "`{content}()`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.constructor]
+template = "`{content}()`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.member]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.signal]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.constant]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.enum]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.annotation]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.theme_item]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.param]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+# An operator's name holds a space and a symbol, as in
+# [operator Color.operator *].
+[tags.operator]
+template = "`{content}`"
+skip_blank = true
+attr_as_text = '[\w@.]++ [^\s\[\]`]++'
+attr_after_space = true
