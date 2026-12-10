@@ -100,9 +100,6 @@ _STRUCTURE = (
 )
 _FIRST_STRUCTURE_RE = re.compile(_STRUCTURE)
 _NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
-_BLOCK_TEMPLATE_RE = re.compile(
-    r"(?:[`~]{3,}|[-*_]{3,}$|#{1,6}[ ]|</?(?:table|details)\b)", re.IGNORECASE
-)
 _HEADING_MARKER_RE = re.compile(r"#{1,6} ")
 """A heading's marker, which a distributed tag such as bold keeps outside it."""
 _BLOCK_ONLY_RE = re.compile(
@@ -149,6 +146,19 @@ TAB_WIDTH = 4
 """Columns from one tab stop to the next, as CommonMark counts them."""
 MIN_FENCE_LENGTH = 3
 """Shortest run of backticks or tildes that makes a Markdown code fence."""
+BACKTICK_FENCE_PATTERN = rf"`{{{MIN_FENCE_LENGTH},}}+(?![^\n]*`)"
+"""Regex for the backticks that open a code fence, with none after them on the line.
+
+A backtick fence's info string holds no backtick, so a run with another
+backtick after it opens a code span. ``opens_code_span`` says the same of a
+run that a regex has already matched.
+"""
+_BLOCK_TEMPLATE_RE = re.compile(
+    rf"(?:{BACKTICK_FENCE_PATTERN}|~{{{MIN_FENCE_LENGTH},}}|[-*_]{{3,}}$|#{{1,6}}[ ]"
+    r"|</?(?:table|details)\b)",
+    re.IGNORECASE,
+)
+"""A template that starts a block: a fence, a rule, a heading, a table or details."""
 
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
@@ -163,7 +173,8 @@ LIST_MARKER_PATTERN = rf"[ ]*{_LIST_MARKER}"
 _LIST_ITEM_START_RE = re.compile(rf"({LIST_MARKER_PATTERN})")
 _FENCE_RUN_RE = re.compile(rf"`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}}")
 _BLOCK_LINE = (
-    rf"(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{_FENCE_RUN_RE.pattern}|</?(?:ol|ul|li)\b))"
+    rf"(?:{LIST_MARKER_PATTERN}|[ ]*(?:>|{BACKTICK_FENCE_PATTERN}"
+    rf"|~{{{MIN_FENCE_LENGTH},}}|</?(?:ol|ul|li)\b))"
 )
 _BLOCK_LINE_START_RE = re.compile(_BLOCK_LINE)
 _BLOCK_LINE_AFTER_BREAK_RE = re.compile(f"\n{_BLOCK_LINE}")
@@ -426,6 +437,19 @@ class TagDef:
         _check_line_items(self, regex)
         _check_attr_words(self, regex)
         _check_text_pattern(self, regex)
+
+
+def opens_code_span(fence: str, rest: str) -> bool:
+    """Tell whether a fence run with ``rest`` after it on its line opens a code span.
+
+    It does when it is backticks and ``rest`` holds one, as
+    ``BACKTICK_FENCE_PATTERN`` says.
+
+    :param fence: The run of backticks or tildes that starts the line.
+    :param rest: The rest of the line after it.
+    :returns: Whether the line opens a code span, not a code fence.
+    """
+    return fence[0] == "`" and "`" in rest
 
 
 def quoted_names(names: Iterable[str]) -> str:
@@ -3268,7 +3292,7 @@ def _fenced_blocks(lines: list[str]) -> Iterator[tuple[int, int]]:
     index = 0
     while index < len(lines):
         opener = _TEMPLATE_FENCE_RE.match(_unmark_spaces(lines[index]))
-        if opener is None or (opener["fence"][0] == "`" and "`" in opener["rest"]):
+        if opener is None or opens_code_span(opener["fence"], opener["rest"]):
             index += 1
             continue
         first = index
@@ -3623,7 +3647,7 @@ def _lengthen_fences(template: str, content: str, attr: str | None) -> str:
     def lengthen(m: re.Match[str]) -> str:
         fence = m.group("fence")
         rest = m.group("rest")
-        if "{content}" in rest or (fence[0] == "`" and "`" in rest):
+        if "{content}" in rest or opens_code_span(fence, rest):
             return m.group()
         if not longest[fence[0]]:
             return m.group()
@@ -4108,7 +4132,7 @@ def _template_lines(template: str) -> list[_TemplateLine]:
         m = _TEMPLATE_FENCE_RE.match(text)
         fence = str(m.group("fence")) if m else ""
         rest = str(m.group("rest")) if m else ""
-        if opener is None and m and (fence[0] == "~" or "`" not in rest):
+        if opener is None and m and not opens_code_span(fence, rest):
             opener = (fence[0], len(fence))
             lines.append(_TemplateLine(text, fence[0], in_code=False))
         elif opener is not None and m and _closes(opener, fence, rest):

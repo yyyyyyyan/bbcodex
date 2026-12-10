@@ -8,7 +8,13 @@ from dataclasses import dataclass
 
 from bbcodex.escape import encode_url, HTML_BLOCK_RE
 from bbcodex.parser import MAX_NESTING_DEPTH
-from bbcodex.transform import LIST_MARKER_PATTERN, MIN_FENCE_LENGTH, TAB_WIDTH
+from bbcodex.transform import (
+    BACKTICK_FENCE_PATTERN,
+    LIST_MARKER_PATTERN,
+    MIN_FENCE_LENGTH,
+    opens_code_span,
+    TAB_WIDTH,
+)
 
 _FENCED_RE = re.compile(rf"^(`{{{MIN_FENCE_LENGTH},}}|~{{{MIN_FENCE_LENGTH},}})")
 _FENCE_OPENER_RE = re.compile(
@@ -27,7 +33,7 @@ _CALLOUT_RE = re.compile(r"\[![A-Za-z]+\]")
 _PAREN_OR_BACKSLASH_RE = re.compile(r"[\\()]")
 _TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 _BLOCK_LINE_RE = re.compile(
-    r"#{1,6}(?:[ \t]|$)|>|\$\$|```|~~~|\[![A-Za-z]+\]"
+    rf"#{{1,6}}(?:[ \t]|$)|>|\$\$|{BACKTICK_FENCE_PATTERN}|~~~|\[![A-Za-z]+\]"
     r"|(?:[-*_][ \t]*){3,}$|=+[ \t]*$"
 )
 """Content that is no line of a paragraph: a heading, quote, math, fence,
@@ -299,7 +305,7 @@ def _is_code_span(opener: re.Match[str], line: str) -> bool:
     CommonMark does not let the info string of a backtick fence hold a
     backtick, so such a line starts an inline code span.
     """
-    return bool(opener.group("fence")[0] == "`" and "`" in line[opener.end() :])
+    return opens_code_span(opener.group("fence"), line[opener.end() :])
 
 
 def _columns(text: str, column: int = 0) -> int:
