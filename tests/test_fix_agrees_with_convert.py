@@ -50,6 +50,12 @@ _AFTER_SPACE_TAGS = (
 """A Godot-style tag whose text follows a space, for ``extra_tags``."""
 _AFTER_SPACE_OPENERS = ("[b]", "[url]", "[method a.b]", "[method a b]", "[method=c]")
 """The openers of the sweep of a tag whose text follows a space."""
+_NAME_TAGS = (
+    ("class", TagDef(template="`{content}`", name_as_text=r"(?-i:[A-Z]\w*+)")),
+)
+"""A Godot-style class name alone in brackets, for ``extra_tags``."""
+_NAME_OPENERS = ("[b]", "[url]", "[code]", "[Node]", "[N", "[class]")
+"""The openers of the sweep of a tag written as its text alone in brackets."""
 _FILLERS = ("x", "\n", " ")
 _SHORT_PIECES = 3
 _LONG_PIECES = 4
@@ -195,6 +201,14 @@ class TestFixAgreesWithConvert:
             _LONG_PIECES,
             _AFTER_SPACE_OPENERS,
             _AFTER_SPACE_TAGS,
+        )
+        assert broken[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_every_longer_name_as_text_document(self, rule: str) -> None:
+        """Hold one rule for a class name alone in brackets, in four pieces."""
+        broken = _broken(
+            "common", "passthrough", _LONG_PIECES, _NAME_OPENERS, _NAME_TAGS
         )
         assert broken[rule] == ()
 

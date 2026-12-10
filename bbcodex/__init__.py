@@ -48,6 +48,7 @@ from bbcodex.transform import (
     delimited_tags,
     item_rules,
     mask_regex_tags,
+    name_text_tag,
     pick_variant,
     regex_role_replacement,
     restore_regex_tags,
@@ -190,6 +191,7 @@ class _ResolvedConfig:
                 regex_names=frozenset(
                     name for name, tag in defs if tag.pattern is not None
                 ),
+                name_text=name_text_tag(tags),
             ),
             known_tags=(
                 {name for name, tag in defs if tag.pattern is None}
@@ -252,6 +254,29 @@ def _output_limit(ratio: float, input_size: int) -> int:
     return max(MIN_OUTPUT_LIMIT, math.ceil(allowed))
 
 
+def _check_role_holds_text(name: str, tag_def: TagDef, preset: str) -> None:
+    """Reject a tag that holds text when the preset makes its role self-closing.
+
+    :param name: The tag's name.
+    :param tag_def: The tag's definition, which names a self-closing role.
+    :param preset: How the error message names the preset.
+    :raises ValueError: If the tag sets ``attr_as_text``, ``name_as_text``,
+        or ``open`` and ``close``.
+    """
+    for field_name, value, why in (
+        ("attr_as_text", tag_def.attr_as_text, "it has no text to show"),
+        ("name_as_text", tag_def.name_as_text, "it has no text to show"),
+        ("open and close", tag_def.open, "it holds nothing between them"),
+    ):
+        if value is not None:
+            msg = (
+                f"Tag '{name}' sets {field_name}, but role '{tag_def.role}' is "
+                f"self-closing in {preset}, so {why}; remove {field_name} or use "
+                "another role"
+            )
+            raise ValueError(msg)
+
+
 def _bind_roles(
     tags: dict[str, TagDef], roles: dict[str, TagDef], preset: str
 ) -> dict[str, TagDef]:
@@ -259,8 +284,8 @@ def _bind_roles(
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
     ``line_item``, ``reopen``, ``attr_pattern``, ``attr_as_text``,
-    ``attr_after_space``, ``open`` and ``close``, and is self-closing if
-    either the tag or the role is. A tag that names a
+    ``attr_after_space``, ``name_as_text``, ``open`` and ``close``, and is
+    self-closing if either the tag or the role is. A tag that names a
     ``variant`` gets that variant of the role, or the role's own definition
     if the preset has no such variant, and never another variant. A role tag
     that has a ``pattern`` is a regex tag that writes what the role writes,
@@ -272,7 +297,8 @@ def _bind_roles(
         ``preset 'gfm'``.
     :returns: Tag definitions with every role resolved.
     :raises ValueError: If a tag names a role the preset does not define, or
-        sets ``attr_as_text`` with a role that the preset makes self-closing.
+        sets ``attr_as_text`` or ``name_as_text`` with a role that the preset
+        makes self-closing.
     """
     bound: dict[str, TagDef] = {}
     for name, tag_def in tags.items():
@@ -286,20 +312,8 @@ def _bind_roles(
                 f"which {preset} does not define"
             )
             raise ValueError(msg)
-        if tag_def.attr_as_text is not None and role_def.self_closing:
-            msg = (
-                f"Tag '{name}' sets attr_as_text, but role '{tag_def.role}' is "
-                f"self-closing in {preset}, so it has no text to show; remove "
-                "attr_as_text or use another role"
-            )
-            raise ValueError(msg)
-        if tag_def.open is not None and role_def.self_closing:
-            msg = (
-                f"Tag '{name}' sets open and close, but role '{tag_def.role}' is "
-                f"self-closing in {preset}, so it holds nothing between them; "
-                "remove open and close or use another role"
-            )
-            raise ValueError(msg)
+        if role_def.self_closing:
+            _check_role_holds_text(name, tag_def, preset)
         if tag_def.variant is not None:
             picked = pick_variant(role_def, tag_def.variant)
             if picked is not role_def and (
@@ -338,6 +352,7 @@ def _bind_roles(
             attr_pattern=tag_def.attr_pattern,
             attr_as_text=tag_def.attr_as_text,
             attr_after_space=tag_def.attr_after_space,
+            name_as_text=tag_def.name_as_text,
             open=tag_def.open,
             close=tag_def.close,
         )

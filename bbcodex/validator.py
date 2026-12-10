@@ -7,7 +7,7 @@ from typing import Literal, TYPE_CHECKING
 
 from bbcodex.ast import Node, TextNode
 from bbcodex.emit import emit_bbcode
-from bbcodex.parser import parse, RecoveryInfo, Repair, TagEnds
+from bbcodex.parser import Delimiters, parse, RecoveryInfo, Repair, TagEnds
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -138,7 +138,10 @@ def fix(
         ends=ends,
         items=items,
     )
-    fixed = emit_bbcode(ast, items, None if ends is None else ends.delimited)
+    delimited = {} if ends is None else dict(ends.delimited)
+    if ends is not None and ends.name_text is not None:
+        delimited[ends.name_text[0]] = Delimiters("[", "]")
+    fixed = emit_bbcode(ast, items, delimited)
     if not text.endswith(_LINE_BREAKS):
         fixed = fixed.rstrip("".join(_LINE_BREAKS))
     return fixed

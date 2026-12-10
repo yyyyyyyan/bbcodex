@@ -2514,7 +2514,7 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-8:] == [
+        assert names[-9:] == [
             "attr_pattern",
             "reopen",
             "variant",
@@ -2523,6 +2523,7 @@ class TestTagDefItemFields:
             "close",
             "text_pattern",
             "attr_after_space",
+            "name_as_text",
         ]
 
     def test_reopen_allowed_with_role(self) -> None:
@@ -2959,6 +2960,171 @@ class TestAttrAsText:
         """Reject ``attr_as_text`` in a preset, since it says how a tag parses."""
         with pytest.raises(ValueError, match=r"Role 'image' sets \['attr_as_text'\]"):
             _parse_role_def("image", {"template": "x", "attr_as_text": "a"})
+
+
+class TestNameAsText:
+    """Test ``name_as_text``, which reads a tag written as its text alone."""
+
+    _CLASS = TagDef(template="`{content}`", name_as_text=r"(?-i:[A-Z]\w*+)")
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("See [Node2D].", "See `Node2D`.", id="class"),
+            pytest.param("[B]old [b]x[/b]", "`B`old **x**", id="case"),
+            pytest.param("[class]x[/class]", r"\[class\]x\[/class\]", id="own-name"),
+            pytest.param("Use [code][Node][/code].", "Use `[Node]`.", id="in-code"),
+        ],
+    )
+    def test_convert(self, source: str, expected: str) -> None:
+        """Render the text as the tag's content, and leave other brackets alone."""
+        bb = BBCode(extra_tags={"class": self._CLASS})
+        assert bb.convert(source) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "fixed"),
+        [
+            pytest.param("[Node2D]", "[Node2D]", id="keeps-its-case"),
+            pytest.param("[b][Node] x", "[b][Node] x[/b]", id="inside-b"),
+        ],
+    )
+    def test_fix_writes_it_between_brackets(self, source: str, fixed: str) -> None:
+        """Report nothing in the tag, and write it back as it was typed."""
+        bb = BBCode(extra_tags={"class": self._CLASS})
+        assert (bb.fix(source), bb.validate(fixed)) == (fixed, [])
+
+    def test_a_role_tag_can_set_it(self, tmp_path: Path) -> None:
+        """Read ``name_as_text`` from a profile table that names a role."""
+        (tmp_path / "forum.toml").write_text(
+            "[tags.class]\nrole = \"inline_code\"\nname_as_text = '(?-i:[A-Z]\\w*+)'\n",
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", profile_dirs=[tmp_path])
+        assert bb.convert("[Node]") == "`Node`"
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(r"^(?-i:[A-Z]\w*)$", id="anchors"),
+            pytest.param(r"(?<![\w\[])(?-i:[A-Z]\w*)", id="lookbehind"),
+        ],
+    )
+    def test_the_pattern_reads_the_name_alone(self, pattern: str) -> None:
+        """Match the text between the brackets as a string of its own."""
+        cls = TagDef(template="`{content}`", name_as_text=pattern)
+        bb = BBCode(extra_tags={"class": cls})
+        assert bb.convert("See [Node2D] now") == "See `Node2D` now"
+
+    @pytest.mark.parametrize(
+        ("run", "expected"),
+        [
+            pytest.param(lambda bb: bb.convert("a [] b"), r"a \[\] b", id="convert"),
+            pytest.param(lambda bb: bb.validate("a [] b"), [], id="validate"),
+            pytest.param(lambda bb: bb.fix("a [] b"), "a [] b", id="fix"),
+        ],
+    )
+    def test_empty_brackets_stay_text(
+        self, run: Callable[[BBCode], object], expected: object
+    ) -> None:
+        """Keep ``[]`` as text, even with a pattern that matches nothing."""
+        cls = TagDef(template="`{content}`", name_as_text=r"(?-i:[A-Z]\w*)?")
+        assert run(BBCode(extra_tags={"class": cls})) == expected
+
+    def test_a_tag_name_in_capitals_is_a_name(self) -> None:
+        """Read ``[B]`` as the name tag, and its closing tag as a tag."""
+        bb = BBCode(extra_tags={"class": self._CLASS})
+        assert bb.convert("[B]x[/B]") == r"`B`x\[/B\]"
+
+    def test_a_self_closing_role_raises(self) -> None:
+        """Name the tag and the role when the preset's role has no text to show."""
+        with pytest.raises(
+            ValueError, match=r"^Tag 'line' sets name_as_text, but role 'hr'"
+        ):
+            BBCode(extra_tags={"line": TagDef(role="hr", name_as_text="x")})
+
+    def test_two_tags_raise(self) -> None:
+        """Reject a second tag that sets it, since both could match one name."""
+        tags = {"a": self._CLASS, "b": self._CLASS}
+        with pytest.raises(ValueError, match=r"^Tags 'a', 'b' all set name_as_text"):
+            BBCode(extra_tags=tags)
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", name_as_text="("),
+                ValueError,
+                "not a regular expression",
+                id="bad",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", name_as_text=cast("Any", 3)),
+                TypeError,
+                "must be a string, got int",
+                id="not-a-string",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", raw=True, name_as_text="A"),
+                ValueError,
+                "with 'raw'",
+                id="raw",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", self_closing=True, name_as_text="A"),
+                ValueError,
+                "with 'self_closing'",
+                id="self-closing",
+            ),
+            pytest.param(
+                lambda: TagDef(role="list_item", item_of="list", name_as_text="A"),
+                ValueError,
+                "with 'item_of'",
+                id="item",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}", attr_as_text="a", name_as_text="A"
+                ),
+                ValueError,
+                "with 'attr_as_text'",
+                id="attr-as-text",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}", open="%%", close="%%", name_as_text="A"
+                ),
+                ValueError,
+                "with 'open'",
+                id="delimited",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="x", replace="y", name_as_text="A"),
+                ValueError,
+                "with 'pattern', 'replace'",
+                id="regex-mode",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    role="inline_code", attr_pattern="(a)", name_as_text="A"
+                ),
+                ValueError,
+                "with 'attr_pattern'",
+                id="attr-pattern",
+            ),
+            pytest.param(
+                lambda: TagDef(template="<{attr}>{content}", name_as_text="A"),
+                ValueError,
+                r"^TagDef sets name_as_text, but 'template' uses \{attr\}; ",
+                id="attr-in-a-template",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject a pattern that is no regex, or a tag that can't hold the text."""
+        with pytest.raises(error, match=message):
+            make()
 
 
 class TestAttrAfterSpace:

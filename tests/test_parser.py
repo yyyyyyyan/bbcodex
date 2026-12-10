@@ -674,6 +674,93 @@ _METHOD_ENDS = TagEnds(
 """A Godot-style tag whose text follows a space, as in ``[method Node.hide]``."""
 
 
+_CLASS_ENDS = TagEnds(
+    name_text=("class", re.compile(r"(?-i:@?[A-Z][A-Za-z0-9_]*+)", re.IGNORECASE))
+)
+"""A Godot-style class name alone in brackets, as in ``[Sprite2D]``."""
+
+
+class TestNameAsText:
+    """Read a tag written as its text alone in brackets, as Godot's ``[Sprite2D]``."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "a [Node2D] b",
+                [
+                    Token(TokenKind.TEXT, "a ", None, 0, end=2),
+                    Token(TokenKind.OPEN, "class", None, 2, end=3),
+                    Token(TokenKind.TEXT, "Node2D", None, 3, end=9),
+                    Token(TokenKind.CLOSE, "class", None, 9, end=10),
+                    Token(TokenKind.TEXT, " b", None, 10, end=12),
+                ],
+                id="class",
+            ),
+            pytest.param(
+                "[b]",
+                [Token(TokenKind.OPEN, "b", None, 0, end=3)],
+                id="lowercase-is-a-tag",
+            ),
+            pytest.param(
+                "[Node=x]",
+                [Token(TokenKind.OPEN, "node", "x", 0, end=8)],
+                id="attribute-is-a-tag",
+            ),
+            pytest.param(
+                "[class]",
+                [Token(TokenKind.LITERAL, "[class]", None, 0, end=7)],
+                id="own-name-is-text",
+            ),
+            pytest.param(
+                "[Node\n]",
+                [Token(TokenKind.TEXT, "[Node\n]", None, 0, end=7)],
+                id="line-break",
+            ),
+            pytest.param(
+                "[]",
+                [Token(TokenKind.TEXT, "[]", None, 0, end=2)],
+                id="empty",
+            ),
+        ],
+    )
+    def test_tokenize(self, source: str, expected: list[Token]) -> None:
+        """Read the tag only when the whole text between the brackets matches."""
+        assert _tokenize(source, ends=_CLASS_ENDS) == expected
+
+    def test_parse_makes_a_tag_around_the_text(self) -> None:
+        """Build the tag with the text, as written, as its one child."""
+        assert parse("[Node]", ends=_CLASS_ENDS) == (
+            TagNode("class", None, (TextNode("Node", 1),), position=0),
+        )
+
+    def test_a_raw_tag_keeps_it_as_text(self) -> None:
+        """Keep a class name inside a raw tag, and read ``[Code]`` as a class."""
+        source = "[code][Node][/code] [Code] [code]x[/code]"
+        assert raw_contents(source, {"code"}, ends=_CLASS_ENDS) == [
+            RawContent(6, 12, "code", "own"),
+            RawContent(33, 34, "code", "own"),
+        ]
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "[A" * n, id="unclosed"),
+            pytest.param(lambda n: "[A]" * n, id="whole"),
+            pytest.param(lambda n: "[" * n + "A" + "]" * n, id="nested"),
+            pytest.param(lambda n: "[A\n" * n, id="line-breaks"),
+            pytest.param(lambda n: "[A b" * n + "]", id="one-bracket"),
+        ],
+    )
+    def test_time_grows_linearly(self, build: Callable[[int], str]) -> None:
+        """Read each stretch of the text once from each ``[``."""
+
+        def tokenize(text: str) -> list[Token]:
+            return _tokenize(text, ends=_CLASS_ENDS)
+
+        assert_scales_linearly(build, tokenize, small=4_000, large=32_000)
+
+
 class TestAttrAfterSpace:
     """Read a tag's text from a value after a space, as Godot's class reference does."""
 

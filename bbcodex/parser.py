@@ -93,6 +93,8 @@ class _TagMatch:
     spaced: bool = False
     whole: bool = False
 
+    named: bool = False
+
 
 @dataclass(frozen=True, slots=True)
 class Delimiters:
@@ -276,7 +278,7 @@ class _DelimitedScanner:
             if raw is None:
                 return limit if stop is not None else None
             tag = self._tags.match(raw.start())
-            if tag is None or tag.closing:
+            if tag is None or tag.closing or tag.named:
                 pos = raw.start() + 1
                 continue
             raw_name = tag.name.lower()
@@ -595,13 +597,25 @@ class _TagScanner:
     attribute ends, so the work stays linear however many tags are left open.
     """
 
-    __slots__ = ("_after_space", "_attrs", "_closers", "_dead", "_pairless", "_text")
+    __slots__ = (
+        "_after_space",
+        "_attrs",
+        "_closers",
+        "_dead",
+        "_name_text",
+        "_pairless",
+        "_text",
+    )
 
     def __init__(
-        self, text: str, after_space: Mapping[str, re.Pattern[str]] | None = None
+        self,
+        text: str,
+        after_space: Mapping[str, re.Pattern[str]] | None = None,
+        name_text: tuple[str, re.Pattern[str]] | None = None,
     ) -> None:
         self._text = text
         self._after_space = after_space or {}
+        self._name_text = name_text
         self._closers = [m.start() for m in _CLOSER_RE.finditer(text)]
         self._dead: set[int] = set()
         self._attrs: AttrReader | None = None
@@ -624,8 +638,17 @@ class _TagScanner:
         Gazelle and most forums read them. A tag in ``after_space`` is read
         first as ``[name value]``, when the value runs to the ``]`` with no
         ``[`` or line break and its pattern matches all of it, as Godot's
-        ``[method Node3D.hide]``.
+        ``[method Node3D.hide]``. Before any tag, the text between ``[`` and
+        the next ``[``, ``]`` or line break is the ``name_text`` tag when it
+        ends at a ``]`` and its pattern matches all of it, as Godot's
+        ``[Sprite2D]``: the match is ``named``, and its ``name`` is that
+        tag's.
         """
+        named = self._named(pos)
+        return named if named is not None else self._tag(pos)
+
+    def _tag(self, pos: int) -> _TagMatch | None:
+        """Match the ``[name]`` tag that starts at ``pos``, or return ``None``."""
         head = _TAG_HEAD_RE.match(self._text, pos)
         if head is None:
             return None
@@ -648,6 +671,29 @@ class _TagScanner:
             return None
         return _TagMatch(
             pos, end + 1, closing, name, self._text[head.end() : end], separator == " "
+        )
+
+    def _named(self, pos: int) -> _TagMatch | None:
+        """Match the ``name_text`` tag at the ``[`` at ``pos``, or return ``None``.
+
+        The search from each ``[`` stops at the next bracket or line break,
+        so the stretches that it reads never overlap. The text can't be
+        empty, so ``[]`` stays text. The pattern matches the text as a
+        string of its own, so an anchor or a lookbehind reads it alone.
+        """
+        if self._name_text is None:
+            return None
+        name, pattern = self._name_text
+        stop = _VALUE_END_RE.search(self._text, pos + 1)
+        if (
+            stop is None
+            or stop.group() != "]"
+            or stop.start() == pos + 1
+            or pattern.fullmatch(self._text[pos + 1 : stop.start()]) is None
+        ):
+            return None
+        return _TagMatch(
+            pos, stop.end(), closing=False, name=name, attr=None, named=True
         )
 
     def _value_after_space(self, name: str, start: int) -> int | None:
@@ -836,6 +882,10 @@ class TagEnds:
     :param after_space: The tags in ``attr_texts`` whose text can also
         follow a space, as in Godot's ``[method Node3D.hide]``, when it
         holds no ``[``, ``]`` or line break.
+    :param name_text: The tag written as its text alone in brackets, as
+        Godot's ``[Sprite2D]``, with the pattern that the text between
+        ``[`` and ``]`` matches in full, or ``None``. It is tried at a ``[``
+        before a tag, and its own name in brackets is text.
     """
 
     paragraph: frozenset[str] = frozenset()
@@ -848,6 +898,7 @@ class TagEnds:
     regex_names: frozenset[str] = frozenset()
 
     after_space: frozenset[str] = frozenset()
+    name_text: tuple[str, re.Pattern[str]] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1208,8 +1259,9 @@ class _TagState:
         pattern it must match (see ``TagEnds``).
     :param delimited: The names of the tags written between two strings,
         which have no ``[name]`` form and are never opened again.
-    :param regex_names: The names of the regex tags, which have no
-        ``[name]`` form either.
+    :param bracketless: The names of the other tags that have no
+        ``[name]`` form: the regex tags, and the tag written as its text
+        alone in brackets.
     """
 
     __slots__ = (
@@ -1240,12 +1292,12 @@ class _TagState:
         raw_ends_at_parent: bool = False,
         attr_texts: Mapping[str, re.Pattern[str]] | None = None,
         delimited: frozenset[str] = frozenset(),
-        regex_names: frozenset[str] = frozenset(),
+        bracketless: frozenset[str] = frozenset(),
     ) -> None:
         self._open = _NameStack(items)
         self.attr_texts = attr_texts or {}
         self.delimited = delimited
-        self.bracketless = delimited | {name.lower() for name in regex_names}
+        self.bracketless = delimited | {name.lower() for name in bracketless}
         self._no_reopen = no_reopen | self._open.scopes.containers | delimited
         self._reopens = reopen_budget > 0
         self.raw_ends_at_parent = raw_ends_at_parent
@@ -1449,8 +1501,16 @@ def _tokenize_tag(
 ) -> int:
     """Append the tokens of one tag, and of the raw content after a raw tag.
 
-    Return the position where tokenizing goes on.
+    Return the position where tokenizing goes on. A ``named`` match is
+    its tag around the text between the brackets.
     """
+    if m.named:
+        tokens.append(Token(TokenKind.OPEN, m.name, None, m.start, end=m.start + 1))
+        state.open(m.name, None)
+        _add_text_token(tokens, state, text, m.start + 1, m.end - 1)
+        tokens.append(Token(TokenKind.CLOSE, m.name, None, m.end - 1, end=m.end))
+        state.close(m.name)
+        return m.end
     name = m.name.lower()
     if (
         state.known_tags is not None and name not in state.known_tags
@@ -1518,7 +1578,9 @@ def _tokenize(
     ends its content even before its own closing tag. A tag in its
     ``attr_texts`` whose attribute matches its pattern in full is whole at
     its opening tag, as a self-closing tag is. A name in its
-    ``regex_names`` is text in brackets. A tag in its ``after_space``
+    ``regex_names`` is text in brackets, and so is the name of its
+    ``name_text`` tag, which is read from the text alone in brackets
+    before any tag. A tag in its ``after_space``
     takes that attribute after a space too, as ``[method Node3D.hide]``,
     when it holds no ``[``, ``]`` or line break.
 
@@ -1547,7 +1609,8 @@ def _tokenize(
         raw_ends_at_parent=raw_ends_at_parent,
         attr_texts=ends.attr_texts,
         delimited=frozenset(delimited),
-        regex_names=ends.regex_names,
+        bracketless=ends.regex_names
+        | ({ends.name_text[0]} if ends.name_text is not None else frozenset()),
     )
     last_end = 0
     scanner = _TagScanner(
@@ -1557,6 +1620,7 @@ def _tokenize(
             for name in ends.after_space
             if name in state.attr_texts
         },
+        ends.name_text,
     )
     found = (
         None
@@ -1702,7 +1766,9 @@ def raw_contents(
     if opener_re.search(text) is None and not raw_delimited:
         return []
     if _BRACKET_IN_ATTR_RE.search(text) is None and not raw_delimited:
-        contents = _closed_raw_contents(text, opener_re)
+        contents = _closed_raw_contents(
+            text, opener_re, None if ends is None else ends.name_text
+        )
         if contents is not None and not (
             ends is not None
             and ends.raw_ends_at_parent
@@ -1774,7 +1840,9 @@ def _raw_contents_of(tokens: list[Token], raw_tags: set[str]) -> list[RawContent
 
 
 def _closed_raw_contents(
-    text: str, opener_re: re.Pattern[str]
+    text: str,
+    opener_re: re.Pattern[str],
+    name_text: tuple[str, re.Pattern[str]] | None = None,
 ) -> list[RawContent] | None:
     """Find raw contents from the raw tags alone, or ``None`` if one is never closed.
 
@@ -1783,12 +1851,12 @@ def _closed_raw_contents(
     raw opening tag that the tokenizer finds starts at a match of
     ``opener_re`` outside the content of an earlier raw tag.
     """
-    scanner = _TagScanner(text)
+    scanner = _TagScanner(text, name_text=name_text)
     contents: list[RawContent] = []
     pos = 0
     while (candidate := opener_re.search(text, pos)) is not None:
         tag = scanner.match(candidate.start())
-        if tag is None:
+        if tag is None or tag.named:
             pos = candidate.start() + 1
             continue
         name = tag.name.lower()

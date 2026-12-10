@@ -338,7 +338,7 @@ role = "code"
 raw = true
 ```
 
-Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
@@ -493,6 +493,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `attr_as_text` | string | A regular expression that the whole attribute matches when it is the tag's text, as the URL is in Gazelle's `[img=URL]`. Such a tag has no content and no closing tag. [An attribute that is the text](#an-attribute-that-is-the-text) shows it |
 | `attr_after_space` | bool | Read the text after a space too, as Godot writes `[method Node3D.hide]`. Set it with `attr_as_text`. [An attribute that is the text](#an-attribute-that-is-the-text) says when such a value is read |
 | `open`, `close` | string | The strings that write the tag in place of `[name]` and `[/name]`, as `==` writes a Gazelle heading. Set both. [Tags between two strings](#tags-between-two-strings) says how they are read |
+| `name_as_text` | string | A regular expression that the whole text between `[` and `]` matches when the tag is written as that text alone, as Godot writes a class as `[Sprite2D]`. [A name alone in brackets](#a-name-alone-in-brackets) shows it |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
 | `item_of` | string, or array of strings | The tag that holds this one as an item, as `list` holds `*`. An array names several tags that count as one container, as [Lists](#lists) shows. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
 | `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
@@ -502,7 +503,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank`, `single_line` and `text_pattern`. The key is the attribute's first value, without its quotes and edge whitespace, so `[box=wide]` and `[box="wide"]` pick the same variant. An attribute that holds only named pairs is its own key, without the quotes that wrap it. A key that matches exactly wins, so `a` and `A` can be two variants. Otherwise the one key that differs only in case matches, so `[box=WIDE]` picks `wide` too; when two keys do, such as `Wide` and `WIDE` for `[box=wide]`, neither does. A tag's `variant` field picks a variant of its role the same way. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles. A variant can also be an array of tables that the tag's text picks from, as [Read the text of a tag](#read-the-text-of-a-tag) shows |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
 
 #### Raw tags
 
@@ -678,6 +679,33 @@ bbcodex reads such a tag by these rules:
 The closing string ends the tag and the tags left open in it, as a closing tag does, and `validate()` reports them as `Misnested tag: closed by ==`. A closing tag of a tag around it ends the tag too, and then its own closing string is dropped, as for a tag that sets `reopen = false`. `fix()` writes the tag back between its strings, so `==Track [i]list==` becomes `==Track [i]list[/i]==`, and leaves out one that a misnest left empty. A heading in bold, italics, underline or strikethrough keeps its marker at the start of the line, so `[b]==x==[/b]` is `## **x**`.
 
 A raw tag between two strings holds text only, as Gazelle's wiki link does: `[[==x==]]` links to the page `==x==`. Its content may hold the characters of its opening string, but not the whole string, so `[[a[b]]` links to `a[b`, and `[[a [[b]]` links only to `b`. Two tags may not open with the same string, and neither string may hold a letter, a digit or whitespace. A tag between two strings can't be self-closing, an item or a regex tag, nor set `attr_as_text`, and its role may not be one that the preset makes self-closing. `open` may not start as a `[name]` tag does, so `[[` is a valid opening string and `[` or `[*` is not.
+
+#### A name alone in brackets
+
+Godot's class reference writes a link to a class as the class name alone in brackets, as in `[Sprite2D]`. `name_as_text` is a regular expression that the text between `[` and `]` must match in full. Text that matches is this tag, with the text as its content:
+
+```python
+from bbcodex import BBCode, TagDef
+
+cls = TagDef(template="`{content}`", name_as_text=r"(?-i:@?[A-Z][A-Za-z0-9_]*+)")
+bb = BBCode(extra_tags={"class": cls})
+print(bb.convert("Move the [Sprite2D] with a [Color]. [color=red]This[/color] is a tag."))
+```
+
+```markdown
+Move the `Sprite2D` with a `Color`. This is a tag.
+```
+
+bbcodex reads such a tag by these rules:
+
+- The text runs from the `[` to the next `[`, `]` or line break, which must be a `]`, and it can't be empty.
+- At a `[`, the pattern is tried before a tag, and after the opening string of a [tag between two strings](#tags-between-two-strings).
+- Like every pattern in a profile, it ignores case. A pattern that must see the case, as this one does, wraps itself in `(?-i:...)`. Then `[Color]` is a class, and `[color=red]` and `[b]` are still tags. The pattern wins over a tag whose name it matches, so `[B]` and `[URL]` are classes too, as in Godot, whose own tags are lowercase. Their closing tags, `[/B]` and `[/URL]`, are still read as closing tags.
+- The pattern reads the text as a string of its own, so `^` and `$` mark its ends.
+- The tag has no `[name]` form, so `[class]` is text.
+- The content of a raw tag is not read, so `[code][Color][/code]` keeps `[Color]` as code.
+
+`fix()` writes the tag back between `[` and `]`, as it was typed, and `validate()` has nothing to report in it. A profile can have one tag that sets `name_as_text`, or bbcodex raises `ValueError`. Such a tag can't be raw, self-closing, an item or a regex tag, and can't set `attr_as_text`, `attr_pattern` or `open` and `close`. It has no attribute, so its templates can't use `{attr}`. The text that bbcodex reads from each `[` stops at the next bracket, so no two of them overlap, and the time stays linear in the length of the input.
 
 ### Lists
 
