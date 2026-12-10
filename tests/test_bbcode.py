@@ -1765,6 +1765,33 @@ class TestGazelleHeadings:
         assert bb.convert(fixed) == expected
 
     @pytest.mark.parametrize(
+        ("source", "expected", "fixed"),
+        [
+            pytest.param(
+                "[b]==x[/b][plain]y[/u]==[b]Q[/b][/plain]",
+                "## **x**y\\[/u\\]==\\[b\\]Q\\[/b\\]",
+                "[b]==x==[/b][plain]y[/u]==[b]Q[/b][/plain]",
+                id="own-closing-tag",
+            ),
+            pytest.param(
+                "[b]==x[/b][code]y[/u]==[i]Q[/i]",
+                "## **x**`y[/u]==[i]Q[/i]`",
+                "[b]==x==[/b][code]y[/u]==[i]Q[/i][/code]",
+                id="left-open",
+            ),
+        ],
+    )
+    def test_raw_tag_runs_past_a_heading_that_a_misnest_ended(
+        self, source: str, expected: str, fixed: str
+    ) -> None:
+        """Read past the ``==`` of a heading that ``[/b]`` closed, as raw text."""
+        bb = BBCode(profile="gazelle")
+        assert bb.convert(source) == expected
+        assert bb.fix(source) == fixed
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == expected
+
+    @pytest.mark.parametrize(
         ("source", "expected"),
         [
             pytest.param("==[code]x==Q", "==`x==Q`", id="raw-tag"),
@@ -1798,6 +1825,9 @@ class TestGazelleHeadings:
             pytest.param(lambda n: "==x" * n, id="openers"),
             pytest.param(lambda n: "[[x" * n, id="wiki-openers"),
             pytest.param(lambda n: "== [code] " * n, id="unclosed-raw-tags"),
+            pytest.param(
+                lambda n: "==[code][/b]==\n" * n, id="raw-tags-left-open-in-headings"
+            ),
             pytest.param(lambda n: "==" + "x" * (8 * n), id="long-content"),
             pytest.param(lambda n: "a == b [code]x == y[/code]\n" * n, id="raw-lines"),
             pytest.param(lambda n: "[b]==x[/b]==" * n, id="misnests"),

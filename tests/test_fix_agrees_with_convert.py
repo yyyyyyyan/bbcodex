@@ -73,7 +73,7 @@ _FILLERS = ("x", "\n", " ")
 _RAW_IN_DELIMITED_OPENERS = ("==", "[code]", "[pre]", "[plain]", "[tex]", "[[")
 """Gazelle's raw tags and delimited tags, for the sweep with a stray closing tag."""
 _STRAY_FILLERS = ("Q", "[/b]")
-"""Fillers with a closing tag of no open tag, which ends no raw tag in Gazelle.
+"""Fillers of plain text and of a closing tag of no open tag, which ends no raw tag.
 
 ``Q`` is in no tag name, so the text of a document holds each ``Q`` once.
 """
