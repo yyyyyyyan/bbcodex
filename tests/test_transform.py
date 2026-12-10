@@ -2514,7 +2514,7 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-9:] == [
+        assert names[-10:] == [
             "attr_pattern",
             "reopen",
             "variant",
@@ -2524,6 +2524,7 @@ class TestTagDefItemFields:
             "text_pattern",
             "attr_after_space",
             "name_as_text",
+            "attr_words",
         ]
 
     def test_reopen_allowed_with_role(self) -> None:
@@ -2960,6 +2961,102 @@ class TestAttrAsText:
         """Reject ``attr_as_text`` in a preset, since it says how a tag parses."""
         with pytest.raises(ValueError, match=r"Role 'image' sets \['attr_as_text'\]"):
             _parse_role_def("image", {"template": "x", "attr_as_text": "a"})
+
+
+_SKIP_LINT = {
+    "code": TagDef(role="code", raw=True, attr_words=("skip-lint",)),
+    "codeblock": TagDef(
+        template_no_attr="```gdscript\n{content}\n```",
+        template_with_attr="```{attr.lang}\n{content}\n```",
+        raw=True,
+        attr_words=("skip-lint",),
+    ),
+}
+"""Godot's code tags, which read ``skip-lint`` after a space and ignore it."""
+
+
+class TestAttrWords:
+    """Test ``attr_words``, words that a tag reads after a space and ignores."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("a [code skip-lint]x_*[/code] b", "a `x_*` b", id="inline"),
+            pytest.param("a [CODE Skip-Lint]x[/code] b", "a `x` b", id="any-case"),
+            pytest.param(
+                "[codeblock skip-lint]\nvar a = 1\n[/codeblock]",
+                "```gdscript\nvar a = 1\n```",
+                id="as-with-no-attribute",
+            ),
+            pytest.param(
+                "[codeblock lang=text skip-lint]\nx\n[/codeblock]",
+                "```text\nx\n```",
+                id="with-a-named-pair",
+            ),
+            pytest.param(
+                "a [code other]x[/code]",
+                r"a \[code other\]x\[/code\]",
+                id="another-word-is-text",
+            ),
+        ],
+    )
+    def test_convert(self, source: str, expected: str) -> None:
+        """Render the tag as with no attribute when its attribute is only its words."""
+        assert BBCode(preset="gfm", extra_tags=_SKIP_LINT).convert(source) == expected
+
+    @pytest.mark.parametrize(
+        "source",
+        ["a [code skip-lint]a[b]c[/code] b", "[codeblock skip-lint]\nx\n[/codeblock]"],
+    )
+    def test_fix_keeps_the_words(self, source: str) -> None:
+        """Write the words back as typed, and report nothing."""
+        bb = BBCode(extra_tags=_SKIP_LINT)
+        assert (bb.fix(source), bb.validate(source)) == (source, [])
+
+    def test_a_profile_file_reads_a_list(self, tmp_path: Path) -> None:
+        """Read ``attr_words`` from a TOML array, as a tuple."""
+        (tmp_path / "forum.toml").write_text(
+            '[tags.code]\nrole = "code"\nraw = true\nattr_words = ["skip-lint"]\n',
+            encoding="utf-8",
+        )
+        tags = load_profile("forum", [tmp_path]).tags
+        assert tags["code"].attr_words == ("skip-lint",)
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", attr_words=cast("Any", "x")),
+                TypeError,
+                r"^TagDef attr_words must be a list of strings, not 'x'$",
+                id="a-string",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", attr_words=()),
+                ValueError,
+                r"^TagDef attr_words is empty; ",
+                id="empty",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", attr_words=("a b", "c=d", "")),
+                ValueError,
+                r"^TagDef attr_words 'a b', 'c=d', '' can't stand alone ",
+                id="not-a-word",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="x", replace="y", attr_words=("a",)),
+                ValueError,
+                r"^TagDef sets attr_words with 'pattern', 'replace'; ",
+                id="regex-mode",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject words of the wrong type, a word that can't be read, or a regex tag."""
+        with pytest.raises(error, match=message):
+            make()
 
 
 class TestNameAsText:

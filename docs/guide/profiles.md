@@ -338,7 +338,7 @@ role = "code"
 raw = true
 ```
 
-Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `attr_words`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
@@ -492,6 +492,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
 | `attr_as_text` | string | A regular expression that the whole attribute matches when it is the tag's text, as the URL is in Gazelle's `[img=URL]`. Such a tag has no content and no closing tag. [An attribute that is the text](#an-attribute-that-is-the-text) shows it |
 | `attr_after_space` | bool | Read the text after a space too, as Godot writes `[method Node3D.hide]`. Set it with `attr_as_text`. [An attribute that is the text](#an-attribute-that-is-the-text) says when such a value is read |
+| `attr_words` | array of strings | Words that may stand alone after a space in the tag's attribute, which the tag reads and ignores, as Godot writes `[code skip-lint]`. [Words the tag ignores](#words-the-tag-ignores) shows it |
 | `open`, `close` | string | The strings that write the tag in place of `[name]` and `[/name]`, as `==` writes a Gazelle heading. Set both. [Tags between two strings](#tags-between-two-strings) says how they are read |
 | `name_as_text` | string | A regular expression that the whole text between `[` and `]` matches when the tag is written as that text alone, as Godot writes a class as `[Sprite2D]`. [A name alone in brackets](#a-name-alone-in-brackets) shows it |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
@@ -503,7 +504,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank`, `single_line` and `text_pattern`. The key is the attribute's first value, without its quotes and edge whitespace, so `[box=wide]` and `[box="wide"]` pick the same variant. An attribute that holds only named pairs is its own key, without the quotes that wrap it. A key that matches exactly wins, so `a` and `A` can be two variants. Otherwise the one key that differs only in case matches, so `[box=WIDE]` picks `wide` too; when two keys do, such as `Wide` and `WIDE` for `[box=wide]`, neither does. A tag's `variant` field picks a variant of its role the same way. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles. A variant can also be an array of tables that the tag's text picks from, as [Read the text of a tag](#read-the-text-of-a-tag) shows |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `attr_words`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
 
 #### Raw tags
 
@@ -596,6 +597,24 @@ Call `Node3D.hide()` or `hide()`. \[method a b\] is text.
 ```
 
 The value after the space runs to the `]`, and must hold no `[`, `]` or line break. When `attr_as_text` matches all of it, the tag is whole, as for `=`, and `fix()` writes it back after a space. Any other value after a space is read as for any tag: a value with a named pair, as in `[method a=b]`, opens the tag with that attribute, whatever the pattern, and a value without one is text. The pattern reads the value as a string of its own, as it reads a value after `=`, so `^` and `$` mark the ends of the value. A value can hold a space, as `[operator Color.operator *]` does, when the pattern allows it. `attr_after_space` must be set together with `attr_as_text`, or bbcodex raises `ValueError`. The value can't hold a bracket, so the text that bbcodex reads for these tags never overlaps, and the time stays linear in the length of the input.
+
+#### Words the tag ignores
+
+Godot's class reference marks a code example that its checker should skip with a word after the tag's name, as in `[code skip-lint]`. A word alone after a space is not an attribute that bbcodex reads, so such a tag would be text. `attr_words` lists the words that the tag reads there and ignores:
+
+```python
+from bbcodex import BBCode, TagDef
+
+code = TagDef(role="code", raw=True, attr_words=("skip-lint",))
+bb = BBCode(extra_tags={"code": code})
+print(bb.convert("Call [code skip-lint]draw_*[/code], not [code other]x[/code]."))
+```
+
+```markdown
+Call `draw_*`, not \[code other\]x\[/code\].
+```
+
+The value after the space runs to the `]`, holds no `[`, `]` or line break, and is read when every word in it is one of the tag's words, compared without regard to case. The tag then renders as it does with no attribute, so `[code skip-lint]` writes what `[code]` writes, and a code block keeps its default language. `fix()` writes the words back as typed. A value that holds a named pair is read as before, so `[codeblock lang=text skip-lint]` sets the language, and the word is one of its values. A word holds no whitespace, bracket, `=` or quote, and a regex tag can't set `attr_words`.
 
 #### Read the text of a tag
 

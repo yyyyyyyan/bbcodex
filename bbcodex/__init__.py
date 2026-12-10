@@ -45,6 +45,7 @@ from bbcodex.stored import STORED_FORMS
 from bbcodex.transform import (
     apply_regex_tags,
     attr_text_patterns,
+    attr_word_sets,
     delimited_tags,
     item_rules,
     mask_regex_tags,
@@ -192,6 +193,7 @@ class _ResolvedConfig:
                     name for name, tag in defs if tag.pattern is not None
                 ),
                 name_text=name_text_tag(tags),
+                attr_words=attr_word_sets(tags),
             ),
             known_tags=(
                 {name for name, tag in defs if tag.pattern is None}
@@ -284,8 +286,8 @@ def _bind_roles(
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
     ``line_item``, ``reopen``, ``attr_pattern``, ``attr_as_text``,
-    ``attr_after_space``, ``name_as_text``, ``open`` and ``close``, and is
-    self-closing if either the tag or the role is. A tag that names a
+    ``attr_after_space``, ``name_as_text``, ``attr_words``, ``open`` and
+    ``close``, and is self-closing if either the tag or the role is. A tag that names a
     ``variant`` gets that variant of the role, or the role's own definition
     if the preset has no such variant, and never another variant. A role tag
     that has a ``pattern`` is a regex tag that writes what the role writes,
@@ -353,6 +355,7 @@ def _bind_roles(
             attr_as_text=tag_def.attr_as_text,
             attr_after_space=tag_def.attr_after_space,
             name_as_text=tag_def.name_as_text,
+            attr_words=tag_def.attr_words,
             open=tag_def.open,
             close=tag_def.close,
         )
