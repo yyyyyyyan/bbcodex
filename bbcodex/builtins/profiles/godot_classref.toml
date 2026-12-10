@@ -35,16 +35,15 @@ template = "`{content}`"
 name_as_text = '(?-i:@?[A-Z][A-Za-z0-9_]*+|int|float|bool)'
 
 # A link to a member, written as [method Node3D.hide], or [method hide] for
-# a member of the same class. The value is written into the code span as it
-# is, as attr_as_text allows no backtick in it.
+# a member of the same class.
 [tags.method]
-template = "`{text|raw}()`"
+template = "`{content}()`"
 skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.constructor]
-template = "`{text|raw}()`"
+template = "`{content}()`"
 skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
