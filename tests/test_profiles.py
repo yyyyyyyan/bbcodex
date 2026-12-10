@@ -1384,6 +1384,14 @@ class TestBuiltinProfilesAndPresets:
                 {"quote", "list", "*", "spoiler", "size", "td"},
                 id="godot",
             ),
+            pytest.param(
+                "godot_classref",
+                {"class", "method", "member", "signal", "constant", "enum"}
+                | {"annotation", "constructor", "operator", "theme_item", "param"}
+                | {"kbd", "codeblock", "codeblocks", "gdscript", "csharp", "wave"},
+                {"quote", "list", "*"},
+                id="godot_classref",
+            ),
         ],
     )
     def test_profile_defines_its_tags(
@@ -1402,6 +1410,8 @@ class TestBuiltinProfilesAndPresets:
             ("godot", "code", False, True),
             ("godot", "br", True, False),
             ("godot", "char", True, False),
+            ("godot_classref", "kbd", False, True),
+            ("godot_classref", "codeblock", False, True),
         ],
     )
     def test_parsing_flags(
@@ -2132,7 +2142,7 @@ _ROLE_VOCABULARY = frozenset(
         "heading",
     }
 )
-_NOT_STANDARD = frozenset({("godot", "table")})
+_NOT_STANDARD = frozenset({("godot", "table"), ("godot_classref", "table")})
 """Tags named as a standard tag that mean something else on their platform.
 
 Godot's ``[table=N]`` ends a row every N ``[cell]`` tags, which the

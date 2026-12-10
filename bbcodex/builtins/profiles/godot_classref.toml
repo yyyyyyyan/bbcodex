@@ -1,0 +1,89 @@
+# Godot's class reference: the BBCode in the descriptions of Godot's class
+# XML, as the class reference primer in Godot's documentation lists it. It
+# takes every tag of godot, which reads RichTextLabel's BBCode.
+
+description = "Godot's class reference"
+layers = ["godot"]
+
+# The class reference reads no tag inside [code], which godot makes raw,
+# [kbd] and [codeblock].
+[tags.kbd]
+template = "<kbd>{content}</kbd>"
+raw = true
+
+# A [codeblock] without a language holds GDScript.
+[tags.codeblock]
+template_no_attr = "```gdscript\n{content}\n```"
+template_with_attr = "```{attr.lang}\n{content}\n```"
+raw = true
+
+[tags.codeblocks]
+template = "{content}"
+
+[tags.gdscript]
+template = "```gdscript\n{content}\n```"
+raw = true
+
+[tags.csharp]
+template = "```csharp\n{content}\n```"
+raw = true
+
+# A link to a class, written as its name alone, such as [Sprite2D]. Godot's
+# own tags are lowercase and its classes are not.
+[tags.class]
+template = "`{content}`"
+name_as_text = '(?-i:@?[A-Z][A-Za-z0-9_]*+)'
+
+# A link to a member, written as [method Node3D.hide], or [method hide] for
+# a member of the same class.
+[tags.method]
+template = "`{content}()`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.constructor]
+template = "`{content}()`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.member]
+template = "`{content}`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.signal]
+template = "`{content}`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.constant]
+template = "`{content}`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.enum]
+template = "`{content}`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.annotation]
+template = "`{content}`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.theme_item]
+template = "`{content}`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+[tags.param]
+template = "`{content}`"
+attr_as_text = '[\w@.]++'
+attr_after_space = true
+
+# An operator's name holds a space and a symbol, as in
+# [operator Color.operator *].
+[tags.operator]
+template = "`{content}`"
+attr_as_text = '[\w@.]++ [^\s\[\]]++'
+attr_after_space = true

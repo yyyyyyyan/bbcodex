@@ -81,6 +81,7 @@ class Profile(StrEnum):
     UNIT3D = "unit3d"
     STEAM = "steam"
     GODOT = "godot"
+    GODOT_CLASSREF = "godot_classref"
 
 
 class Preset(StrEnum):

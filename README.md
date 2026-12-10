@@ -116,6 +116,7 @@ A profile lists the tags of one platform and what each becomes. Pass its name as
 | `unit3d` | UNIT3D |
 | `steam` | Steam: store pages, Workshop, news and forums |
 | `godot` | Godot: the BBCode of `RichTextLabel` |
+| `godot_classref` | Godot: the class reference in Godot's class XML |
 
 Most profiles expect BBCode as it appears in the post editor. The `gazelle` profile expects HTML-escaped text from storage. If you copied the BBCode from the editor instead, pass `html_entities=False` in Python or `--no-html-entities` on the command line. To convert posts as phpBB stores them in its database, pass `stored=True` with the `phpbb` profile, or `--stored`. [The `phpbb` profile][phpbb] says what the decoding does.
 
