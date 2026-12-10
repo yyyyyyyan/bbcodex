@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import functools
 import importlib.resources
+import re
 import tomllib
 import unicodedata
 from collections.abc import Collection, Mapping, Sequence
@@ -20,6 +21,7 @@ from bbcodex.exceptions import (
     PresetNotFoundError,
     ProfileNotFoundError,
 )
+from bbcodex.parser import TAG_NAME_PATTERN
 from bbcodex.stored import STORED_FORMS
 from bbcodex.transform import (
     quoted_names,
@@ -36,6 +38,7 @@ if TYPE_CHECKING:
     from collections.abc import Set as AbstractSet
 
 _VALID_UNKNOWN_TAGS = frozenset(get_args(UnknownTagStrategy))
+_TAG_NAME_RE = re.compile(TAG_NAME_PATTERN)
 _ROLE_FORBIDDEN_FIELDS = frozenset(REGEX_FIELDS) | (
     ROLE_COMPATIBLE_FIELDS - {"self_closing"}
 )
@@ -448,7 +451,8 @@ def checked_tags(tags: object, field: str) -> MappingProxyType[str, TagDef]:
     template or a regex field, or ``self_closing``, and both halves of a
     regex pair, where a field counts as set when it differs from its
     default. The messages are those that a ``[tags.x]`` table gets: a
-    definition that renders nothing, or that sets half of a regex pair,
+    definition that renders nothing, that sets half of a regex pair, or
+    that is written in brackets under a name the parser can't read there,
     raises ``ValueError``.
 
     :param tags: Tag definitions by tag name.
@@ -470,6 +474,7 @@ def checked_tags(tags: object, field: str) -> MappingProxyType[str, TagDef]:
                 f"got {type(tag_def).__name__}: {tag_def!r}"
             )
             raise TypeError(msg)
+        _check_tag_name(name, tag_def)
         if tag_def.role is not None:
             _check_role_type(name, tag_def.role)
         else:
@@ -949,6 +954,29 @@ def _parse_section(data: dict[str, Any], section: str) -> dict[str, TagDef]:
     """Parse the ``tags`` or ``roles`` table of a TOML file into ``TagDef`` objects."""
     parse = _parse_role_def if section == _ROLES_SECTION else _parse_tag_def
     return {name: parse(name, config) for name, config in data.get(section, {}).items()}
+
+
+def _check_tag_name(name: str, tag_def: TagDef) -> None:
+    """Reject the name of a tag in brackets that the parser can't read as one.
+
+    A regex tag and a tag between two strings are never written as
+    ``[name]``, so their names may hold any character.
+
+    :param name: The tag's name.
+    :param tag_def: The tag's definition.
+    :raises ValueError: If the tag is written in brackets and its name is
+        not one that the parser reads there.
+    """
+    if tag_def.pattern is not None or tag_def.open is not None:
+        return
+    if _TAG_NAME_RE.fullmatch(name) is None or name != name.lower():
+        msg = (
+            f"Tag {name!r} can't be written as [{name}]: a tag name holds only "
+            "lowercase ASCII letters, digits, '_', '*' and '#', and doesn't "
+            "start with '_'. The parser lowercases each name that it reads, "
+            "so [B] and [b] are the same tag"
+        )
+        raise ValueError(msg)
 
 
 def _parse_role_def(name: str, config: dict[str, Any]) -> TagDef:

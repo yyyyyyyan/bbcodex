@@ -79,6 +79,10 @@ single_line = true
 template = "[{content}](https://example.org/user.php?action=search&search={text|query})"
 single_line = true
 
+[tags.torrent_group]
+template = "[{content}](https://example.org/torrents.php?searchstr={text|query})"
+single_line = true
+
 [tags.rule_prefixed]
 pattern = '\[rule\]\s*+((?-i:[rh]))(\d++(?:\.\d++)*+)\s*+\[/rule\]'
 replace = '[{2}](https://example.org/rules.php?p=upload#{1|query}{2|query})'

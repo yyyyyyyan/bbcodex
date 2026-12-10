@@ -52,7 +52,8 @@ def _reopen_cost(name: str, attr: str | None) -> int:
 _TRAILING_WHITESPACE = " \t\r\n"
 _CLOSING_TAG_OVERHEAD = len("[/]")
 
-_NAME_PATTERN = r"[a-zA-Z0-9*#]+"
+TAG_NAME_PATTERN = r"[a-zA-Z0-9*#][a-zA-Z0-9_*#]*"
+"""The name of a tag in brackets, as in ``[b]`` or ``[font_size=24]``."""
 ATTR_NAME_PATTERN = r"[a-zA-Z_][a-zA-Z0-9_]*"
 """The name of a named pair in an attribute, as in ``[img alt=x]``."""
 QUOTES = frozenset("\"'")
@@ -65,7 +66,7 @@ _SPACE_RE = re.compile(r"\s")
 _NON_SPACE_RE = re.compile(r"\S")
 
 _TAG_HEAD_RE = re.compile(
-    rf"\[(?P<close>/)?(?P<name>{_NAME_PATTERN})(?:(?P<separator>[= ])|\])"
+    rf"\[(?P<close>/)?(?P<name>{TAG_NAME_PATTERN})(?:(?P<separator>[= ])|\])"
 )
 
 
@@ -74,9 +75,9 @@ _LINE_END_RE = re.compile(r"[\r\n]")
 _BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
 
-_CLOSE_RE = re.compile(rf"\[/(?P<name>{_NAME_PATTERN})\]")
+_CLOSE_RE = re.compile(rf"\[/(?P<name>{TAG_NAME_PATTERN})\]")
 
-_BRACKET_IN_ATTR_RE = re.compile(rf"\[/?{_NAME_PATTERN}[= ][^\[\]]*\[")
+_BRACKET_IN_ATTR_RE = re.compile(rf"\[/?{TAG_NAME_PATTERN}[= ][^\[\]]*\[")
 
 
 @dataclass(frozen=True, slots=True)
@@ -790,6 +791,9 @@ class TagEnds:
         ``[name]`` and ``[/name]``, such as Gazelle's ``==Heading==``, each
         with its strings. The closing string ends such a tag, and the tags
         left open in it, so it is never opened again after a misnest.
+    :param regex_names: The names of the regex tags. A pattern matches such
+        a tag, so ``[name]`` with one of these names is text, as it is for a
+        delimited tag, whatever the policy for unknown tags.
     """
 
     paragraph: frozenset[str] = frozenset()
@@ -799,6 +803,7 @@ class TagEnds:
     attr_texts: Mapping[str, re.Pattern[str]] = field(default_factory=dict, hash=False)
 
     delimited: Mapping[str, Delimiters] = field(default_factory=dict, hash=False)
+    regex_names: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1159,6 +1164,8 @@ class _TagState:
         pattern it must match (see ``TagEnds``).
     :param delimited: The names of the tags written between two strings,
         which have no ``[name]`` form and are never opened again.
+    :param regex_names: The names of the regex tags, which have no
+        ``[name]`` form either.
     """
 
     __slots__ = (
@@ -1168,6 +1175,7 @@ class _TagState:
         "_reopens",
         "_unknown",
         "attr_texts",
+        "bracketless",
         "delimited",
         "known_tags",
         "raw_ends_at_parent",
@@ -1188,10 +1196,12 @@ class _TagState:
         raw_ends_at_parent: bool = False,
         attr_texts: Mapping[str, re.Pattern[str]] | None = None,
         delimited: frozenset[str] = frozenset(),
+        regex_names: frozenset[str] = frozenset(),
     ) -> None:
         self._open = _NameStack(items)
         self.attr_texts = attr_texts or {}
         self.delimited = delimited
+        self.bracketless = delimited | {name.lower() for name in regex_names}
         self._no_reopen = no_reopen | self._open.scopes.containers | delimited
         self._reopens = reopen_budget > 0
         self.raw_ends_at_parent = raw_ends_at_parent
@@ -1400,7 +1410,7 @@ def _tokenize_tag(
     name = m.name.lower()
     if (
         state.known_tags is not None and name not in state.known_tags
-    ) or name in state.delimited:
+    ) or name in state.bracketless:
         tokens.append(
             Token(TokenKind.LITERAL, text[m.start : m.end], None, m.start, end=m.end)
         )
@@ -1445,9 +1455,7 @@ def _tokenize(
     items: Mapping[str, ItemRule] | None = None,
     no_reopen: frozenset[str] = frozenset(),
     *,
-    raw_ends_at_parent: bool = False,
-    attr_texts: Mapping[str, re.Pattern[str]] | None = None,
-    delimited: Mapping[str, Delimiters] | None = None,
+    ends: TagEnds | None = None,
 ) -> list[Token]:
     """Tokenize BBCode source text into a flat list of tokens.
 
@@ -1459,12 +1467,15 @@ def _tokenize(
     never raw. A tag that is not in ``known_tags`` is kept as text, and
     ``reopen_budget``, ``items`` and ``no_reopen`` are the parser's, so that
     the tags it opens again count as open here too, and the items it ends
-    do not. With ``raw_ends_at_parent``, the closing tag of a tag open
-    around a raw tag ends its content even before its own closing tag. A tag
-    in ``attr_texts`` whose attribute matches its pattern in full is whole
-    at its opening tag, as a self-closing tag is.
+    do not. ``ends`` gives the rest of what the parser knows, and its
+    ``no_reopen`` is ignored for the ``no_reopen`` given here. With its
+    ``raw_ends_at_parent``, the closing tag of a tag open around a raw tag
+    ends its content even before its own closing tag. A tag in its
+    ``attr_texts`` whose attribute matches its pattern in full is whole at
+    its opening tag, as a self-closing tag is. A name in its
+    ``regex_names`` is text in brackets.
 
-    A tag in ``delimited`` is written between its two strings (see
+    A tag in its ``delimited`` is written between its two strings (see
     ``Delimiters``). Its opening string is read before a tag that starts at
     the same place. Its closing string ends it, and a tag inside it that
     would run past that string is text. A raw one is read whole, as its
@@ -1474,6 +1485,9 @@ def _tokenize(
         raw_tags = set()
     if self_closing_tags is None:
         self_closing_tags = set()
+    ends = ends or TagEnds()
+    delimited = ends.delimited
+    raw_ends_at_parent = ends.raw_ends_at_parent
 
     tokens: list[Token] = []
     state = _TagState(
@@ -1484,14 +1498,15 @@ def _tokenize(
         items,
         no_reopen,
         raw_ends_at_parent=raw_ends_at_parent,
-        attr_texts=attr_texts,
-        delimited=frozenset(delimited or ()),
+        attr_texts=ends.attr_texts,
+        delimited=frozenset(delimited),
+        regex_names=ends.regex_names,
     )
     last_end = 0
     scanner = _TagScanner(text)
     found = (
         None
-        if delimited is None or not delimited
+        if not delimited
         else _DelimitedScanner(
             text, delimited, raw_tags, scanner, raw_ends_at_parent=raw_ends_at_parent
         )
@@ -1750,9 +1765,7 @@ def _tokenize_for_parse(
         known_tags,
         items,
         frozenset(tag.lower() for tag in ends.no_reopen) if ends else frozenset(),
-        raw_ends_at_parent=ends is not None and ends.raw_ends_at_parent,
-        attr_texts=ends.attr_texts if ends else None,
-        delimited=ends.delimited if ends else None,
+        ends=ends,
     )
 
 

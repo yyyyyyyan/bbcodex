@@ -184,6 +184,9 @@ class _ResolvedConfig:
                 no_reopen=frozenset(name for name, tag in defs if not tag.reopen),
                 attr_texts=attr_text_patterns(tags),
                 delimited=delimited_tags(tags),
+                regex_names=frozenset(
+                    name for name, tag in defs if tag.pattern is not None
+                ),
             ),
             known_tags=(
                 {name for name, tag in defs if tag.pattern is None}

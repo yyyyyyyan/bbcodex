@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+    from bbcodex.transform import UnknownTagStrategy
+
 import bbcodex
 from bbcodex import (
     BBCode,
@@ -1208,6 +1210,41 @@ class TestTagDefsAreChecked:
         ):
             route({"z": {"template": "x"}})
 
+    @pytest.mark.parametrize("route", _TAG_ROUTES.values(), ids=_TAG_ROUTES.keys())
+    @pytest.mark.parametrize(
+        "name", ["font-size", "_x", "ä", "x y", "", "B", "Font_Size"]
+    )
+    def test_name_the_parser_cant_read_is_rejected(
+        self, route: Callable[[dict[str, Any]], BBCode], name: str
+    ) -> None:
+        """Reject a tag in brackets whose name the parser never reads as a tag."""
+        message = (
+            f"Tag {name!r} can't be written as [{name}]: a tag name holds only "
+            "lowercase ASCII letters, digits, '_', '*' and '#', and doesn't "
+            "start with '_'. The parser lowercases each name that it reads, "
+            "so [B] and [b] are the same tag"
+        )
+        with pytest.raises(ValueError, match=rf"\A{re.escape(message)}\Z"):
+            route({name: TagDef(template="<{content}>")})
+
+    @pytest.mark.parametrize(
+        ("tag_def", "source", "expected"),
+        [
+            pytest.param(TagDef(pattern="zz", replace="y"), "zz", "y", id="regex"),
+            pytest.param(
+                TagDef(template="<{content}>", open="%%", close="%%"),
+                "%%a%%",
+                "<a>",
+                id="between-two-strings",
+            ),
+        ],
+    )
+    def test_name_of_a_tag_not_in_brackets_is_free(
+        self, tag_def: TagDef, source: str, expected: str
+    ) -> None:
+        """Accept any name for a tag that is never written as ``[name]``."""
+        assert BBCode(extra_tags={"my-tag": tag_def}).convert(source) == expected
+
     def test_key_not_a_string_is_named(self) -> None:
         """Name a tag name that is not a string, apart from its definition."""
         with pytest.raises(
@@ -1442,6 +1479,53 @@ class TestUnknownTags:
         """Verify default unknown_tags is passthrough (from common profile)."""
         result = BBCode().convert("[foo]bar[/foo]")
         assert result == r"\[foo\]bar\[/foo\]"
+
+    @pytest.mark.parametrize(
+        ("strategy", "expected"),
+        [
+            pytest.param("passthrough", r"\[foo_bar\]x\[/foo_bar\] \[a_b=1\]y"),
+            pytest.param("strip", "x y"),
+        ],
+    )
+    def test_name_with_an_underscore_is_a_tag(
+        self, strategy: Literal["passthrough", "strip"], expected: str
+    ) -> None:
+        """Read an unknown name with ``_`` as a tag, as any other name."""
+        bb = BBCode(unknown_tags=strategy)
+        assert bb.convert("[foo_bar]x[/foo_bar] [a_b=1]y") == expected
+
+    @pytest.mark.parametrize("unknown_tags", ["passthrough", "strip", "error"])
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("[hr_pair]x[/hr_pair]", id="underscore"),
+            pytest.param("[previewyoutube]x[/previewyoutube]", id="letters"),
+        ],
+    )
+    def test_name_of_a_regex_tag_is_text(
+        self, unknown_tags: UnknownTagStrategy, source: str
+    ) -> None:
+        """Keep a regex tag's name in brackets as text, as a delimited tag's is."""
+        bb = BBCode(profile="steam", unknown_tags=unknown_tags)
+        expected = source.replace("[", "\\[").replace("]", "\\]")
+        assert (bb.convert(source), bb.validate(source), bb.fix(source)) == (
+            expected,
+            [],
+            source,
+        )
+
+    def test_name_with_an_underscore_is_reported(self) -> None:
+        """Report and close an unknown tag whose name holds ``_``."""
+        bb = BBCode(unknown_tags="error")
+        source = "[foo_bar]x[/foo_bar] [a_b=1]y"
+        with pytest.raises(UnknownTagError, match=r"\[foo_bar\] at position 0"):
+            bb.convert(source)
+        assert bb.validate(source) == [
+            ValidationIssue("foo_bar", "Unknown tag", 0),
+            ValidationIssue("a_b", "Unclosed tag", 21),
+            ValidationIssue("a_b", "Unknown tag", 21),
+        ]
+        assert bb.fix(source) == "[foo_bar]x[/foo_bar] [a_b=1]y[/a_b]"
 
     @pytest.mark.parametrize("value", ["drop", "Strip", ""])
     def test_invalid_value_names_it_and_the_valid_ones(self, value: str) -> None:

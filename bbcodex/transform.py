@@ -61,6 +61,7 @@ from bbcodex.parser import (
     QUOTES,
     raw_contents,
     RawContent,
+    TAG_NAME_PATTERN,
     TagEnds,
 )
 
@@ -562,7 +563,7 @@ def _text_match(tag_def: TagDef, text: str) -> re.Match[str] | None:
     return _compile_attr_pattern(tag_def.text_pattern).fullmatch(text)
 
 
-_TAG_START_RE = re.compile(r"\[(?:/|[a-zA-Z0-9*#]|\Z)")
+_TAG_START_RE = re.compile(rf"\[(?:/|{TAG_NAME_PATTERN}|\Z)")
 """Matches a string that starts as a ``[name]`` or ``[/name]`` tag does."""
 
 
@@ -1206,7 +1207,7 @@ _FILLER_START = ord(_SLOT)
 _FILLER_END = sys.maxunicode + 1
 _SLOT_RE = re.compile(f"{_SLOT}(\\d+){_SLOT}")
 _ESCAPED_SLOT = f"{_SLOT}0{_SLOT}"
-_CLOSING_TAG_RE = re.compile(r"\[/[a-zA-Z0-9*#]+\]")
+_CLOSING_TAG_RE = re.compile(rf"\[/{TAG_NAME_PATTERN}\]")
 
 
 def apply_regex_tags(

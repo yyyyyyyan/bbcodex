@@ -118,6 +118,25 @@ class TestTokenizer:
                 id="close-with-named-pair-is-text",
             ),
             pytest.param(
+                "[font_size=24]x[/FONT_SIZE]",
+                [
+                    Token(TokenKind.OPEN, "font_size", "24", 0),
+                    Token(TokenKind.TEXT, "x", None, 14),
+                    Token(TokenKind.CLOSE, "font_size", None, 15),
+                ],
+                id="underscore-in-name",
+            ),
+            pytest.param(
+                "[theme_item_ a=b]",
+                [Token(TokenKind.OPEN, "theme_item_", "a=b", 0, spaced=True)],
+                id="underscore-at-the-end-of-a-name",
+            ),
+            pytest.param(
+                "[_x] [__]",
+                [Token(TokenKind.TEXT, "[_x] [__]", None, 0)],
+                id="underscore-first-is-text",
+            ),
+            pytest.param(
                 "[MP3 / 320]",
                 [Token(TokenKind.TEXT, "[MP3 / 320]", None, 0)],
                 id="space-without-named-pair-is-text",
@@ -406,6 +425,16 @@ class TestTokenizerStaysLinear:
                 _space_heads_in_quotes, 4_000, 32_000, id="space-heads-in-quotes"
             ),
             pytest.param(_release_labels, 4_000, 32_000, id="release-labels"),
+            pytest.param(
+                lambda n: "[a" + "_" * n, 25_000, 200_000, id="long-underscore-name"
+            ),
+            pytest.param(lambda n: "[a_b " * n, 4_000, 32_000, id="underscore-heads"),
+            pytest.param(
+                lambda n: "[/a_" * n, 25_000, 200_000, id="underscore-closers"
+            ),
+            pytest.param(
+                lambda n: "[a_b=x[" * n, 4_000, 32_000, id="underscore-heads-in-values"
+            ),
         ],
     )
     def test_time_grows_linearly(
@@ -425,7 +454,9 @@ class TestTokenizerStaysLinear:
         """Scan the text past each raw tag once when a parent can end it."""
 
         def tokenize(text: str) -> list[Token]:
-            return _tokenize(text, raw_tags={"code"}, raw_ends_at_parent=True)
+            return _tokenize(
+                text, raw_tags={"code"}, ends=TagEnds(raw_ends_at_parent=True)
+            )
 
         assert_scales_linearly(lambda n: unit * n, tokenize, small=10_000, large=80_000)
 
@@ -593,7 +624,7 @@ class TestAttrTexts:
 
     def test_tokenizer_marks_the_tag_whole(self) -> None:
         """Mark the opening tag whole when its attribute matches the pattern."""
-        tokens = _tokenize("[img=/a.png]", attr_texts=self._ENDS.attr_texts)
+        tokens = _tokenize("[img=/a.png]", ends=self._ENDS)
         assert tokens == [Token(TokenKind.OPEN, "img", "/a.png", 0, whole=True)]
 
     @pytest.mark.parametrize(
@@ -649,7 +680,7 @@ class TestDelimitedTags:
 
     def test_tokens(self) -> None:
         """Open at the first string and close at the second, each with its end."""
-        tokens = _tokenize("==a==", delimited=self._ENDS.delimited)
+        tokens = _tokenize("==a==", ends=self._ENDS)
         assert [(t.kind, t.name, t.position, t.end) for t in tokens] == [
             (TokenKind.OPEN, "h2", 0, 2),
             (TokenKind.TEXT, "a", 2, 3),
@@ -1427,7 +1458,7 @@ class TestTokenizerRawTags:
             ),
             pytest.param(
                 "[quote][code]x[/quote]y[/code]",
-                {"raw_tags": {"code"}, "raw_ends_at_parent": True},
+                {"raw_tags": {"code"}, "ends": TagEnds(raw_ends_at_parent=True)},
                 [
                     Token(TokenKind.OPEN, "quote", None, 0),
                     Token(TokenKind.OPEN, "code", None, 7),
@@ -1440,7 +1471,7 @@ class TestTokenizerRawTags:
             ),
             pytest.param(
                 "[code]x[/quote]y[/code]",
-                {"raw_tags": {"code"}, "raw_ends_at_parent": True},
+                {"raw_tags": {"code"}, "ends": TagEnds(raw_ends_at_parent=True)},
                 [
                     Token(TokenKind.OPEN, "code", None, 0),
                     Token(TokenKind.LITERAL, "x[/quote]y", None, 6),
@@ -1450,7 +1481,7 @@ class TestTokenizerRawTags:
             ),
             pytest.param(
                 "[quote][code]x[/CODE][/quote]",
-                {"raw_tags": {"code"}, "raw_ends_at_parent": True},
+                {"raw_tags": {"code"}, "ends": TagEnds(raw_ends_at_parent=True)},
                 [
                     Token(TokenKind.OPEN, "quote", None, 0),
                     Token(TokenKind.OPEN, "code", None, 7),
@@ -1592,7 +1623,7 @@ class TestRawContentSpans:
             raw_tags={"plain"},
             reopen_budget=100,
             no_reopen=frozenset({"u", "b"}),
-            raw_ends_at_parent=True,
+            ends=TagEnds(raw_ends_at_parent=True),
         )
         assert tokens[-3:] == [
             Token(TokenKind.END, "plain", None, 22),
