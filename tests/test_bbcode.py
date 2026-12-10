@@ -1713,6 +1713,98 @@ class TestGazelleHeadings:
         assert bb.convert(bb.fix(source)) == bb.convert(source)
 
     @pytest.mark.parametrize(
+        ("source", "expected", "fixed"),
+        [
+            pytest.param(
+                "==[code][/b]==Q",
+                "## `[/b]`\n\nQ",
+                "==[code][/b][/code]==Q",
+                id="code",
+            ),
+            pytest.param(
+                "==[pre][/b]==Q", "## `[/b]`\n\nQ", "==[pre][/b][/pre]==Q", id="pre"
+            ),
+            pytest.param(
+                "==[plain][/b]==Q",
+                "## \\[/b\\]\n\nQ",
+                "==[plain][/b][/plain]==Q",
+                id="plain",
+            ),
+            pytest.param(
+                "==[tex][/b]==Q",
+                "## $$\\[/b\\]$$\n\nQ",
+                "==[tex][/b][/tex]==Q",
+                id="tex",
+            ),
+            pytest.param(
+                "Intro\n==Setup [code]make [/b]==\nRun it.",
+                "Intro\n\n## Setup `make [/b]`\n\nRun it.",
+                "Intro\n==Setup [code]make [/b][/code]==\nRun it.",
+                id="between-lines",
+            ),
+            pytest.param(
+                "==[code]x[/b]==Q[/code]",
+                "## `x[/b]`\n\nQ\\[/code\\]",
+                "==[code]x[/b][/code]==Q[/code]",
+                id="own-closing-tag-after-the-heading",
+            ),
+        ],
+    )
+    def test_raw_tag_left_open_ends_at_the_closing_string(
+        self, source: str, expected: str, fixed: str
+    ) -> None:
+        """End a raw tag's content at the heading's ``==``, and read no text twice.
+
+        A closing tag of no open tag ends no raw tag, but the heading's
+        closing string after it ends the heading, and the raw tag with it.
+        """
+        bb = BBCode(profile="gazelle")
+        assert bb.convert(source) == expected
+        assert bb.fix(source) == fixed
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected", "fixed"),
+        [
+            pytest.param(
+                "[b]==x[/b][plain]y[/u]==[b]Q[/b][/plain]",
+                "## **x**y\\[/u\\]==\\[b\\]Q\\[/b\\]",
+                "[b]==x==[/b][plain]y[/u]==[b]Q[/b][/plain]",
+                id="own-closing-tag",
+            ),
+            pytest.param(
+                "[b]==x[/b][code]y[/u]==[i]Q[/i]",
+                "## **x**`y[/u]==[i]Q[/i]`",
+                "[b]==x==[/b][code]y[/u]==[i]Q[/i][/code]",
+                id="left-open",
+            ),
+        ],
+    )
+    def test_raw_tag_runs_past_a_heading_that_a_misnest_ended(
+        self, source: str, expected: str, fixed: str
+    ) -> None:
+        """Read past the ``==`` of a heading that ``[/b]`` closed, as raw text."""
+        bb = BBCode(profile="gazelle")
+        assert bb.convert(source) == expected
+        assert bb.fix(source) == fixed
+        assert bb.fix(fixed) == fixed
+        assert bb.convert(fixed) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("==[code]x==Q", "==`x==Q`", id="raw-tag"),
+            pytest.param("==[b]x==Q", "## **x**\n\nQ", id="bold"),
+        ],
+    )
+    def test_tag_left_open_without_a_closing_tag(
+        self, source: str, expected: str
+    ) -> None:
+        """Make no heading past a raw tag left open, and end a bold one at ``==``."""
+        assert BBCode(profile="gazelle").convert(source) == expected
+
+    @pytest.mark.parametrize(
         "source", ["[b]==[/b]==", "[b]==[/b]x==", "a[u]===[/u]===b"]
     )
     def test_fix_leaves_out_an_empty_heading(self, source: str) -> None:
@@ -1733,6 +1825,9 @@ class TestGazelleHeadings:
             pytest.param(lambda n: "==x" * n, id="openers"),
             pytest.param(lambda n: "[[x" * n, id="wiki-openers"),
             pytest.param(lambda n: "== [code] " * n, id="unclosed-raw-tags"),
+            pytest.param(
+                lambda n: "==[code][/b]==\n" * n, id="raw-tags-left-open-in-headings"
+            ),
             pytest.param(lambda n: "==" + "x" * (8 * n), id="long-content"),
             pytest.param(lambda n: "a == b [code]x == y[/code]\n" * n, id="raw-lines"),
             pytest.param(lambda n: "[b]==x[/b]==" * n, id="misnests"),

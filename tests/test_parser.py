@@ -1063,6 +1063,24 @@ class TestDelimitedTags:
         nodes = parse("==[code]a==b[/code]==", raw_tags={"code"}, ends=self._ENDS)
         assert [node.name for node in nodes if isinstance(node, TagNode)] == ["h2"]
 
+    def test_raw_tag_left_open_ends_at_the_closing_string(self) -> None:
+        """End a raw tag's content at ``==``, past a closing tag that ends nothing.
+
+        With ``raw_ends_at_parent``, the closing tag lets the heading close,
+        and the text after the heading is read once.
+        """
+        ends = TagEnds(delimited=self._ENDS.delimited, raw_ends_at_parent=True)
+        nodes = parse("==[code][/b]==Q", raw_tags={"code"}, ends=ends)
+        assert nodes == (
+            TagNode(
+                "h2",
+                None,
+                (TagNode("code", None, (TextNode("[/b]", 8),), position=2),),
+                position=0,
+            ),
+            TextNode("Q", 14),
+        )
+
     def test_unclosed_raw_tag_makes_no_tag(self) -> None:
         """Make no heading from a ``==`` whose line holds a raw tag left open."""
         nodes = parse("a == b [code]x == y", raw_tags={"code"}, ends=self._ENDS)
