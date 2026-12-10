@@ -3666,26 +3666,13 @@ def _lengthen_code_spans(template: str, plain: str) -> str:
 
 
 def _one_code_span(template: str) -> re.Match[str] | None:
-    """Match a template that is one code span with fixed text beside ``{content}``.
-
-    Such a template, such as a span around ``{content}()``, writes its
-    content as code. A span that holds ``{content}`` alone is read by
-    ``_CODE_SPAN_RE``, as in any other template.
-    """
+    """Match a template that is one code span with fixed text beside ``{content}``."""
     m = _ONE_CODE_SPAN_RE.fullmatch(template)
     return m if m is not None and (m["before"] or m["after"]) else None
 
 
 def _lengthen_one_code_span(m: re.Match[str], plain: str) -> str:
-    """Write a one-span template with a delimiter and padding that fit the content.
-
-    One space just inside each delimiter of the template, as in a span around
-    ``{content}`` with a space on each side, is padding, which Markdown
-    drops. It stays one space, and then the span's text shows as it is,
-    whatever it starts or ends with.
-    Otherwise the span gets a space inside each delimiter when its text
-    starts or ends with a backtick, or has a space at both ends.
-    """
+    """Write a one-span template with a delimiter and padding that fit the content."""
     runs = _BACKTICK_RUN_RE.findall(plain)
     longest = max((len(run) for run in runs), default=0)
     delimiter = "`" * max(len(m.group(1)), longest + 1 if runs else 0)
