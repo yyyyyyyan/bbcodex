@@ -268,6 +268,28 @@ class TestCodeAndLists:
         """Render XenForo's ``[ICODE]`` as a code span wherever it stands."""
         assert BBCode(profile="xenforo").convert(source) == expected
 
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param("```{content}```", "x ```a``` y", id="span"),
+            pytest.param("```{content}()```", "x ```a()``` y", id="span-with-text"),
+            pytest.param("```\n{content}\n```", "x\n\n```\na\n```\n\ny", id="fence"),
+            pytest.param("~~~{content}~~~", "x\n\n~~~a~~~\n\ny", id="tilde"),
+        ],
+    )
+    def test_template_with_three_backticks(self, template: str, expected: str) -> None:
+        """Keep a template that opens and closes backticks on one line in its line."""
+        bb = BBCode(extra_tags={"t": TagDef(template=template)})
+        assert bb.convert("x [t]a[/t] y") == expected
+
+    def test_three_backtick_span_stays_in_a_heading(self) -> None:
+        """Join the lines of a heading that starts with a three-backtick span."""
+        tags = {
+            "t": TagDef(template="```{content}```"),
+            "h": TagDef(template="# {content}", single_line=True),
+        }
+        assert BBCode(extra_tags=tags).convert("[h][t]a[/t]\nx[/h]") == "# ```a``` x"
+
 
 class TestDefaults:
     """Test default profile and preset configuration."""
