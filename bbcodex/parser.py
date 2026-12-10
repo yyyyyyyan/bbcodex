@@ -18,7 +18,7 @@ from typing import Literal, NamedTuple, TYPE_CHECKING
 from bbcodex.ast import Node, TagNode, TextNode
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterator, Mapping
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
 MAX_NESTING_DEPTH = 100
 """Deepest tag nesting the parser builds; deeper opening tags stay text.
@@ -1434,36 +1434,36 @@ def _find_raw_close(text: str, name: str, start: int) -> int:
 
 
 def _find_parent_close(
-    text: str, start: int, state: _TagState
+    text: str, start: int, state: _TagState, limit: int
 ) -> tuple[int, str | None]:
-    """Find the first closing tag that ends a tag open around a raw tag.
+    """Find the first closing tag before ``limit`` that ends a tag around a raw tag.
 
-    Return where it starts and its name, or the end of the text and ``None``.
+    Return where it starts and its name, or ``limit`` and ``None``.
     """
-    for m in _CLOSE_RE.finditer(text, start):
+    for m in _CLOSE_RE.finditer(text, start, limit):
         closer = str(m.group("name")).lower()
         if state.ends_raw(closer):
             return m.start(), closer
-    return len(text), None
+    return limit, None
 
 
 def _find_raw_end(
-    text: str, name: str, start: int, state: _TagState
+    text: str, name: str, start: int, state: _TagState, limit: int
 ) -> tuple[int, int, str | None]:
-    """Find the first closing tag of a raw tag or of a tag open around it.
+    """Find the first closing tag before ``limit`` of a raw tag or of a tag around it.
 
     Return the position of the raw tag's own closing tag, or ``-1`` when
     another tag's comes first or there is none, and then where the content
     ends and the name of the closing tag that ends it, as
     ``_find_parent_close`` does.
     """
-    for m in _CLOSE_RE.finditer(text, start):
+    for m in _CLOSE_RE.finditer(text, start, limit):
         closer = str(m.group("name")).lower()
         if closer == name:
             return m.start(), m.start(), None
         if state.ends_raw(closer):
             return -1, m.start(), closer
-    return -1, len(text), None
+    return -1, limit, None
 
 
 def _emit_raw_content(
@@ -1472,6 +1472,7 @@ def _emit_raw_content(
     name: str,
     content_start: int,
     state: _TagState,
+    around: Sequence[_Delimited],
 ) -> int:
     """Append the content of a raw tag to ``tokens``, and return where it ends.
 
@@ -1484,14 +1485,23 @@ def _emit_raw_content(
     closed takes the closing tag. With ``state.raw_ends_at_parent``,
     the closing tag of a tag open around it ends the content even when the
     raw tag's own closing tag comes later, and the raw tag is unclosed.
+    In a delimited tag that is still open, the content ends at its closing
+    string at the latest, as at a closing tag, and the raw tag is unclosed.
+    ``around`` holds the delimited tags around the raw tag, innermost last,
+    and those that a closing tag has already ended don't end the content.
     """
+    inside = next((d for d in reversed(around) if state.closes_open_tag(d.name)), None)
+    limit = len(text) if inside is None else inside.content_end
     if state.raw_ends_at_parent:
-        close_pos, end, closer = _find_raw_end(text, name, content_start, state)
+        close_pos, end, closer = _find_raw_end(text, name, content_start, state, limit)
     else:
         close_pos = state.find_raw_close(text, name, content_start)
-        end, closer = len(text), None
+        end, closer = limit, None
         if close_pos == -1:
-            end, closer = _find_parent_close(text, content_start, state)
+            end, closer = _find_parent_close(text, content_start, state, limit)
+    close_end = close_pos + len(name) + _CLOSING_TAG_OVERHEAD
+    if close_pos != -1 and close_end > limit:
+        close_pos = -1
     if close_pos == -1:
         if content_start < end:
             tokens.append(
@@ -1516,7 +1526,6 @@ def _emit_raw_content(
                 end=close_pos,
             )
         )
-    close_end = close_pos + len(name) + _CLOSING_TAG_OVERHEAD
     tokens.append(Token(TokenKind.CLOSE, name, None, close_pos, end=close_end))
     return close_end
 
@@ -1526,11 +1535,14 @@ def _tokenize_tag(
     text: str,
     tokens: list[Token],
     state: _TagState,
+    around: Sequence[_Delimited],
 ) -> int:
     """Append the tokens of one tag, and of the raw content after a raw tag.
 
     Return the position where tokenizing goes on. A ``named`` match is
-    its tag around the text between the brackets.
+    its tag around the text between the brackets. The content of a raw
+    tag goes no further than the closing string of the innermost delimited
+    tag in ``around`` that is still open.
     """
     if m.named:
         tokens.append(Token(TokenKind.OPEN, m.name, None, m.start, end=m.start + 1))
@@ -1574,7 +1586,7 @@ def _tokenize_tag(
     if whole or name in state.self_closing_tags:
         return m.end
     if name in state.raw_tags:
-        return _emit_raw_content(tokens, text, name, m.end, state)
+        return _emit_raw_content(tokens, text, name, m.end, state, around)
     state.open(name, m.attr)
     return m.end
 
@@ -1615,8 +1627,11 @@ def _tokenize(
     A tag in its ``delimited`` is written between its two strings (see
     ``Delimiters``). Its opening string is read before a tag that starts at
     the same place. Its closing string ends it, and a tag inside it that
-    would run past that string is text. A raw one is read whole, as its
-    content can't hold a tag.
+    would run past that string is text. The content of a raw tag inside
+    it that is not closed before that string ends there, unless a closing
+    tag has already ended the delimited tag: then the content runs on, and
+    holds the closing string. A raw one is read whole, as its content
+    can't hold a tag.
     """
     if raw_tags is None:
         raw_tags = set()
@@ -1676,7 +1691,9 @@ def _tokenize(
                 closers.append(d)
         elif m is not None:
             _add_text_token(tokens, state, text, last_end, m.start)
-            last_end = _tokenize_tag(m, text, tokens, state)
+            last_end = _tokenize_tag(m, text, tokens, state, closers)
+            while closers and closers[-1].content_end < last_end:
+                closers.pop()
         elif closers:
             closer = closers.pop()
             _add_text_token(tokens, state, text, last_end, closer.content_end)
