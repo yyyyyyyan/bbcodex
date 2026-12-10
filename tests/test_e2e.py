@@ -196,8 +196,18 @@ class TestXenforoMedia:
             ),
             pytest.param(
                 "[url]see [media=youtube]abc[/media][/url]",
-                "see abc",
+                "see &lt;<https://www.youtube.com/watch?v=abc>>",
                 id="inside-a-link-with-text",
+            ),
+            pytest.param(
+                "[img][media=youtube]abc[/media][/img]",
+                "![](https://www.youtube.com/watch?v=abc)",
+                id="inside-an-image",
+            ),
+            pytest.param(
+                "[media=youtube][media=vimeo]1[/media][/media]",
+                "Media (youtube): <https://vimeo.com/1>",
+                id="inside-another-embed",
             ),
             pytest.param(
                 "[media=youtube] abc:12 [/media]",

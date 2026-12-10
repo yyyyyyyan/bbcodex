@@ -1162,19 +1162,34 @@ class TestParseTagDef:
             "a b",
         ]
 
-    def test_role_tag_cannot_name_a_list_of_variants(self) -> None:
-        """Reject a ``variant`` field that names a list, which text picks from."""
-        roles = {
-            "box": TagDef(
-                template="{content}",
-                variants={"w": (TagDef(template="w {text.1}", text_pattern="(.+)"),)},
-            )
-        }
+    @pytest.mark.parametrize(
+        "variant",
+        [
+            pytest.param(
+                (TagDef(template="w {text.1}", text_pattern=r"(\d+)"),), id="list"
+            ),
+            pytest.param(
+                TagDef(template="w {text.1}", text_pattern=r"(\d+)"), id="one"
+            ),
+        ],
+    )
+    def test_role_tag_cannot_name_a_variant_that_reads_the_text(
+        self, variant: TagDef | tuple[TagDef, ...]
+    ) -> None:
+        """Reject a ``variant`` field that names a variant the text decides on."""
+        roles = {"box": TagDef(template="box {content}", variants={"w": variant})}
         preset = PresetDef(roles=roles, layers=["gfm"])
-        with pytest.raises(ValueError, match="defines as a list that the tag's text"):
+        with pytest.raises(ValueError, match="applies only when the tag's text"):
             BBCode(preset=preset, extra_tags={"x": TagDef(role="box", variant="w")})
         bb = BBCode(preset=preset, extra_tags={"x": TagDef(role="box")})
-        assert bb.convert("[x=w]y[/x]") == "w y"
+        assert [bb.convert(f"[x=w]{t}[/x]") for t in ("12", "ab")] == ["w 12", "box ab"]
+
+    def test_item_cannot_take_a_role_that_reads_the_text(self) -> None:
+        """Reject an item whose role sets ``text_pattern``, naming the tag and role."""
+        roles = {"at": TagDef(template="@{text.1}", text_pattern="@?+(.*+)")}
+        preset = PresetDef(roles=roles, layers=["gfm"])
+        with pytest.raises(ValueError, match=r"^Tag 'x' is an item, but role 'at'"):
+            BBCode(preset=preset, extra_tags={"x": TagDef(role="at", item_of="l")})
 
     def test_variant_error_on_a_profile_tag_names_the_tag(self) -> None:
         """Call a profile's tag a tag, not a preset role, in a variant's error."""

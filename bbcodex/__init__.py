@@ -295,16 +295,26 @@ def _bind_roles(
             raise ValueError(msg)
         if tag_def.variant is not None:
             picked = pick_variant(role_def, tag_def.variant)
-            if isinstance(picked, tuple):
+            if picked is not role_def and (
+                isinstance(picked, tuple) or picked.text_pattern is not None
+            ):
                 msg = (
                     f"Tag '{name}' names variant '{tag_def.variant}' of role "
-                    f"'{tag_def.role}', which {preset} defines as a list that "
-                    "the tag's text picks from; use the attribute to pick it"
+                    f"'{tag_def.role}', which {preset} applies only when the "
+                    "tag's text matches its text_pattern; use the attribute "
+                    "to pick it"
                 )
                 raise ValueError(msg)
             role_def = dataclasses.replace(
                 picked, self_closing=role_def.self_closing, variants=None
             )
+        if tag_def.item_of is not None and role_def.text_pattern is not None:
+            msg = (
+                f"Tag '{name}' is an item, but role '{tag_def.role}' sets "
+                f"text_pattern in {preset}, which an item can't read; remove "
+                "item_of or use another role"
+            )
+            raise ValueError(msg)
         if tag_def.pattern is not None:
             bound[name] = TagDef(
                 pattern=tag_def.pattern,

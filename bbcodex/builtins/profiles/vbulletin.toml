@@ -20,7 +20,8 @@ raw = true
 template = "<{text|url}>"
 
 # The editor writes [MENTION=12]bob[/MENTION], and a post may hold
-# [MENTION=12]@bob[/MENTION]. Both show one @.
+# [MENTION=12]@bob[/MENTION]. Both show one @. The name is the text after
+# it, on one line, without the markup of the tags inside the mention.
 [tags.mention]
 template = "@{text.1}"
 text_pattern = '@?+(.*+)'

@@ -500,7 +500,7 @@ def attr_text_patterns(tags: Mapping[str, TagDef]) -> dict[str, re.Pattern[str]]
     }
 
 
-_TEXT_INDEX_RE = re.compile(r"\{text\.([1-9][0-9]*)")
+_TEXT_INDEX_RE = re.compile(r"\{text\.([1-9][0-9]*)(?:\|[^}]*)?\}")
 
 
 def _check_text_pattern(tag_def: TagDef, regex: list[str]) -> None:
@@ -909,7 +909,46 @@ def _freeze_variants(tag_def: TagDef) -> None:
         for value, listed in tag_def.variants.items()
     }
     _check_variants(frozen)
+    _check_text_variants(tag_def, frozen)
     object.__setattr__(tag_def, "variants", MappingProxyType(frozen))
+
+
+def _check_text_variants(
+    tag_def: TagDef, variants: Mapping[str, TagDef | tuple[TagDef, ...]]
+) -> None:
+    """Reject a variant that reads the text but lays out its content otherwise.
+
+    A tag's children are laid out before its text is known, so they follow
+    the tag's own definition. A variant that sets ``text_pattern`` must
+    then lay them out the same way: hold blocks, and render as a block,
+    exactly when the tag's own definition does. An item, and a tag that
+    holds items, lay out their content by item, so no such variant applies
+    to them.
+
+    :param tag_def: The definition whose variants to check.
+    :param variants: Its variants, by attribute value.
+    :raises ValueError: If a variant that sets ``text_pattern`` lays out its
+        content otherwise than the tag's own definition.
+    """
+    for value, listed in variants.items():
+        for variant in listed if isinstance(listed, tuple) else (listed,):
+            if variant.text_pattern is None:
+                continue
+            if tag_def.item_of is not None or tag_def.template_item is not None:
+                msg = (
+                    f"TagDef variant {value!r} sets text_pattern, but the tag is "
+                    "an item or holds items, whose text no pattern reads"
+                )
+                raise ValueError(msg)
+            if _holds_blocks(variant) != _holds_blocks(tag_def) or (
+                _renders_as_block(variant) != _renders_as_block(tag_def)
+            ):
+                msg = (
+                    f"TagDef variant {value!r} sets text_pattern, so it renders "
+                    "content that the tag's own definition laid out; make both "
+                    "render as a block, or neither"
+                )
+                raise ValueError(msg)
 
 
 _CONTAINER_FIELDS = ("template", "template_no_attr", "template_with_attr")
@@ -2107,33 +2146,57 @@ def _holds_blocks(tag_def: TagDef) -> bool:
     )
 
 
-def _definition(
-    tags: dict[str, TagDef], node: TagNode, text: str | None = None
-) -> TagDef | None:
-    """Return a tag's definition, or its variant for the tag's attribute and text.
+def _variant_entries(tag_def: TagDef, attr: str | None) -> tuple[TagDef, ...]:
+    """Return the variant of a definition for a tag's attribute, as a tuple.
 
     The key is the attribute's first value, as ``{attr.0}`` writes it,
     without its quotes and edge whitespace. When the attribute holds only
     named pairs, it is the whole attribute, without the quotes that wrap it,
-    as ``attr_pattern`` reads it. ``pick_variant`` matches the key. A
-    variant that sets ``text_pattern`` applies when the pattern matches
+    as ``attr_pattern`` reads it. ``pick_variant`` matches the key. A list
+    of variants comes back as it is, and one variant, or the definition
+    itself, as a tuple of one.
+    """
+    if tag_def.variants is None or attr is None:
+        return (tag_def,)
+    key = parse_attrs(attr).get(_POSITIONAL_KEY)
+    if key is None:
+        key = _unquote_attr(attr)
+    chosen = pick_variant(tag_def, key.strip())
+    return chosen if isinstance(chosen, tuple) else (chosen,)
+
+
+def _definition(tags: dict[str, TagDef], node: TagNode, text: str) -> TagDef | None:
+    """Return a tag's definition, or its variant for the tag's attribute and text.
+
+    A variant that sets ``text_pattern`` applies when the pattern matches
     ``text``, the first of a list that does, and otherwise the tag's own
-    definition applies. Before the tag's text is known, when ``text`` is
-    ``None``, the first is taken.
+    definition applies.
     """
     tag_def = tags.get(node.name)
-    if tag_def is None or tag_def.variants is None or node.attr is None:
-        return tag_def
-    key = parse_attrs(node.attr).get(_POSITIONAL_KEY)
-    if key is None:
-        key = _unquote_attr(node.attr)
-    chosen = pick_variant(tag_def, key.strip())
-    for entry in chosen if isinstance(chosen, tuple) else (chosen,):
-        if text is None or entry is tag_def or entry.text_pattern is None:
-            return entry
-        if _text_match(entry, text) is not None:
+    if tag_def is None:
+        return None
+    for entry in _variant_entries(tag_def, node.attr):
+        if entry.text_pattern is None or _text_match(entry, text) is not None:
             return entry
     return tag_def
+
+
+def _candidates(tags: dict[str, TagDef], node: TagNode) -> tuple[TagDef, ...]:
+    """Return each definition that can render a tag, before its text is known.
+
+    A variant that sets ``text_pattern`` renders the tag only when its
+    pattern matches the text, so the tag's own definition may render it
+    too, and comes last. The children are laid out before the text is
+    known, by the last definition, which ``_check_text_variants`` keeps in
+    step with the variants before it.
+    """
+    tag_def = tags.get(node.name)
+    if tag_def is None:
+        return ()
+    entries = _variant_entries(tag_def, node.attr)
+    if entries[-1] is tag_def or all(e.text_pattern is None for e in entries):
+        return entries
+    return (*entries, tag_def)
 
 
 def pick_variant(tag_def: TagDef, key: str) -> TagDef | tuple[TagDef, ...]:
@@ -2166,7 +2229,8 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
     parts too. A table is one when markup that holds no block, such as
     bold, is not around it, and ``_is_pipe_table`` accepts it.
     """
-    tag_def = _definition(tags, node)
+    candidates = _candidates(tags, node)
+    tag_def = candidates[-1] if candidates else None
     inline_only = parent.inline_only or (
         tag_def is not None and not _holds_blocks(tag_def)
     )
@@ -2230,9 +2294,9 @@ def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
                 return False
             continue
         node = _with_attr_text(node, tags)
-        tag_def = _definition(tags, node)
-        if tag_def is not None and (
+        if any(
             tag_def.pipe_table is not None or _renders_as_block(tag_def)
+            for tag_def in _candidates(tags, node)
         ):
             return False
         pending.extend(node.children)
@@ -2705,6 +2769,12 @@ def _render_template(
         return None
     template, mode, attr = chosen
     attr = _pick_attr(attr, tag_def)
+    parsed = _parse_template(template)
+    values = (
+        _PlaceholderValues.read(parsed, text, attr, walk.value, groups)
+        if parsed.group_uses
+        else None
+    )
     budget, syntax = walk.budget, walk.syntax
     if mode != "distribute":
         content = _code_blocks_inline(template, content)
@@ -2732,6 +2802,7 @@ def _render_template(
                 groups=groups,
             ),
             text,
+            values,
         )
 
     if tag_def.raw and "\n{content}\n" in template:
@@ -2761,7 +2832,7 @@ def _render_template(
         )
         + separator
     )
-    return _with_text(template, rendered, text)
+    return _with_text(template, rendered, text, values)
 
 
 def _code_blocks_inline(template: str, content: str) -> str:
@@ -3226,11 +3297,25 @@ def _size_bound(
     )
 
 
-def _with_text(template: str, rendered: str, text: str) -> tuple[str, str]:
-    """Pass up the children's text, or the Markdown when the template hides them."""
+def _with_text(
+    template: str,
+    rendered: str,
+    text: str,
+    values: _PlaceholderValues | None = None,
+) -> tuple[str, str]:
+    """Pass up the children's text, or the Markdown when the template hides them.
+
+    A template that shows only groups of the text, ``{text.N}``, writes a
+    value made from it, as a mention's ``@{text.1}`` does. It passes up
+    that value as text: the template with each placeholder's value from
+    ``values``, unescaped. So a link around a mention reads ``@bob``, and
+    one around an embedded video reads the video's URL.
+    """
     parsed = _parse_template(template)
-    if parsed.content_uses or parsed.text_uses:
+    if parsed.content_uses or parsed.text_uses > parsed.group_uses:
         return rendered, text
+    if parsed.group_uses and values is not None:
+        return rendered, _TEMPLATE_PLACEHOLDER_RE.sub(values.of, template)
     return rendered, rendered
 
 
@@ -3680,7 +3765,10 @@ class _Template:
     :param text: The template.
     :param lines: The template's lines, marked for code fences.
     :param content_uses: How many ``{content}`` placeholders it has.
-    :param text_uses: How many ``{text}`` placeholders it has.
+    :param text_uses: How many ``{text}`` placeholders it has, ``{text.N}``
+        included.
+    :param group_uses: How many of those are ``{text.N}``, a group of the
+        tag's ``text_pattern``.
     :param keyed: Whether a placeholder reads an ``{attr.KEY}``.
     :param lengthens: Whether it holds a code fence or a code span that can
         grow.
@@ -3700,6 +3788,7 @@ class _Template:
     lines: tuple[_TemplateLine, ...]
     content_uses: int
     text_uses: int
+    group_uses: int
     keyed: bool
     lengthens: bool
     attr_outside_fences: bool
@@ -3749,6 +3838,7 @@ def _build_template(template: str) -> _Template:
         lines=lines,
         content_uses=sum(m.group(1) == "content" for m in placeholders),
         text_uses=sum(m.group(1).startswith("text") for m in placeholders),
+        group_uses=sum(m.group(1).startswith("text.") for m in placeholders),
         keyed=any(m.group(2) for m in placeholders),
         lengthens=code_span or any(line.fence is not None for line in lines),
         attr_outside_fences=any(
@@ -3845,21 +3935,14 @@ def _without_link(
     """Render a tag whose link is unsafe as what the link showed, without the link.
 
     A template that shows ``{content}`` gives it unchanged. One that shows
-    ``{text}``, such as an image, gives the text, Markdown-escaped, unless
-    the children rendered as one safe autolink, such as an embedded video:
-    then it gives that autolink, as a link around an autolink writes one
-    autolink. One that shows neither hid the children, so it gives nothing.
+    ``{text}``, such as an image, gives the text, Markdown-escaped. One that
+    shows neither hid the children, so it gives nothing.
     """
     parsed = _parse_template(template)
     if parsed.content_uses:
         return content, text
     if not parsed.text_uses:
         return "", ""
-    wrapped = _WRAPPED_URL_RE.fullmatch(content)
-    if wrapped is not None:
-        url = str(wrapped.group(1))
-        if _AUTOLINK_RE.fullmatch(url) and not is_unsafe_url(url, image=False):
-            return content, text
     value = _single_line(text)
     walk.budget.check(encoded_length(value, None))
     return escape_markdown(value, line_start=not is_inline, syntax=walk.syntax), text

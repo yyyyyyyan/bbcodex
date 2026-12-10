@@ -34,6 +34,11 @@ _DELIMITED_CLOSERS = {"==": "==", "===": "===", "[[": "]]"}
 """The closing string of each opener that Gazelle reads as a delimited tag."""
 _DELIMITED_OPENERS = ("[b]", "[u]", "[code]", "==", "===", "[[")
 """The openers of the longer sweep of Gazelle's delimited tags."""
+_TEXT_PATTERN_OPENERS = {
+    "vbulletin": ("[b]", "[url]", "[mention=1]"),
+    "xenforo": ("[b]", "[url]", "[media=youtube]"),
+}
+"""The openers of the longer sweep of the tags that read their text."""
 _FILLERS = ("x", "\n", " ")
 _SHORT_PIECES = 3
 _LONG_PIECES = 4
@@ -158,6 +163,14 @@ class TestFixAgreesWithConvert:
     def test_every_longer_delimited_document(self, rule: str) -> None:
         """Hold one rule for Gazelle's headings and wiki links, in up to four pieces."""
         broken = _broken("gazelle", "passthrough", _LONG_PIECES, _DELIMITED_OPENERS)
+        assert broken[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    @pytest.mark.parametrize("profile", sorted(_TEXT_PATTERN_OPENERS))
+    def test_every_longer_text_pattern_document(self, profile: str, rule: str) -> None:
+        """Hold one rule for a mention or an embed in links and bold, in four pieces."""
+        openers = _TEXT_PATTERN_OPENERS[profile]
+        broken = _broken(profile, "passthrough", _LONG_PIECES, openers)
         assert broken[rule] == ()
 
     @pytest.mark.parametrize("rule", _RULES)

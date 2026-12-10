@@ -4504,6 +4504,32 @@ class TestTextPattern:
         """Write a group with ``{text.N}``, or the whole text when nothing matches."""
         assert transform(parse(source), _TEXT_TAGS) == expected
 
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[url][at]bob[/at][/url]", "@bob", id="link-around"),
+            pytest.param("[url][at]*b*[/at][/url]", r"@\*b\*", id="escaped-once"),
+            pytest.param(
+                "[url][e=yt]abc[/e][/url]", "<https://y.example/abc>", id="url-around"
+            ),
+            pytest.param("[url][b]abc[/b][/url]", "abc", id="other-markup"),
+        ],
+    )
+    def test_groups_pass_up_the_value_they_write(
+        self, source: str, expected: str
+    ) -> None:
+        """Give the tags around a group-only template the value it writes, unescaped."""
+        tags = {**_TEXT_TAGS, "url": TagDef(template_no_attr="<{text|url}>")}
+        assert transform(parse(source), tags) == expected
+
+    @pytest.mark.parametrize(
+        "template", ["{text.1x}", "{text.1", "{text.}"], ids=["suffix", "open", "dot"]
+    )
+    def test_text_that_is_no_placeholder_needs_no_pattern(self, template: str) -> None:
+        """Keep literal text that only starts as ``{text.N}`` does, as before."""
+        tags = {"t": TagDef(template=template)}
+        assert transform(parse("[t]x[/t]"), tags) == template
+
     def test_a_list_of_variants_is_stored_as_a_tuple(self) -> None:
         """Store a list of variants as a tuple, which can't change in place."""
         entry = TagDef(template="y", text_pattern="y")
@@ -4579,6 +4605,35 @@ class TestTextPattern:
                 ValueError,
                 "variant 'a' sets 'raw'",
                 id="entry-parse-field",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}",
+                    template_item="- {content}",
+                    variants={"a": (TagDef(text_pattern="a", template="{content}"),)},
+                ),
+                ValueError,
+                "the tag is an item or holds items",
+                id="holds-items",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="> {content}",
+                    content_prefix="> ",
+                    variants={"a": TagDef(text_pattern="a", template="`{content}`")},
+                ),
+                ValueError,
+                "make both render as a block, or neither",
+                id="inline-variant-of-a-quote",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}",
+                    variants={"a": TagDef(text_pattern="a", template="## {content}")},
+                ),
+                ValueError,
+                "make both render as a block, or neither",
+                id="heading-variant-of-inline-tag",
             ),
         ],
     )
