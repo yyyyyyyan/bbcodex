@@ -253,6 +253,7 @@ bbcodex profiles list --profile-dir profiles
   [36mbbcode_org[0m        [2mTags defined by the bbcode.org specification[0m
   [36mcommon[0m[2m (default)[0m  [2mThe BBCode tags that most platforms share[0m
   [36mgazelle[0m           [2mGazelle-based music trackers[0m
+  [36mgodot[0m             [2mGodot's RichTextLabel[0m
   [36mmyforum[0m[2m (custom)[0m  [2mMy forum[0m
   [36mphpbb[0m             [2mphpBB forum software[0m
   [36msteam[0m             [2mSteam store pages, Workshop, news and forums[0m
