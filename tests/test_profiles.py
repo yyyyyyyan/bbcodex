@@ -1410,6 +1410,7 @@ class TestBuiltinProfilesAndPresets:
             ("godot", "code", False, True),
             ("godot", "br", True, False),
             ("godot", "char", True, False),
+            ("godot_classref", "code", False, True),
             ("godot_classref", "kbd", False, True),
             ("godot_classref", "codeblock", False, True),
         ],

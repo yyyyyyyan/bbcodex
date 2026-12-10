@@ -5,8 +5,13 @@
 description = "Godot's class reference"
 layers = ["godot"]
 
-# The class reference reads no tag inside [code], which godot makes raw,
-# [kbd] and [codeblock].
+# The class reference reads no tag inside [code], [kbd] and [codeblock]. A
+# code example that Godot's doc checker skips is marked [code skip-lint].
+[tags.code]
+role = "code"
+raw = true
+attr_words = ["skip-lint"]
+
 [tags.kbd]
 role = "kbd"
 raw = true
@@ -16,6 +21,7 @@ raw = true
 template_no_attr = "```gdscript\n{content}\n```"
 template_with_attr = "```{attr.lang}\n{content}\n```"
 raw = true
+attr_words = ["skip-lint"]
 
 [tags.codeblocks]
 template = "{content}"
@@ -23,10 +29,12 @@ template = "{content}"
 [tags.gdscript]
 template = "```gdscript\n{content}\n```"
 raw = true
+attr_words = ["skip-lint"]
 
 [tags.csharp]
 template = "```csharp\n{content}\n```"
 raw = true
+attr_words = ["skip-lint"]
 
 # A link to a class, written as its name alone, such as [Sprite2D]. Godot's
 # own tags are lowercase, and so are only three classes: int, float and bool.
