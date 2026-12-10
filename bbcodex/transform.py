@@ -525,9 +525,10 @@ def _check_name_as_text(tag_def: TagDef, regex: list[str]) -> None:
     :param tag_def: The definition to check.
     :param regex: The regex fields that the definition sets.
     :raises TypeError: If the pattern is not a string.
-    :raises ValueError: If the pattern is not a regular expression, or the
+    :raises ValueError: If the pattern is not a regular expression, the
         tag is raw, self-closing, an item, a regex tag, or one that sets
-        ``attr_as_text`` or ``open`` and ``close``.
+        ``attr_as_text``, ``attr_pattern`` or ``open`` and ``close``, or a
+        template of the tag uses ``{attr}``, which such a tag never has.
     """
     pattern = tag_def.name_as_text
     if pattern is None:
@@ -547,10 +548,21 @@ def _check_name_as_text(tag_def: TagDef, regex: list[str]) -> None:
             ("self_closing", tag_def.self_closing),
             ("item_of", tag_def.item_of is not None),
             ("attr_as_text", tag_def.attr_as_text is not None),
+            ("attr_pattern", tag_def.attr_pattern is not None),
             ("open", tag_def.open is not None),
         )
         if value
     ] + regex
+    with_attr = [
+        name for name in TEMPLATE_FIELDS if "{attr" in (getattr(tag_def, name) or "")
+    ]
+    if with_attr:
+        msg = (
+            f"TagDef sets name_as_text, but {quoted_names(with_attr)} uses "
+            "{attr}; a tag written as its text alone in brackets has no "
+            "attribute, so use {content} or {text}"
+        )
+        raise ValueError(msg)
     if conflicts:
         msg = (
             f"TagDef sets name_as_text with {quoted_names(conflicts)}; a tag "

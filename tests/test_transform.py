@@ -3002,6 +3002,39 @@ class TestNameAsText:
         bb = BBCode(profile="forum", profile_dirs=[tmp_path])
         assert bb.convert("[Node]") == "`Node`"
 
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(r"^(?-i:[A-Z]\w*)$", id="anchors"),
+            pytest.param(r"(?<![\w\[])(?-i:[A-Z]\w*)", id="lookbehind"),
+        ],
+    )
+    def test_the_pattern_reads_the_name_alone(self, pattern: str) -> None:
+        """Match the text between the brackets as a string of its own."""
+        cls = TagDef(template="`{content}`", name_as_text=pattern)
+        bb = BBCode(extra_tags={"class": cls})
+        assert bb.convert("See [Node2D] now") == "See `Node2D` now"
+
+    @pytest.mark.parametrize(
+        ("run", "expected"),
+        [
+            pytest.param(lambda bb: bb.convert("a [] b"), r"a \[\] b", id="convert"),
+            pytest.param(lambda bb: bb.validate("a [] b"), [], id="validate"),
+            pytest.param(lambda bb: bb.fix("a [] b"), "a [] b", id="fix"),
+        ],
+    )
+    def test_empty_brackets_stay_text(
+        self, run: Callable[[BBCode], object], expected: object
+    ) -> None:
+        """Keep ``[]`` as text, even with a pattern that matches nothing."""
+        cls = TagDef(template="`{content}`", name_as_text=r"(?-i:[A-Z]\w*)?")
+        assert run(BBCode(extra_tags={"class": cls})) == expected
+
+    def test_a_tag_name_in_capitals_is_a_name(self) -> None:
+        """Read ``[B]`` as the name tag, and its closing tag as a tag."""
+        bb = BBCode(extra_tags={"class": self._CLASS})
+        assert bb.convert("[B]x[/B]") == r"`B`x\[/B\]"
+
     def test_a_self_closing_role_raises(self) -> None:
         """Name the tag and the role when the preset's role has no text to show."""
         with pytest.raises(
@@ -3069,6 +3102,20 @@ class TestNameAsText:
                 ValueError,
                 "with 'pattern', 'replace'",
                 id="regex-mode",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    role="inline_code", attr_pattern="(a)", name_as_text="A"
+                ),
+                ValueError,
+                "with 'attr_pattern'",
+                id="attr-pattern",
+            ),
+            pytest.param(
+                lambda: TagDef(template="<{attr}>{content}", name_as_text="A"),
+                ValueError,
+                r"^TagDef sets name_as_text, but 'template' uses \{attr\}; ",
+                id="attr-in-a-template",
             ),
         ],
     )

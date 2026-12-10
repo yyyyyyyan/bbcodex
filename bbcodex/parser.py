@@ -677,7 +677,9 @@ class _TagScanner:
         """Match the ``name_text`` tag at the ``[`` at ``pos``, or return ``None``.
 
         The search from each ``[`` stops at the next bracket or line break,
-        so the stretches that it reads never overlap.
+        so the stretches that it reads never overlap. The text can't be
+        empty, so ``[]`` stays text. The pattern matches the text as a
+        string of its own, so an anchor or a lookbehind reads it alone.
         """
         if self._name_text is None:
             return None
@@ -686,7 +688,8 @@ class _TagScanner:
         if (
             stop is None
             or stop.group() != "]"
-            or pattern.fullmatch(self._text, pos + 1, stop.start()) is None
+            or stop.start() == pos + 1
+            or pattern.fullmatch(self._text[pos + 1 : stop.start()]) is None
         ):
             return None
         return _TagMatch(

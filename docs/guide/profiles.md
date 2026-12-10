@@ -700,11 +700,12 @@ bbcodex reads such a tag by these rules:
 
 - The text runs from the `[` to the next `[`, `]` or line break, which must be a `]`, and it can't be empty.
 - At a `[`, the pattern is tried before a tag, and after the opening string of a [tag between two strings](#tags-between-two-strings).
-- Like every pattern in a profile, it ignores case. A pattern that must see the case, as this one does, wraps itself in `(?-i:...)`. Then `[Color]` is a class, and `[color=red]` and `[b]` are still tags.
+- Like every pattern in a profile, it ignores case. A pattern that must see the case, as this one does, wraps itself in `(?-i:...)`. Then `[Color]` is a class, and `[color=red]` and `[b]` are still tags. The pattern wins over a tag whose name it matches, so `[B]` and `[URL]` are classes too, as in Godot, whose own tags are lowercase. Their closing tags, `[/B]` and `[/URL]`, are still read as closing tags.
+- The pattern reads the text as a string of its own, so `^` and `$` mark its ends.
 - The tag has no `[name]` form, so `[class]` is text.
 - The content of a raw tag is not read, so `[code][Color][/code]` keeps `[Color]` as code.
 
-`fix()` writes the tag back between `[` and `]`, as it was typed, and `validate()` has nothing to report in it. A profile can have one tag that sets `name_as_text`, or bbcodex raises `ValueError`. Such a tag can't be raw, self-closing, an item or a regex tag, and can't set `attr_as_text` or `open` and `close`. The text that bbcodex reads from each `[` stops at the next bracket, so no two of them overlap, and the time stays linear in the length of the input.
+`fix()` writes the tag back between `[` and `]`, as it was typed, and `validate()` has nothing to report in it. A profile can have one tag that sets `name_as_text`, or bbcodex raises `ValueError`. Such a tag can't be raw, self-closing, an item or a regex tag, and can't set `attr_as_text`, `attr_pattern` or `open` and `close`. It has no attribute, so its templates can't use `{attr}`. The text that bbcodex reads from each `[` stops at the next bracket, so no two of them overlap, and the time stays linear in the length of the input.
 
 ### Lists
 
