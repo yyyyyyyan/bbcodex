@@ -614,7 +614,7 @@ print(bb.convert("Call [code skip-lint]draw_*[/code], not [code other]x[/code]."
 Call `draw_*`, not \[code other\]x\[/code\].
 ```
 
-The value after the space runs to the `]`, holds no `[`, `]` or line break, and is read when every word in it is one of the tag's words, compared without regard to case. The tag then renders as it does with no attribute, so `[code skip-lint]` writes what `[code]` writes, and a code block keeps its default language. `fix()` writes the words back as typed. A value that holds a named pair is read as before, so `[codeblock lang=text skip-lint]` sets the language, and the word is one of its values. A word holds no whitespace, bracket, `=` or quote, and a regex tag can't set `attr_words`.
+The value after the space runs to the `]`, holds no `[`, `]` or line break, and is read when every word in it is one of the tag's words, compared without regard to case. The tag then renders as it does with no attribute, so `[code skip-lint]` writes what `[code]` writes, and a code block keeps its default language. `fix()` writes the words back as typed. Only a value after a space is read as words: `[code=skip-lint]` keeps its attribute. A value that holds a named pair is read as before, so a template's `{attr.lang}` still gets `text` from `lang=text skip-lint`, and the word is one of the attribute's values. Words are split at spaces and tabs. A tag can't set both `attr_words` and `attr_after_space`, which reads the value after a space as the tag's text. A word holds no whitespace, bracket, `=` or quote, and a regex tag can't set `attr_words`.
 
 #### Read the text of a tag
 

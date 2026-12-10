@@ -736,8 +736,10 @@ class TestAttrWords:
         [
             pytest.param(lambda n: "[code skip-lint" * n, id="unclosed"),
             pytest.param(lambda n: "[code " * n + "skip-lint" + "]" * n, id="nested"),
-            pytest.param(lambda n: "[code skip-lint]" * n, id="whole"),
-            pytest.param(lambda n: "[code skip-lint " * n + "]", id="one-bracket"),
+            pytest.param(lambda n: "[code skip-lint]x[/code]" * n, id="closed"),
+            pytest.param(
+                lambda n: "[code " + "skip-lint " * n + "]x[/code]", id="many-words"
+            ),
         ],
     )
     def test_time_grows_linearly(self, build: Callable[[int], str]) -> None:

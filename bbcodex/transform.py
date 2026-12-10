@@ -61,6 +61,7 @@ from bbcodex.parser import (
     QUOTES,
     raw_contents,
     RawContent,
+    split_words,
     TAG_NAME_PATTERN,
     TagEnds,
 )
@@ -296,7 +297,8 @@ class TagDef:
         delimiters.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
         ``attr_pattern``, ``variant``, ``attr_as_text``,
-        ``attr_after_space`` or ``name_as_text`` has the wrong type.
+        ``attr_after_space``, ``name_as_text`` or ``attr_words`` has the
+        wrong type.
     """
 
     template: str | None = None
@@ -589,7 +591,8 @@ def _check_attr_words(tag_def: TagDef, regex: list[str]) -> None:
     :param regex: The regex fields that the definition sets.
     :raises TypeError: If ``attr_words`` is not a tuple or a list of strings.
     :raises ValueError: If it is empty, a word is empty or holds whitespace,
-        a bracket, ``=`` or a quote, or the tag is a regex tag.
+        a bracket, ``=`` or a quote, or the tag is a regex tag or sets
+        ``attr_after_space``.
     """
     words = tag_def.attr_words
     if words is None:
@@ -608,6 +611,13 @@ def _check_attr_words(tag_def: TagDef, regex: list[str]) -> None:
         msg = (
             f"TagDef attr_words {quoted_names(bad)} can't stand alone after the "
             "tag's name; a word holds no whitespace, bracket, '=' or quote"
+        )
+        raise ValueError(msg)
+    if tag_def.attr_after_space:
+        msg = (
+            "TagDef sets attr_words with attr_after_space; the value after a "
+            "space is either the tag's text or words that it ignores, so remove "
+            "one of them"
         )
         raise ValueError(msg)
     if regex:
@@ -2428,14 +2438,20 @@ def _without_attr_words(node: TagNode, tags: dict[str, TagDef]) -> TagNode:
     """Return a tag whose attribute is only words it ignores without that attribute.
 
     Such a tag renders as it does with no attribute, so ``[code skip-lint]``
-    renders as ``[code]`` does. The tree keeps the attribute, so ``fix``
-    writes it back.
+    renders as ``[code]`` does. Only a value after a space is read as words:
+    ``[code=skip-lint]`` keeps its attribute. The tree keeps the attribute,
+    so ``fix`` writes it back.
     """
     tag_def = tags.get(node.name)
-    if node.attr is None or tag_def is None or tag_def.attr_words is None:
+    if (
+        node.attr is None
+        or not node.spaced
+        or tag_def is None
+        or tag_def.attr_words is None
+    ):
         return node
     words = {word.lower() for word in tag_def.attr_words}
-    found = node.attr.split()
+    found = split_words(node.attr)
     if not found or not all(word.lower() in words for word in found):
         return node
     return replace(node, attr=None)

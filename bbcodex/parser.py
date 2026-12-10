@@ -72,6 +72,14 @@ _TAG_HEAD_RE = re.compile(
 
 _BRACKET_RE = re.compile(r"[\[\]]")
 _VALUE_END_RE = re.compile(r"[\[\]\r\n]")
+_WORD_GAP_RE = re.compile(r"[ \t]+")
+
+
+def split_words(value: str) -> list[str]:
+    """Split a value after a space into its words, at spaces and tabs only."""
+    return [word for word in _WORD_GAP_RE.split(value) if word]
+
+
 _LINE_END_RE = re.compile(r"[\r\n]")
 _BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
@@ -731,7 +739,7 @@ class _TagScanner:
             and pattern.fullmatch(value) is not None
         ):
             return end, True
-        found = value.split()
+        found = split_words(value)
         if words is not None and found and all(w.lower() in words for w in found):
             return end, False
         return None

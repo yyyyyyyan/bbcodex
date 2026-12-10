@@ -2998,6 +2998,16 @@ class TestAttrWords:
                 r"a \[code other\]x\[/code\]",
                 id="another-word-is-text",
             ),
+            pytest.param(
+                "[codeblock=skip-lint]\nx\n[/codeblock]",
+                "```\nx\n```",
+                id="after-equals-keeps-its-meaning",
+            ),
+            pytest.param(
+                "a [code skip-lint\u00a0skip-lint]x[/code] b",
+                "a \\[code skip-lint\u00a0skip-lint\\]x\\[/code\\] b",
+                id="split-at-spaces-only",
+            ),
         ],
     )
     def test_convert(self, source: str, expected: str) -> None:
@@ -3042,6 +3052,17 @@ class TestAttrWords:
                 ValueError,
                 r"^TagDef attr_words 'a b', 'c=d', '' can't stand alone ",
                 id="not-a-word",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}",
+                    attr_as_text="a",
+                    attr_after_space=True,
+                    attr_words=("b",),
+                ),
+                ValueError,
+                r"^TagDef sets attr_words with attr_after_space; ",
+                id="with-attr-after-space",
             ),
             pytest.param(
                 lambda: TagDef(pattern="x", replace="y", attr_words=("a",)),
