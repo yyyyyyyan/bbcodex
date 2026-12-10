@@ -72,6 +72,14 @@ _TAG_HEAD_RE = re.compile(
 
 _BRACKET_RE = re.compile(r"[\[\]]")
 _VALUE_END_RE = re.compile(r"[\[\]\r\n]")
+_WORD_GAP_RE = re.compile(r"[ \t]+")
+
+
+def split_words(value: str) -> list[str]:
+    """Split a value after a space into its words, at spaces and tabs only."""
+    return [word for word in _WORD_GAP_RE.split(value) if word]
+
+
 _LINE_END_RE = re.compile(r"[\r\n]")
 _BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
@@ -599,6 +607,7 @@ class _TagScanner:
 
     __slots__ = (
         "_after_space",
+        "_attr_words",
         "_attrs",
         "_closers",
         "_dead",
@@ -612,10 +621,12 @@ class _TagScanner:
         text: str,
         after_space: Mapping[str, re.Pattern[str]] | None = None,
         name_text: tuple[str, re.Pattern[str]] | None = None,
+        attr_words: Mapping[str, frozenset[str]] | None = None,
     ) -> None:
         self._text = text
         self._after_space = after_space or {}
         self._name_text = name_text
+        self._attr_words = attr_words or {}
         self._closers = [m.start() for m in _CLOSER_RE.finditer(text)]
         self._dead: set[int] = set()
         self._attrs: AttrReader | None = None
@@ -660,9 +671,10 @@ class _TagScanner:
         if separator == " " and not closing:
             value = self._value_after_space(name, head.end())
             if value is not None:
-                attr = self._text[head.end() : value]
+                end, whole = value
+                attr = self._text[head.end() : end]
                 return _TagMatch(
-                    pos, value + 1, closing, name, attr, spaced=True, whole=True
+                    pos, end + 1, closing, name, attr, spaced=True, whole=whole
                 )
         end = self._attr_end(head.end())
         if end is None:
@@ -696,29 +708,41 @@ class _TagScanner:
             pos, stop.end(), closing=False, name=name, attr=None, named=True
         )
 
-    def _value_after_space(self, name: str, start: int) -> int | None:
-        """Return where a whole value after a space ends, or ``None``.
+    def _value_after_space(self, name: str, start: int) -> tuple[int, bool] | None:
+        """Return where a value after a space that the tag reads ends, or ``None``.
 
         The value runs from ``start`` to the next ``[``, ``]`` or line
-        break, which must be a ``]``. A value that holds a named pair is an
-        attribute, as for any tag, whatever the pattern. The pattern then
-        matches the value as a string of its own, as it matches a value
-        after ``=``, so an anchor or a lookbehind reads the same in both.
+        break, which must be a ``]``. With the tag's ``after_space``
+        pattern, a value that holds no named pair and that the pattern
+        matches as a string of its own is the tag's text, so the tag is
+        whole. Otherwise, a value whose every word is one of the tag's
+        ``attr_words``, compared without regard to case, is its attribute.
         Every tag starts at a ``[``, so the stretches that two tags read
         never overlap, and all of them together read the text once.
+
+        :param name: The tag's name, as written.
+        :param start: Where the value starts, after the space.
+        :returns: Where the value ends, and whether the tag is whole.
         """
         pattern = self._after_space.get(name.lower())
-        if pattern is None:
+        words = self._attr_words.get(name.lower())
+        if pattern is None and words is None:
             return None
         stop = _VALUE_END_RE.search(self._text, start)
         if stop is None or stop.group() != "]":
             return None
         end = stop.start()
-        if self._holds_named_pair(start, end):
-            return None
-        if pattern.fullmatch(self._text[start:end]) is None:
-            return None
-        return end
+        value = self._text[start:end]
+        if (
+            pattern is not None
+            and not self._holds_named_pair(start, end)
+            and pattern.fullmatch(value) is not None
+        ):
+            return end, True
+        found = split_words(value)
+        if words is not None and found and all(w.lower() in words for w in found):
+            return end, False
+        return None
 
     def _holds_named_pair(self, start: int, end: int) -> bool:
         """Say whether the attribute from ``start`` to ``end`` holds a named pair.
@@ -882,6 +906,9 @@ class TagEnds:
     :param after_space: The tags in ``attr_texts`` whose text can also
         follow a space, as in Godot's ``[method Node3D.hide]``, when it
         holds no ``[``, ``]`` or line break.
+    :param attr_words: The tags that read a value after a space made of
+        words alone, such as Godot's ``[code skip-lint]``, each with its
+        words in lowercase. The value holds no ``[``, ``]`` or line break.
     :param name_text: The tag written as its text alone in brackets, as
         Godot's ``[Sprite2D]``, with the pattern that the text between
         ``[`` and ``]`` matches in full, or ``None``. It is tried at a ``[``
@@ -899,6 +926,7 @@ class TagEnds:
 
     after_space: frozenset[str] = frozenset()
     name_text: tuple[str, re.Pattern[str]] | None = None
+    attr_words: Mapping[str, frozenset[str]] = field(default_factory=dict, hash=False)
 
 
 @dataclass(frozen=True, slots=True)
@@ -1621,6 +1649,7 @@ def _tokenize(
             if name in state.attr_texts
         },
         ends.name_text,
+        ends.attr_words,
     )
     found = (
         None
@@ -1766,9 +1795,7 @@ def raw_contents(
     if opener_re.search(text) is None and not raw_delimited:
         return []
     if _BRACKET_IN_ATTR_RE.search(text) is None and not raw_delimited:
-        contents = _closed_raw_contents(
-            text, opener_re, None if ends is None else ends.name_text
-        )
+        contents = _closed_raw_contents(text, opener_re, ends)
         if contents is not None and not (
             ends is not None
             and ends.raw_ends_at_parent
@@ -1840,9 +1867,7 @@ def _raw_contents_of(tokens: list[Token], raw_tags: set[str]) -> list[RawContent
 
 
 def _closed_raw_contents(
-    text: str,
-    opener_re: re.Pattern[str],
-    name_text: tuple[str, re.Pattern[str]] | None = None,
+    text: str, opener_re: re.Pattern[str], ends: TagEnds | None = None
 ) -> list[RawContent] | None:
     """Find raw contents from the raw tags alone, or ``None`` if one is never closed.
 
@@ -1851,7 +1876,11 @@ def _closed_raw_contents(
     raw opening tag that the tokenizer finds starts at a match of
     ``opener_re`` outside the content of an earlier raw tag.
     """
-    scanner = _TagScanner(text, name_text=name_text)
+    scanner = _TagScanner(
+        text,
+        name_text=None if ends is None else ends.name_text,
+        attr_words=None if ends is None else ends.attr_words,
+    )
     contents: list[RawContent] = []
     pos = 0
     while (candidate := opener_re.search(text, pos)) is not None:

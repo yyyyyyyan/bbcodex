@@ -61,6 +61,7 @@ from bbcodex.parser import (
     QUOTES,
     raw_contents,
     RawContent,
+    split_words,
     TAG_NAME_PATTERN,
     TagEnds,
 )
@@ -293,14 +294,18 @@ class TagDef:
         before it. An inline tag that spans lines is split at its line
         breaks, and a line that starts with an item tag of this one, such
         as ``[*]``, is left as it is.
+    :param attr_words: Words that may stand alone after a space in the
+        tag's attribute, as Godot's ``[code skip-lint]``. The tag reads such
+        a value and ignores it: it renders as it does with no attribute,
+        and ``fix`` writes the value back.
     :raises ValueError: If the fields mix two modes, or break a rule for
         templates, items, variants, ``attr_pattern``, ``attr_as_text``,
-        ``attr_after_space``, ``name_as_text``, ``line_items`` or
-        delimiters.
+        ``attr_after_space``, ``name_as_text``, ``line_items``,
+        ``attr_words`` or delimiters.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
         ``attr_pattern``, ``variant``, ``attr_as_text``,
-        ``attr_after_space``, ``name_as_text`` or ``line_items`` has the
-        wrong type.
+        ``attr_after_space``, ``name_as_text``, ``line_items`` or
+        ``attr_words`` has the wrong type.
     """
 
     template: str | None = None
@@ -340,6 +345,8 @@ class TagDef:
     attr_after_space: bool = False
     name_as_text: str | None = None
     line_items: bool = False
+
+    attr_words: tuple[str, ...] | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -417,6 +424,7 @@ class TagDef:
         _check_delimiters(self, regex)
         _check_name_as_text(self, regex)
         _check_line_items(self, regex)
+        _check_attr_words(self, regex)
         _check_text_pattern(self, regex)
 
 
@@ -679,12 +687,7 @@ def _split_lines(
         split.extend(rest)
     if len(split) == 1:
         return [[node]]
-    return [
-        [TagNode(node.name, node.attr, tuple(line), position=node.position)]
-        if line
-        else []
-        for line in split
-    ]
+    return [[replace(node, children=tuple(line))] if line else [] for line in split]
 
 
 def _line_items(
@@ -747,6 +750,66 @@ def _is_line_items(node: Node, tags: dict[str, TagDef]) -> bool:
         return False
     tag_def = tags.get(node.name)
     return tag_def is not None and tag_def.line_items
+
+
+_ATTR_WORD_RE = re.compile(r"[^\s\[\]=\"']+")
+
+
+def _check_attr_words(tag_def: TagDef, regex: list[str]) -> None:
+    """Store a list ``attr_words`` as a tuple, and reject words that can't be read.
+
+    :param tag_def: The definition to check.
+    :param regex: The regex fields that the definition sets.
+    :raises TypeError: If ``attr_words`` is not a tuple or a list of strings.
+    :raises ValueError: If it is empty, a word is empty or holds whitespace,
+        a bracket, ``=`` or a quote, or the tag is a regex tag or sets
+        ``attr_after_space``.
+    """
+    words = tag_def.attr_words
+    if words is None:
+        return
+    if isinstance(words, list):
+        words = tuple(words)
+        object.__setattr__(tag_def, "attr_words", words)
+    if not isinstance(words, tuple) or not all(isinstance(w, str) for w in words):
+        msg = f"TagDef attr_words must be a list of strings, not {words!r}"
+        raise TypeError(msg)
+    if not words:
+        msg = "TagDef attr_words is empty; name the words, or remove attr_words"
+        raise ValueError(msg)
+    bad = [word for word in words if _ATTR_WORD_RE.fullmatch(word) is None]
+    if bad:
+        msg = (
+            f"TagDef attr_words {quoted_names(bad)} can't stand alone after the "
+            "tag's name; a word holds no whitespace, bracket, '=' or quote"
+        )
+        raise ValueError(msg)
+    if tag_def.attr_after_space:
+        msg = (
+            "TagDef sets attr_words with attr_after_space; the value after a "
+            "space is either the tag's text or words that it ignores, so remove "
+            "one of them"
+        )
+        raise ValueError(msg)
+    if regex:
+        msg = (
+            f"TagDef sets attr_words with {quoted_names(regex)}; a regex tag is "
+            "rewritten before parsing, so remove attr_words"
+        )
+        raise ValueError(msg)
+
+
+def attr_word_sets(tags: Mapping[str, TagDef]) -> dict[str, frozenset[str]]:
+    """Return each tag's ``attr_words`` in lowercase, for the parser.
+
+    :param tags: Tag definitions.
+    :returns: The words of each tag that reads words alone after a space.
+    """
+    return {
+        name.lower(): frozenset(word.lower() for word in tag_def.attr_words)
+        for name, tag_def in tags.items()
+        if tag_def.attr_words is not None
+    }
 
 
 def name_text_tag(tags: Mapping[str, TagDef]) -> tuple[str, re.Pattern[str]] | None:
@@ -1039,6 +1102,7 @@ ROLE_COMPATIBLE_FIELDS = frozenset(
         "attr_after_space",
         "name_as_text",
         "line_items",
+        "attr_words",
         "open",
         "close",
         "pattern",
@@ -2113,11 +2177,13 @@ class _Walk:
         """Ready a tag to render, without the markers a regex tag left in its attribute.
 
         A tag that is whole because its attribute is its text renders as
-        ``_with_attr_text`` makes it.
+        ``_with_attr_text`` makes it, and one whose attribute is only words
+        that it ignores renders with no attribute.
         """
         texted = _with_attr_text(node, self.tags)
         if texted is not node:
             return texted
+        node = _without_attr_words(node, self.tags)
         if not (self.escape or self.decode) or node.attr is None:
             return node
         return replace(node, attr=strip_markers(node.attr))
@@ -2543,6 +2609,29 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
     )
 
 
+def _without_attr_words(node: TagNode, tags: dict[str, TagDef]) -> TagNode:
+    """Return a tag whose attribute is only words it ignores without that attribute.
+
+    Such a tag renders as it does with no attribute, so ``[code skip-lint]``
+    renders as ``[code]`` does. Only a value after a space is read as words:
+    ``[code=skip-lint]`` keeps its attribute. The tree keeps the attribute,
+    so ``fix`` writes it back.
+    """
+    tag_def = tags.get(node.name)
+    if (
+        node.attr is None
+        or not node.spaced
+        or tag_def is None
+        or tag_def.attr_words is None
+    ):
+        return node
+    words = {word.lower() for word in tag_def.attr_words}
+    found = split_words(node.attr)
+    if not found or not all(word.lower() in words for word in found):
+        return node
+    return replace(node, attr=None)
+
+
 def _with_attr_text(node: TagNode, tags: dict[str, TagDef]) -> TagNode:
     """Return a tag whose attribute is its text as the tag it stands for.
 
@@ -2586,7 +2675,7 @@ def _is_pipe_table(table: TagNode, tags: dict[str, TagDef]) -> bool:
             if "\n" in node.text:
                 return False
             continue
-        node = _with_attr_text(node, tags)
+        node = _without_attr_words(_with_attr_text(node, tags), tags)
         if any(
             tag_def.pipe_table is not None or _renders_as_block(tag_def)
             for tag_def in _candidates(tags, node)
