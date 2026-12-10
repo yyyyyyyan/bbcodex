@@ -1290,8 +1290,24 @@ class TestResolvedProfile:
             rp.unknown_tags = "strip"  # ty: ignore[invalid-assignment]
 
 
+_BUILTIN_REGEX_TAGS = {"steam": {"hr_pair", "previewyoutube"}}
+"""The regex tags of the built-in profiles, by profile.
+
+Steam's two read an opening and a closing tag with nothing between them,
+``[hr][/hr]`` and ``[previewyoutube=ID][/previewyoutube]``, as one tag. No
+other mode reads such a pair as one tag.
+"""
+
+
 class TestBuiltinProfilesAndPresets:
     """Test the contents of the built-in profiles and presets."""
+
+    @pytest.mark.parametrize("name", ALL_PROFILES)
+    def test_regex_tags_are_only_steams_two(self, name: str) -> None:
+        """Define no regex tag in a built-in profile or its layers but Steam's."""
+        tags = load_profile(name, []).tags
+        found = {tag for tag, tag_def in tags.items() if tag_def.pattern is not None}
+        assert found == _BUILTIN_REGEX_TAGS.get(name, set())
 
     @pytest.mark.parametrize(
         ("names", "builtins"),

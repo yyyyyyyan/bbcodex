@@ -114,7 +114,7 @@ Measured with `phpbb`, in CPU time:
 
 Where users supply the input, your application sets these budgets itself: it rejects input over a size that it chooses, and stops a conversion that runs too long. [Converting untrusted input](#converting-untrusted-input) gives starting values and an example.
 
-A profile can define a tag by a regular expression. bbcodex runs it with Python's `re` module on the whole input, with no time limit. The built-in patterns take time linear in the input: with the `steam` profile, 5,000 unclosed `[previewyoutube=a` tags take about 0.02 seconds of CPU time and 20,000 take about 0.09 seconds. A pattern in a profile that you write can backtrack without limit. [Running time of regex tags](guide/profiles.md#running-time-of-regex-tags) says how to write one that stays linear.
+A profile can define a tag by a regular expression. bbcodex runs it with Python's `re` module on the whole input, with no time limit. Of the built-in profiles, only `steam` has such tags, two of them, and they take time linear in the input: 5,000 unclosed `[previewyoutube=a` tags take about 0.02 seconds of CPU time and 20,000 take about 0.09 seconds. The other patterns of the built-in profiles, in `attr_pattern`, `attr_as_text` and `text_pattern`, run once for each tag, on its attribute or its text, and take time linear in its length. A pattern in a profile that you write can backtrack without limit. [Running time of regex tags](guide/profiles.md#running-time-of-regex-tags) says how to write one that stays linear.
 
 ## Link and image targets
 
@@ -153,14 +153,14 @@ bbcodex reads the built-in profiles and presets and the directories that you pas
 - `validate` doesn't check it. A tag that opens inside such a stretch and closes outside it, or the reverse, is not paired.
 - `fix` keeps it as written, and doesn't close or reopen its tags.
 
-For a profile without regex tags, and below the nesting cap, `convert(text) == convert(fix(text))`. With regex tags, `fix` can leave a newline that `convert` would not keep. With `unknown_tags="strip"`, `fix` closes a tag that exists only as a regex pattern, which completes the pattern.
+For a profile without regex tags, and below the nesting cap, `convert(text) == convert(fix(text))`. Every built-in profile but `steam` is such a profile. `steam` reads `[hr][/hr]` and `[previewyoutube=ID][/previewyoutube]` as regex tags. With regex tags, `fix` can leave a newline that `convert` would not keep. With `unknown_tags="strip"`, `fix` closes a tag that exists only as a regex pattern, which completes the pattern.
 
 ## Reserved characters
 
 bbcodex uses two ranges of characters to mark text while it works:
 
 - With `escape`, `convert` removes the Unicode noncharacters U+FDD0 to U+FDD5 from the input.
-- `validate` and `fix` hide the text of each regex tag behind two characters from U+E000 up that the input doesn't use. Only a text with over a million distinct characters leaves fewer than two of them unused, and such a text raises `BBCodexError`.
+- `validate` and `fix` hide the text of each regex tag, which among the built-in profiles only `steam` has, behind two characters from U+E000 up that the input doesn't use. Only a text with over a million distinct characters leaves fewer than two of them unused, and such a text raises `BBCodexError`.
 
 ## Final newline
 
