@@ -283,7 +283,7 @@ distribute = true
 skip_blank = true
 ```
 
-A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `pipe_table`, `single_line` and `skip_blank`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile.
+A role definition uses the template fields of a [tag definition](profiles.md#tag-definition-fields), plus `content_prefix`, `distribute`, `pipe_table`, `single_line`, `skip_blank` and `text_pattern`, and must set at least one `template*` field. It may set `self_closing` for a role that takes no content, such as `hr`. It may not set `raw`, `role` or the regex fields, because parsing belongs to the profile.
 
 A `[roles.<name>]` table replaces the layer's whole definition of that role, so it repeats every field that it still needs. The `reddit` `spoiler` sets no `template_inline`, so it doesn't keep the inline `<details>` form of the `commonmark` `spoiler`. Without `skip_blank = true`, `[s][/s]` would render as `~~~~`.
 

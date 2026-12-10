@@ -352,6 +352,7 @@ A template-mode tag renders as its template says, under every preset. Use it for
 |---|---|
 | `{content}` | The tag's inner content, rendered as Markdown |
 | `{text}` | The tag's inner content as text on one line, without Markdown |
+| `{text.1}`, `{text.2}` | A group of the tag's `text_pattern`. [Read the text of a tag](#read-the-text-of-a-tag) shows it |
 | `{attr}` | The tag's attribute value, as in `[url=https://...]`. One pair of `"` or `'` that wraps the whole value, as in `[url="https://..."]`, is removed |
 | `{attr.0}` | The first value of the attribute: the part that is not a `key=value` pair. In `[url=https://a.com title=t]`, it is `https://a.com` |
 | `{attr.KEY}` | A named attribute |
@@ -456,7 +457,8 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
 | `reopen` | bool | Set it to `false` for a tag that is not opened again after a misnest, such as a link: in `[b][url=u]x[/b]y[/url]`, the link ends at `[/b]`, and its late `[/url]` is dropped. With `true`, the default, the tag is opened again after the misnest, as `[i]` is in `[b][i]x[/b]y[/i]`. The `common` profile sets it on `[url]`, `[email]` and the table tags. A profile's top-level `reopen` sets it for each tag that doesn't set it itself. A tag that an `item_of` names is never opened again. A link that opened again would put its target on text that was never in the link |
 | `template_item` | string | The template of each item directly inside this tag, as `"- {content}"` renders the `[*]` items of a list. [Item templates](#item-templates) says how items are numbered and indented |
-| `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The key is the attribute's first value, without its quotes and edge whitespace, so `[box=wide]` and `[box="wide"]` pick the same variant. An attribute that holds only named pairs is its own key, without the quotes that wrap it. A key that matches exactly wins, so `a` and `A` can be two variants. Otherwise the one key that differs only in case matches, so `[box=WIDE]` picks `wide` too; when two keys do, such as `Wide` and `WIDE` for `[box=wide]`, neither does. A tag's `variant` field picks a variant of its role the same way. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles |
+| `text_pattern` | string | A regular expression that the tag's whole text matches, whose groups are `{text.1}`, `{text.2}` and so on. On a variant, it says whether the variant applies. [Read the text of a tag](#read-the-text-of-a-tag) shows it |
+| `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank` and `single_line`. The key is the attribute's first value, without its quotes and edge whitespace, so `[box=wide]` and `[box="wide"]` pick the same variant. An attribute that holds only named pairs is its own key, without the quotes that wrap it. A key that matches exactly wins, so `a` and `A` can be two variants. Otherwise the one key that differs only in case matches, so `[box=WIDE]` picks `wide` too; when two keys do, such as `Wide` and `WIDE` for `[box=wide]`, neither does. A tag's `variant` field picks a variant of its role the same way. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles. A variant can also be an array of tables that the tag's text picks from, as [Read the text of a tag](#read-the-text-of-a-tag) shows |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
 In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
@@ -534,6 +536,59 @@ Cover: ![](https://example.com/a.png) and ![](https://example.com/b.png)
 `validate()` reports no unclosed tag for such a tag, and `fix()` writes it back as it is. The tags around it are read as for any other tag, so `fix()` turns `[b][img=https://example.com/a.png] bold` into `[b][img=https://example.com/a.png] bold[/b]`.
 
 An `attr_pattern` on the same tag applies only when the tag is not whole, because a whole tag renders with no attribute. A raw, `self_closing` or regex tag, or an item, may not set `attr_as_text`, and neither may a tag whose role the preset makes self-closing: bbcodex raises `ValueError`. The pattern runs on one attribute at a time, so write it to take time linear in the length of the attribute.
+
+#### Read the text of a tag
+
+Some tags hold a value in their text that the output needs in another form. vBulletin writes a mention as `[mention=12]@bob[/mention]`, with or without the `@`. `text_pattern` is a regular expression that the tag's whole text must match, and its groups are `{text.1}`, `{text.2}` and so on in the templates:
+
+```python
+from bbcodex import BBCode, TagDef
+
+mention = TagDef(template="@{text.1}", text_pattern=r"@?+(.*+)")
+bb = BBCode(extra_tags={"mention": mention})
+print(bb.convert("[mention=12]@bob[/mention] thanks [mention=13]alice[/mention]"))
+```
+
+```markdown
+@bob thanks @alice
+```
+
+The text is what `{text}` writes, before its lines are joined: the content without its tags or Markdown. So `[mention=12][b]bob[/b][/mention]` matches as `bob`. Like a regex tag's pattern, `text_pattern` ignores case, and `.` matches a line break. A group takes the filters that `{text}` takes, as in `{text.1|url}`, and a group that matched nothing is empty. When the pattern doesn't match, each `{text.N}` is the whole text, as a tag whose attribute doesn't match its `attr_pattern` keeps the whole attribute.
+
+On a [variant](#additional-tag-options), the pattern says whether the variant applies. A variant can be an array of tables, tried in order, and the first whose pattern matches renders the tag. When none matches, the tag's own definition renders it. The `xenforo` profile writes a video as a link only when the text is an id:
+
+```toml
+[tags.media]
+template_with_attr = "Media ({attr}): {content}"
+template_no_attr = "{content}"
+
+[[tags.media.variants.youtube]]
+text_pattern = '\s*+([A-Za-z0-9_-]++)[:?&](?:(?:t|start)=)?(\d++)\s*+'
+template = "<https://www.youtube.com/watch?v={text.1|url}&t={text.2|url}>"
+
+[[tags.media.variants.youtube]]
+text_pattern = '\s*+([A-Za-z0-9_-]++)\s*+'
+template = "<https://www.youtube.com/watch?v={text.1|url}>"
+```
+
+```python
+from bbcodex import BBCode
+
+bb = BBCode(profile="xenforo")
+print(bb.convert("[media=youtube]dQw4w9WgXcQ:83[/media]\n\n[media=youtube]dQw4w9WgXcQ[/media]\n\n[media=youtube]not an id[/media]"))
+```
+
+```markdown
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ&t=83>
+
+<https://www.youtube.com/watch?v=dQw4w9WgXcQ>
+
+Media (youtube): not an id
+```
+
+Each table of such an array must set `text_pattern`, because a table without one would hide the tables after it. A tag's `variant` field can't name such an array, because the tag's attribute and text, not the profile, pick from it. A template that uses `{text.N}` needs a `text_pattern` with at least N groups. An item, a tag with `template_item` and a regex tag may not set `text_pattern`. bbcodex raises `ValueError` for each of these.
+
+`validate()` and `fix()` don't read the text, so they report and keep the tag as written. bbcodex matches the pattern once for each tag, against that tag's text, so write it to take time linear in the length of the text. Possessive quantifiers, such as `++` and `*+`, keep a pattern from backtracking.
 
 #### Tags between two strings
 

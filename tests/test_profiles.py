@@ -1052,7 +1052,7 @@ class TestParseTagDef:
                 "'skip_blank', "
                 "'sub_pattern', 'sub_replace', 'template', 'template_block', "
                 "'template_inline', 'template_item', 'template_no_attr', "
-                "'template_with_attr', 'variant', 'variants'",
+                "'template_with_attr', 'text_pattern', 'variant', 'variants'",
             ),
             (
                 _parse_role_def,
@@ -1061,7 +1061,7 @@ class TestParseTagDef:
                 "'self_closing', "
                 "'single_line', 'skip_blank', 'template', 'template_block', "
                 "'template_inline', 'template_item', 'template_no_attr', "
-                "'template_with_attr', 'variants'",
+                "'template_with_attr', 'text_pattern', 'variants'",
             ),
         ],
         ids=["tag", "role"],
@@ -1119,7 +1119,7 @@ class TestParseTagDef:
             pytest.param(
                 {"a": "x"},
                 TypeError,
-                "variant 'a' must be a table, got str: 'x'",
+                "variant 'a' must be a table or an array of tables, got str: 'x'",
                 id="variant-not-a-table",
             ),
             pytest.param(
@@ -1142,6 +1142,39 @@ class TestParseTagDef:
         """Reject a ``variants`` value that is not a table of role tables."""
         with pytest.raises(error, match=match):
             _parse_role_def("list", {"template": "{content}", "variants": variants})
+
+    def test_an_array_of_variant_tables_is_a_list(self, tmp_path: Path) -> None:
+        """Read ``[[tags.NAME.variants.KEY]]`` as a list that the text picks from."""
+        _write_toml(
+            tmp_path / "site.toml",
+            '[tags.e]\ntemplate = "{content}"\n\n'
+            "[[tags.e.variants.yt]]\n"
+            "text_pattern = '(\\d+)'\n"
+            'template = "number {text.1}"\n\n'
+            "[[tags.e.variants.yt]]\n"
+            "text_pattern = '(\\w+)'\n"
+            'template = "word {text.1}"\n',
+        )
+        bb = BBCode(profile="site", profile_dirs=[tmp_path])
+        assert [bb.convert(f"[e=yt]{t}[/e]") for t in ("12", "ab", "a b")] == [
+            "number 12",
+            "word ab",
+            "a b",
+        ]
+
+    def test_role_tag_cannot_name_a_list_of_variants(self) -> None:
+        """Reject a ``variant`` field that names a list, which text picks from."""
+        roles = {
+            "box": TagDef(
+                template="{content}",
+                variants={"w": (TagDef(template="w {text.1}", text_pattern="(.+)"),)},
+            )
+        }
+        preset = PresetDef(roles=roles, layers=["gfm"])
+        with pytest.raises(ValueError, match="defines as a list that the tag's text"):
+            BBCode(preset=preset, extra_tags={"x": TagDef(role="box", variant="w")})
+        bb = BBCode(preset=preset, extra_tags={"x": TagDef(role="box")})
+        assert bb.convert("[x=w]y[/x]") == "w y"
 
     def test_variant_error_on_a_profile_tag_names_the_tag(self) -> None:
         """Call a profile's tag a tag, not a preset role, in a variant's error."""

@@ -82,7 +82,7 @@ _REGEX_FLAGS = re.DOTALL | re.IGNORECASE
 _POSITIONAL_KEY = "0"
 _NAMED_PAIR_RE = re.compile(rf"^({ATTR_NAME_PATTERN})=(.*)", re.DOTALL)
 _TEMPLATE_PLACEHOLDER_RE = re.compile(
-    r"\{(content|text|attr(?:\.([^}|]+))?)(?:\|([^}]*))?\}"
+    r"\{(content|text(?:\.[1-9][0-9]*)?|attr(?:\.([^}|]+))?)(?:\|([^}]*))?\}"
 )
 _GROUP_PLACEHOLDER_RE = re.compile(r"\{([1-9][0-9]*)(?:\|([^}]*))?\}")
 _GROUP_FILL_RE = re.compile(
@@ -242,8 +242,11 @@ class TagDef:
     :param template_item: Template for each item directly inside this tag,
         such as ``"- {content}"``. ``{n}`` is the item's number.
     :param variants: Definitions that replace this one for an attribute
-        value, such as ``"a"`` for ``[list=a]``. The mapping is stored
-        read-only and takes no part in the hash.
+        value, such as ``"a"`` for ``[list=a]``. A value may be a list of
+        definitions that each set ``text_pattern``: the first whose pattern
+        matches the tag's text applies, and with none the tag's own
+        definition does. The mapping is stored read-only, lists as tuples,
+        and takes no part in the hash.
     :param own_template: Whether an item keeps its own template inside its
         ``item_of`` tag.
     :param attr_pattern: Regular expression whose group 1 replaces the
@@ -266,6 +269,11 @@ class TagDef:
         as ``==`` for Gazelle's ``==Heading==``. Set it with ``close``.
         ``Delimiters`` in ``bbcodex.parser`` says how such a tag is read.
     :param close: The string that closes the tag in place of ``[/name]``.
+    :param text_pattern: Regular expression that the tag's whole text
+        matches, whose groups the templates write as ``{text.1}``,
+        ``{text.2}`` and so on. A variant whose pattern doesn't match the
+        text doesn't apply. On the tag's own definition, ``{text.N}`` is
+        the whole text when the pattern doesn't match.
     :raises ValueError: If the fields mix two modes, or break a rule for
         templates, items, variants, ``attr_pattern``, ``attr_as_text`` or
         delimiters.
@@ -294,7 +302,9 @@ class TagDef:
     item_of: str | tuple[str, ...] | None = None
     line_item: bool = False
     template_item: str | None = None
-    variants: Mapping[str, TagDef] | None = field(default=None, hash=False)
+    variants: Mapping[str, TagDef | tuple[TagDef, ...]] | None = field(
+        default=None, hash=False
+    )
     own_template: bool = False
 
     attr_pattern: str | None = None
@@ -304,6 +314,7 @@ class TagDef:
     attr_as_text: str | None = None
     open: str | None = None
     close: str | None = None
+    text_pattern: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -378,6 +389,7 @@ class TagDef:
         _check_attr_pattern(self, regex)
         _check_attr_as_text(self, regex)
         _check_delimiters(self, regex)
+        _check_text_pattern(self, regex)
 
 
 def quoted_names(names: Iterable[str]) -> str:
@@ -486,6 +498,68 @@ def attr_text_patterns(tags: Mapping[str, TagDef]) -> dict[str, re.Pattern[str]]
         for name, tag_def in tags.items()
         if tag_def.attr_as_text is not None
     }
+
+
+_TEXT_INDEX_RE = re.compile(r"\{text\.([1-9][0-9]*)")
+
+
+def _check_text_pattern(tag_def: TagDef, regex: list[str]) -> None:
+    """Reject a ``text_pattern`` that is unusable, or ``{text.N}`` that it can't fill.
+
+    :param tag_def: The definition to check.
+    :param regex: The regex fields that the definition sets.
+    :raises TypeError: If the pattern is not a string.
+    :raises ValueError: If the pattern is not a regular expression, the tag
+        is an item, holds items or is a regex tag, or a template uses
+        ``{text.N}`` with no pattern or past the pattern's groups.
+    """
+    pattern = tag_def.text_pattern
+    templates = [getattr(tag_def, name) or "" for name in TEMPLATE_FIELDS]
+    used = [int(m.group(1)) for t in templates for m in _TEXT_INDEX_RE.finditer(t)]
+    if pattern is None:
+        if used:
+            msg = (
+                f"TagDef uses {{text.{used[0]}}} without text_pattern; set the "
+                "pattern whose group it writes"
+            )
+            raise ValueError(msg)
+        return
+    if not isinstance(pattern, str):
+        msg = f"TagDef text_pattern must be a string, got {type(pattern).__name__}"
+        raise TypeError(msg)
+    try:
+        groups = _compile_attr_pattern(pattern).groups
+    except re.error as exc:
+        msg = f"TagDef text_pattern {pattern!r} is not a regular expression: {exc}"
+        raise ValueError(msg) from exc
+    if used and max(used) > groups:
+        msg = (
+            f"TagDef uses {{text.{max(used)}}}, but text_pattern {pattern!r} has "
+            f"{groups} group{'' if groups == 1 else 's'}"
+        )
+        raise ValueError(msg)
+    conflicts = [
+        name
+        for name, value in (
+            ("item_of", tag_def.item_of is not None),
+            ("template_item", tag_def.template_item is not None),
+        )
+        if value
+    ] + regex
+    if conflicts:
+        msg = (
+            f"TagDef sets text_pattern with {quoted_names(conflicts)}; a pattern "
+            "reads the text of a tag that renders with its own template, so "
+            f"remove {quoted_names(conflicts)} or remove text_pattern"
+        )
+        raise ValueError(msg)
+
+
+def _text_match(tag_def: TagDef, text: str) -> re.Match[str] | None:
+    """Match a definition's ``text_pattern`` against a tag's whole text."""
+    if tag_def.text_pattern is None:
+        return None
+    return _compile_attr_pattern(tag_def.text_pattern).fullmatch(text)
 
 
 _TAG_START_RE = re.compile(r"\[(?:/|[a-zA-Z0-9*#]|\Z)")
@@ -747,33 +821,57 @@ def item_rules(tags: Mapping[str, TagDef]) -> dict[str, ItemRule]:
 
 
 VARIANT_FIELDS = frozenset(
-    {*TEMPLATE_FIELDS, "content_prefix", "distribute", "skip_blank", "single_line"}
+    {
+        *TEMPLATE_FIELDS,
+        "content_prefix",
+        "distribute",
+        "skip_blank",
+        "single_line",
+        "text_pattern",
+    }
 )
 """The fields a variant may set: those that say how a tag renders."""
 
 
-def _check_variants(variants: Mapping[str, TagDef]) -> None:
+def _check_variants(variants: Mapping[str, TagDef | tuple[TagDef, ...]]) -> None:
     """Reject a variant that sets a field that is not a rendering field.
 
     :param variants: The variants to check, by attribute value.
     :raises ValueError: If a variant sets a field other than a rendering
-        field, or holds no template.
+        field, or holds no template, or a list of variants is empty or holds
+        one that sets no ``text_pattern``, which would hide the ones after it.
     """
-    for value, variant in variants.items():
-        extra = sorted(
-            f.name
-            for f in fields(variant)
-            if f.name not in VARIANT_FIELDS and getattr(variant, f.name) != f.default
-        )
-        if extra:
+    for value, listed in variants.items():
+        entries = listed if isinstance(listed, tuple) else (listed,)
+        if isinstance(listed, tuple) and (
+            not listed or any(v.text_pattern is None for v in listed)
+        ):
             msg = (
-                f"TagDef variant {value!r} sets {quoted_names(extra)}; a variant "
-                f"sets only how the tag renders: {quoted_names(sorted(VARIANT_FIELDS))}"
+                f"TagDef variant {value!r} is a list, so each of its "
+                "definitions must set text_pattern, which picks the first that "
+                "matches the text"
             )
             raise ValueError(msg)
-        if all(getattr(variant, name) is None for name in TEMPLATE_FIELDS):
-            msg = f"TagDef variant {value!r} has no template fields"
-            raise ValueError(msg)
+        for variant in entries:
+            _check_one_variant(value, variant)
+
+
+def _check_one_variant(value: str, variant: TagDef) -> None:
+    """Reject one variant that sets a field that is not a rendering field."""
+    extra = sorted(
+        f.name
+        for f in fields(variant)
+        if f.name not in VARIANT_FIELDS and getattr(variant, f.name) != f.default
+    )
+    if extra:
+        msg = (
+            f"TagDef variant {value!r} sets {quoted_names(extra)}; a variant "
+            f"sets only how the tag renders: {quoted_names(sorted(VARIANT_FIELDS))}"
+        )
+        raise ValueError(msg)
+    if all(getattr(variant, name) is None for name in TEMPLATE_FIELDS):
+        msg = f"TagDef variant {value!r} has no template fields"
+        raise ValueError(msg)
 
 
 def _check_variant(tag_def: TagDef) -> None:
@@ -806,8 +904,12 @@ def _freeze_variants(tag_def: TagDef) -> None:
     """
     if tag_def.variants is None:
         return
-    _check_variants(tag_def.variants)
-    object.__setattr__(tag_def, "variants", MappingProxyType(dict(tag_def.variants)))
+    frozen = {
+        value: tuple(listed) if isinstance(listed, list) else listed
+        for value, listed in tag_def.variants.items()
+    }
+    _check_variants(frozen)
+    object.__setattr__(tag_def, "variants", MappingProxyType(frozen))
 
 
 _CONTAINER_FIELDS = ("template", "template_no_attr", "template_with_attr")
@@ -2005,13 +2107,19 @@ def _holds_blocks(tag_def: TagDef) -> bool:
     )
 
 
-def _definition(tags: dict[str, TagDef], node: TagNode) -> TagDef | None:
-    """Return a tag's definition, or its variant for the tag's attribute.
+def _definition(
+    tags: dict[str, TagDef], node: TagNode, text: str | None = None
+) -> TagDef | None:
+    """Return a tag's definition, or its variant for the tag's attribute and text.
 
     The key is the attribute's first value, as ``{attr.0}`` writes it,
     without its quotes and edge whitespace. When the attribute holds only
     named pairs, it is the whole attribute, without the quotes that wrap it,
-    as ``attr_pattern`` reads it. ``pick_variant`` matches the key.
+    as ``attr_pattern`` reads it. ``pick_variant`` matches the key. A
+    variant that sets ``text_pattern`` applies when the pattern matches
+    ``text``, the first of a list that does, and otherwise the tag's own
+    definition applies. Before the tag's text is known, when ``text`` is
+    ``None``, the first is taken.
     """
     tag_def = tags.get(node.name)
     if tag_def is None or tag_def.variants is None or node.attr is None:
@@ -2019,10 +2127,16 @@ def _definition(tags: dict[str, TagDef], node: TagNode) -> TagDef | None:
     key = parse_attrs(node.attr).get(_POSITIONAL_KEY)
     if key is None:
         key = _unquote_attr(node.attr)
-    return pick_variant(tag_def, key.strip())
+    chosen = pick_variant(tag_def, key.strip())
+    for entry in chosen if isinstance(chosen, tuple) else (chosen,):
+        if text is None or entry is tag_def or entry.text_pattern is None:
+            return entry
+        if _text_match(entry, text) is not None:
+            return entry
+    return tag_def
 
 
-def pick_variant(tag_def: TagDef, key: str) -> TagDef:
+def pick_variant(tag_def: TagDef, key: str) -> TagDef | tuple[TagDef, ...]:
     """Return the variant of a definition for a key, or the definition itself.
 
     A key that matches exactly wins, so ``a`` and ``A`` can be two variants.
@@ -2031,7 +2145,8 @@ def pick_variant(tag_def: TagDef, key: str) -> TagDef:
 
     :param tag_def: The definition, whose ``variants`` may hold the key.
     :param key: The key to look up, such as ``"1"`` for ``[list=1]``.
-    :returns: The variant, or ``tag_def``.
+    :returns: The variant, a list of variants that the text picks from, or
+        ``tag_def``.
     """
     variants = tag_def.variants
     if variants is None:
@@ -2518,7 +2633,7 @@ def _render_tag(
         ``[b]==x==[/b]`` does, writes the marker before its own markup, so
         the line stays a heading: ``## **x**``.
     """
-    tag_def = _definition(walk.tags, node)
+    tag_def = _definition(walk.tags, node, text)
     if tag_def is not None and tag_def.item_of is not None:
         attr = _pick_attr(node.attr, tag_def)
         return _render_item(tag_def, attr, content, text, walk, parent=parent)
@@ -2572,9 +2687,11 @@ def _render_template(
         parent's ``{text}``, or ``None`` when no template applies and the
         tag is unknown.
     """
-    tag_def = _definition(walk.tags, node)
+    tag_def = _definition(walk.tags, node, text)
     if tag_def is None:
         return None
+    match = _text_match(tag_def, text)
+    groups = None if match is None else tuple(g or "" for g in match.groups())
     is_inline = _last_char(parent.parts) not in ("", "\n")
     content = _join_lines(tag_def, content)
     chosen = _choose_with_attr(
@@ -2592,18 +2709,28 @@ def _render_template(
     if mode != "distribute":
         content = _code_blocks_inline(template, content)
     content = walk.resolve(template, content, is_inline=is_inline)
-    if _drops_link(template, text, attr, walk.value):
+    if _drops_link(template, text, attr, walk.value, groups):
         return _without_link(template, content, text, walk, is_inline=is_inline)
     if mode == "distribute":
         return _render_distributed(template, content, text, attr, walk)
     if mode == "inline":
         lengthened = _lengthen_delimiters(template, content, attr, text)
         budget.check(
-            _size_bound(lengthened, len(content), text, attr, decode=walk.value)
+            _size_bound(
+                lengthened, len(content), text, attr, decode=walk.value, groups=groups
+            )
         )
         return _with_text(
             template,
-            _substitute(lengthened, content, text, attr, syntax, decode=walk.value),
+            _substitute(
+                lengthened,
+                content,
+                text,
+                attr,
+                syntax,
+                decode=walk.value,
+                groups=groups,
+            ),
             text,
         )
 
@@ -2621,13 +2748,17 @@ def _render_template(
         separator = ""
         parent.after_block[:] = [_BLOCK_NEXT]
     budget.check(
-        _size_bound(lengthened, len(content), text, attr, decode=walk.value)
+        _size_bound(
+            lengthened, len(content), text, attr, decode=walk.value, groups=groups
+        )
         + len(lead)
         + len(separator)
     )
     rendered = (
         lead
-        + _substitute(lengthened, content, text, attr, syntax, decode=walk.value)
+        + _substitute(
+            lengthened, content, text, attr, syntax, decode=walk.value, groups=groups
+        )
         + separator
     )
     return _with_text(template, rendered, text)
@@ -3076,9 +3207,10 @@ def _size_bound(
     attr: str | None,
     *,
     decode: Callable[[str], str] = str,
+    groups: tuple[str, ...] | None = None,
 ) -> int:
     """Bound a substitution's length, so the limit is checked before it is built."""
-    values = _PlaceholderValues.read(template, text, attr, decode)
+    values = _PlaceholderValues.read(template, text, attr, decode, groups)
 
     def size(m: re.Match[str], line: _TemplateLine) -> int:
         if m.group(1) == "content":
@@ -3402,6 +3534,7 @@ def _substitute(
     syntax: frozenset[str],
     *,
     decode: Callable[[str], str] = str,
+    groups: tuple[str, ...] | None = None,
 ) -> str:
     """Substitute placeholders in a template string in one pass.
 
@@ -3417,9 +3550,11 @@ def _substitute(
     :param syntax: The flavor extensions that unfiltered values must not
         form.
     :param decode: Applied to each attribute value once it is read.
+    :param groups: The groups that ``{text.N}`` writes (see
+        ``_PlaceholderValues``).
     :returns: The template with placeholders replaced.
     """
-    values = _PlaceholderValues.read(template, text, attr, decode)
+    values = _PlaceholderValues.read(template, text, attr, decode, groups)
 
     def fill(m: re.Match[str], line: _TemplateLine, offset: int) -> str:
         if m.group(1) == "content":
@@ -3613,7 +3748,7 @@ def _build_template(template: str) -> _Template:
         text=template,
         lines=lines,
         content_uses=sum(m.group(1) == "content" for m in placeholders),
-        text_uses=sum(m.group(1) == "text" for m in placeholders),
+        text_uses=sum(m.group(1).startswith("text") for m in placeholders),
         keyed=any(m.group(2) for m in placeholders),
         lengthens=code_span or any(line.fence is not None for line in lines),
         attr_outside_fences=any(
@@ -3644,12 +3779,16 @@ class _PlaceholderValues:
     :param parsed: The attribute's key-value pairs.
     :param decode: Applied to each attribute value once it is read, so that
         a decoded quote or ``|`` is part of the value, not its end.
+    :param groups: The groups of the tag's ``text_pattern`` in its text, for
+        ``{text.N}``, or ``None`` when the pattern didn't match or there is
+        none: ``{text.N}`` is then the whole text.
     """
 
     text: str
     attr: str
     parsed: dict[str, str]
     decode: Callable[[str], str] = str
+    groups: tuple[str, ...] | None = None
 
     @classmethod
     def read(
@@ -3658,15 +3797,20 @@ class _PlaceholderValues:
         text: str,
         attr: str | None,
         decode: Callable[[str], str] = str,
+        groups: tuple[str, ...] | None = None,
     ) -> _PlaceholderValues:
         """Read the values, parsing the attribute only if the template has keys."""
         parsed = parse_attrs(attr) if template.keyed and attr is not None else {}
         unquoted = _unquote_attr(attr) if attr is not None else ""
-        return cls(text, unquoted, parsed, decode)
+        return cls(text, unquoted, parsed, decode, groups)
 
     def of(self, m: re.Match[str]) -> str:
         """Return the one-line value of a ``{text}`` or ``{attr…}`` placeholder."""
-        if m.group(1) == "text":
+        name = m.group(1)
+        if name.startswith("text"):
+            index = name.partition(".")[2]
+            if index and self.groups is not None:
+                return _single_line(self.groups[int(index) - 1])
             return _single_line(self.text)
         if m.group(2) is None:
             return _single_line(self.decode(self.attr))
@@ -3701,14 +3845,21 @@ def _without_link(
     """Render a tag whose link is unsafe as what the link showed, without the link.
 
     A template that shows ``{content}`` gives it unchanged. One that shows
-    ``{text}``, such as an image, gives the text, Markdown-escaped. One that
-    shows neither hid the children, so it gives nothing.
+    ``{text}``, such as an image, gives the text, Markdown-escaped, unless
+    the children rendered as one safe autolink, such as an embedded video:
+    then it gives that autolink, as a link around an autolink writes one
+    autolink. One that shows neither hid the children, so it gives nothing.
     """
     parsed = _parse_template(template)
     if parsed.content_uses:
         return content, text
     if not parsed.text_uses:
         return "", ""
+    wrapped = _WRAPPED_URL_RE.fullmatch(content)
+    if wrapped is not None:
+        url = str(wrapped.group(1))
+        if _AUTOLINK_RE.fullmatch(url) and not is_unsafe_url(url, image=False):
+            return content, text
     value = _single_line(text)
     walk.budget.check(encoded_length(value, None))
     return escape_markdown(value, line_start=not is_inline, syntax=walk.syntax), text
@@ -3724,7 +3875,11 @@ def _starts_line(line: str, position: int) -> bool:
 
 
 def _drops_link(
-    template: str, text: str, attr: str | None, decode: Callable[[str], str] = str
+    template: str,
+    text: str,
+    attr: str | None,
+    decode: Callable[[str], str] = str,
+    groups: tuple[str, ...] | None = None,
 ) -> bool:
     """Tell whether a tag must render without its link.
 
@@ -3739,7 +3894,7 @@ def _drops_link(
     parsed = _parse_template(template)
     if not parsed.url_runs:
         return False
-    values = _PlaceholderValues.read(parsed, text, attr, decode)
+    values = _PlaceholderValues.read(parsed, text, attr, decode, groups)
     for run in parsed.url_runs:
         url = "".join(values.placed(m, parsed.text) for m in run.placeholders)
         if is_unsafe_url(url, image=run.image):
