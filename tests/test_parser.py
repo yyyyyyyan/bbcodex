@@ -674,6 +674,83 @@ _METHOD_ENDS = TagEnds(
 """A Godot-style tag whose text follows a space, as in ``[method Node.hide]``."""
 
 
+_WORDS_ENDS = TagEnds(attr_words={"code": frozenset({"skip-lint"})})
+"""Godot's ``[code skip-lint]``: a word that the tag reads and ignores."""
+
+
+class TestAttrWords:
+    """Read a tag whose value after a space is words alone that it knows."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[code skip-lint]",
+                [Token(TokenKind.OPEN, "code", "skip-lint", 0, spaced=True, end=16)],
+                id="word",
+            ),
+            pytest.param(
+                "[code SKIP-LINT skip-lint]",
+                [
+                    Token(
+                        TokenKind.OPEN,
+                        "code",
+                        "SKIP-LINT skip-lint",
+                        0,
+                        spaced=True,
+                        end=26,
+                    )
+                ],
+                id="words-in-any-case",
+            ),
+            pytest.param(
+                "[code other]",
+                [Token(TokenKind.TEXT, "[code other]", None, 0, end=12)],
+                id="another-word",
+            ),
+            pytest.param(
+                "[code skip-lint\n]",
+                [Token(TokenKind.TEXT, "[code skip-lint\n]", None, 0, end=17)],
+                id="line-break",
+            ),
+            pytest.param(
+                "[b skip-lint]",
+                [Token(TokenKind.TEXT, "[b skip-lint]", None, 0, end=13)],
+                id="another-tag",
+            ),
+        ],
+    )
+    def test_tokenize(self, source: str, expected: list[Token]) -> None:
+        """Read the value only when every word is one the tag knows."""
+        assert _tokenize(source, ends=_WORDS_ENDS) == expected
+
+    def test_raw_contents_read_the_tag(self) -> None:
+        """Find the content of a raw tag that holds its words, as the tokenizer does."""
+        source = "[code skip-lint]a[b]c[/code]"
+        assert raw_contents(source, {"code"}, ends=_WORDS_ENDS) == [
+            RawContent(16, 21, "code", "own")
+        ]
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "[code skip-lint" * n, id="unclosed"),
+            pytest.param(lambda n: "[code " * n + "skip-lint" + "]" * n, id="nested"),
+            pytest.param(lambda n: "[code skip-lint]x[/code]" * n, id="closed"),
+            pytest.param(
+                lambda n: "[code " + "skip-lint " * n + "]x[/code]", id="many-words"
+            ),
+        ],
+    )
+    def test_time_grows_linearly(self, build: Callable[[int], str]) -> None:
+        """Read each stretch of the text once, however the words run on."""
+
+        def tokenize(text: str) -> list[Token]:
+            return _tokenize(text, raw_tags={"code"}, ends=_WORDS_ENDS)
+
+        assert_scales_linearly(build, tokenize, small=4_000, large=32_000)
+
+
 _CLASS_ENDS = TagEnds(
     name_text=("class", re.compile(r"(?-i:@?[A-Z][A-Za-z0-9_]*+)", re.IGNORECASE))
 )

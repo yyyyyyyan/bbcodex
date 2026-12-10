@@ -50,6 +50,10 @@ _AFTER_SPACE_TAGS = (
 """A Godot-style tag whose text follows a space, for ``extra_tags``."""
 _AFTER_SPACE_OPENERS = ("[b]", "[url]", "[method a.b]", "[method a b]", "[method=c]")
 """The openers of the sweep of a tag whose text follows a space."""
+_WORD_TAGS = (("code", TagDef(role="code", raw=True, attr_words=("skip-lint",))),)
+"""Godot's ``[code skip-lint]``, for ``extra_tags``."""
+_WORD_OPENERS = ("[b]", "[url]", "[code skip-lint]", "[code other]")
+"""The openers of the sweep of a tag that reads words after a space."""
 _NAME_TAGS = (
     ("class", TagDef(template="`{content}`", name_as_text=r"(?-i:[A-Z]\w*+)")),
 )
@@ -201,6 +205,14 @@ class TestFixAgreesWithConvert:
             _LONG_PIECES,
             _AFTER_SPACE_OPENERS,
             _AFTER_SPACE_TAGS,
+        )
+        assert broken[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_every_longer_attr_words_document(self, rule: str) -> None:
+        """Hold one rule for a tag that reads words after a space, in four pieces."""
+        broken = _broken(
+            "common", "passthrough", _LONG_PIECES, _WORD_OPENERS, _WORD_TAGS
         )
         assert broken[rule] == ()
 
