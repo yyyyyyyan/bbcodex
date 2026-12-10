@@ -3052,6 +3052,12 @@ class TestLineItems:
         """Leave ``validate`` and ``fix`` as they are, as only the Markdown changes."""
         assert run(BBCode(extra_tags=_LINES), "[ul]\nA\n[ul]\nB\n[/ul]\n[/ul]")
 
+    def test_a_deep_inline_tag_stays_whole(self) -> None:
+        """Split at most eight inline tags deep, and keep a deeper one whole."""
+        deep = "[u]" * 8 + "[b]A\nB[/b]" + "[/u]" * 8
+        result = BBCode(preset="gfm", extra_tags=_LINES).convert(f"[ul]\n{deep}\n[/ul]")
+        assert (result.startswith("- "), "\n- " in result) == (True, False)
+
     def test_item_tags_stay_items(self) -> None:
         """Leave a line that starts with an item tag, so ``[*]`` gets one marker."""
         tags = {"list": TagDef(role="list", line_items=True)}
@@ -3134,6 +3140,10 @@ class TestLineItems:
             pytest.param(
                 lambda n: "[ul]\na\n" + "[ul]b[/ul]\n" * n + "[/ul]",
                 id="nested-lists-after-one-item",
+            ),
+            pytest.param(
+                lambda n: "[ul]" + "[b]" * 90 + "a\n" * n + "[/ul]",
+                id="lines-in-deep-inline-tags",
             ),
         ],
     )

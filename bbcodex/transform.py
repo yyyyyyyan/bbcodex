@@ -640,12 +640,22 @@ def with_line_items(tags: dict[str, TagDef]) -> dict[str, TagDef]:
     return {**tags, LINE_ITEM: TagDef(template="{content}", item_of=containers)}
 
 
-def _split_lines(node: Node, tags: dict[str, TagDef]) -> list[list[Node]]:
+_SPLIT_DEPTH = 8
+"""How many inline tags deep a line item splits a tag at its line breaks.
+
+Each level copies a tag once for each line, so the cap keeps the copies to
+a small multiple of the lines. A tag nested deeper stays whole.
+"""
+
+
+def _split_lines(
+    node: Node, tags: dict[str, TagDef], depth: int = 0
+) -> list[list[Node]]:
     """Split a node at its line breaks, with an inline tag around each of its lines.
 
-    A tag that holds blocks, such as a code block or a list, and a tag that
-    no definition renders, stay whole on the line where they start. The
-    parser caps nesting, so the recursion stays shallow.
+    A tag that holds blocks, such as a code block or a list, a tag that no
+    definition renders, and a tag nested deeper than ``_SPLIT_DEPTH`` stay
+    whole on the line where they start.
     """
     if isinstance(node, TextNode):
         lines: list[list[Node]] = []
@@ -655,11 +665,16 @@ def _split_lines(node: Node, tags: dict[str, TagDef]) -> list[list[Node]]:
             offset += len(part) + 1
         return lines
     tag_def = tags.get(node.name)
-    if tag_def is None or node.self_closing or _holds_blocks(tag_def):
+    if (
+        tag_def is None
+        or node.self_closing
+        or _holds_blocks(tag_def)
+        or depth >= _SPLIT_DEPTH
+    ):
         return [[node]]
     split: list[list[Node]] = [[]]
     for child in node.children:
-        first, *rest = _split_lines(child, tags)
+        first, *rest = _split_lines(child, tags, depth + 1)
         split[-1].extend(first)
         split.extend(rest)
     if len(split) == 1:
