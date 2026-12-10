@@ -162,6 +162,15 @@ _BLOCK_TEMPLATE_RE = re.compile(
 
 _BACKTICK_RUN_RE = re.compile(r"`+")
 _CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
+_ONE_CODE_SPAN_RE = re.compile(
+    r"(`+)(?P<before>[^`{}\r\n]*)\{content\}(?P<after>[^`{}\r\n]*)\1"
+)
+"""A whole template that is one code span, with fixed text beside ``{content}``.
+
+The fixed text holds no backtick, brace, line feed or carriage return, so
+the first and last backtick runs pair, and nothing before the span can
+escape it.
+"""
 _MATH_BLOCK_RE = re.compile(r"\$\$\n?\{content\}\n?\$\$")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
 _LINE_START_RE = re.compile(r"\n(?=[^\n])")
@@ -2277,7 +2286,7 @@ class _Walk:
             return escape_verbatim_html(content)
         if context == "code":
             verbatim = to_verbatim(content)
-            in_span = _CODE_SPAN_RE.search(template) is not None
+            in_span = _parse_template(template).content_in_span
             return _single_line(verbatim) if in_span else verbatim
         if context == "math":
             self.budget.check(math_length_bound(content))
@@ -3662,6 +3671,9 @@ def _lengthen_code_spans(template: str, plain: str) -> str:
 
     ``plain`` is the content without its marks, which would split a run.
     """
+    one_span = _one_code_span(template)
+    if one_span is not None:
+        return _lengthen_one_code_span(one_span, plain)
     runs = _BACKTICK_RUN_RE.findall(plain)
     spaced = plain.startswith(" ") and plain.endswith(" ") and plain.strip(" ")
     padded = plain.startswith("`") or plain.endswith("`") or bool(spaced)
@@ -3675,6 +3687,28 @@ def _lengthen_code_spans(template: str, plain: str) -> str:
         return f"{delimiter}{pad}{{content}}{pad}{delimiter}"
 
     return _CODE_SPAN_RE.sub(lengthen, template)
+
+
+def _one_code_span(template: str) -> re.Match[str] | None:
+    """Match a template that is one code span with fixed text beside ``{content}``."""
+    m = _ONE_CODE_SPAN_RE.fullmatch(template)
+    return m if m is not None and (m["before"] or m["after"]) else None
+
+
+def _lengthen_one_code_span(m: re.Match[str], plain: str) -> str:
+    """Write a one-span template with a delimiter and padding that fit the content."""
+    runs = _BACKTICK_RUN_RE.findall(plain)
+    longest = max((len(run) for run in runs), default=0)
+    delimiter = "`" * max(len(m.group(1)), longest + 1 if runs else 0)
+    before, after = m["before"], m["after"]
+    if before.startswith(" ") and after.endswith(" "):
+        pad = " "
+        before, after = before[1:], after[:-1]
+    else:
+        text = f"{before}{plain}{after}"
+        spaced = text.startswith(" ") and text.endswith(" ") and text.strip(" ")
+        pad = " " if text.startswith("`") or text.endswith("`") or spaced else ""
+    return f"{delimiter}{pad}{before}{{content}}{after}{pad}{delimiter}"
 
 
 def _size_bound(
@@ -4186,6 +4220,8 @@ class _Template:
     :param autolinked: Where each placeholder of a run that fills an autolink
         starts in the template.
     :param content_in_code: Whether ``{content}`` lands in code.
+    :param content_in_span: Whether ``{content}`` lands in a code span,
+        whose lines Markdown joins.
     :param math_block: Whether it holds a ``$$`` block around ``{content}``.
     :param content_in_html: Whether ``{content}`` follows an HTML block tag.
     """
@@ -4202,6 +4238,7 @@ class _Template:
     url_runs: tuple[_UrlRun, ...]
     autolinked: frozenset[int]
     content_in_code: bool
+    content_in_span: bool
     math_block: bool
     content_in_html: bool
 
@@ -4230,7 +4267,9 @@ def _build_template(template: str) -> _Template:
         elif m.start() == 0 or template[m.start() - 1] in _URL_OPENERS:
             runs.append([m])
     before = template.split(CONTENT_PLACEHOLDER, 1)[0]
-    code_span = bool(_CODE_SPAN_RE.search(template))
+    code_span = bool(_CODE_SPAN_RE.search(template)) or (
+        _one_code_span(template) is not None
+    )
     url_runs = tuple(
         _UrlRun(
             tuple(run),
@@ -4260,6 +4299,7 @@ def _build_template(template: str) -> _Template:
         ),
         content_in_code=code_span
         or any(line.in_code and CONTENT_PLACEHOLDER in line.text for line in lines),
+        content_in_span=code_span,
         math_block=bool(_MATH_BLOCK_RE.search(template)),
         content_in_html=bool(HTML_BLOCK_RE.match(_BLANK_LINE_RE.split(before)[-1])),
     )
