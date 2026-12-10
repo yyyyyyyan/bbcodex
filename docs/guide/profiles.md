@@ -401,7 +401,7 @@ A tag picks one of these template fields:
 
 #### Regex mode
 
-A regex-mode tag rewrites the raw text before parsing. This one turns a `[title]` tag into a heading:
+A regex-mode tag rewrites the raw text before parsing. No built-in profile uses it but `steam`, for `[hr][/hr]` and `[previewyoutube=ID][/previewyoutube]`, because the other modes read every other tag: [an attribute that is the text](#an-attribute-that-is-the-text), [the text of a tag](#read-the-text-of-a-tag) and [tags between two strings](#tags-between-two-strings) cover what the built-in profiles once matched with a pattern. Use regex mode for markup that no tag mode reads. This one turns a `[title]` tag into a heading:
 
 ```toml
 [tags.title]
@@ -433,7 +433,7 @@ print(bb.convert("[title] Release [b]notes[/b][/title]"))
 
 `{1|url}` percent-encodes a group, and adjacent groups, as in `{1|url}{2|url}`, make one URL. `{1|query}` encodes a group as one component of a query string, as the `query` [filter](#template-mode) does, and each `{N|query}` stands alone. A regex tag has no tag to drop when a URL is unsafe, so bbcodex percent-encodes the `:` and `&` of an unsafe URL too. A browser then reads it as a relative path. The Markdown that a replacement writes, such as `## `, is not escaped. Neither is a `{1|url}` group in a link target: a Markdown link's destination, an autolink or an HTML attribute. The text of a plain `{1}` group is escaped like any other text, and so is a `{1|url}` group anywhere else.
 
-`validate()` and `fix()` don't check the text that a regex tag matches, because `convert()` rewrites it into Markdown. They hide that text, so a `[b]` that opens in a `[title]` and closes after it is not paired. `fix()` returns the text as written, so `fix("[[Page]]")` is `[[Page]]`. A position in a validation issue is still an offset into the source.
+`validate()` and `fix()` don't check the text that a regex tag matches, because `convert()` rewrites it into Markdown. They hide that text, so a `[b]` that opens in a `[title]` and closes after it is not paired. `fix()` returns the text as written, so with the `steam` profile, `fix("[previewyoutube=abc;full][/previewyoutube]")` is the same text. A position in a validation issue is still an offset into the source.
 
 This tag definition takes time linear in the length of the input. [Running time of regex tags](#running-time-of-regex-tags) says what keeps a pattern linear. A regular expression can't follow nesting, so a tag that can hold itself, such as `[list]`, is better as a [role-mode](#role-mode) or [template-mode](#template-mode) tag.
 

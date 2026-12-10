@@ -27,7 +27,7 @@ Report it when:
 - an attribute value, with escaping on or off, becomes HTML in the output that the preset did not write, through a built-in template or through the `html` filter;
 - `convert` returns more than its output limit or holds more than four times it in Markdown while it renders;
 - a built-in profile and preset add more than 11 characters per nesting level to a line, other than the copy of the text per level that `[email]` writes, or multiply the output other than by repeating an attribute on each line, as the `reddit` preset's `[spoiler=…]` does;
-- a built-in pattern takes more than linear time in the length of the input;
+- a built-in pattern takes more than linear time: a regex tag in the length of the input, or an `attr_pattern`, `attr_as_text` or `text_pattern` in the length of the attribute or text that it reads;
 - a name that the check accepts reaches a file outside the profile directories, other than through a link inside one, or bbcodex looks up a path that does not end in `.toml`.
 
 ## How to report
