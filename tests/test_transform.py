@@ -424,6 +424,11 @@ class TestCodeSpanWithFixedText:
         bb = BBCode(extra_tags={"t": TagDef(template=template)})
         assert bb.convert(f"[t]{source}[/t]") == expected
 
+    def test_a_three_backtick_span_keeps_its_paragraph(self) -> None:
+        """Join the next line to a span whose delimiter grows to three backticks."""
+        bb = BBCode(extra_tags={"t": TagDef(template="`{content}()`")})
+        assert bb.convert("[t]a``b[/t]\n*x*") == "```a``b()```\\\n\\*x\\*"
+
     @pytest.mark.parametrize(
         ("template", "source", "expected"),
         [
