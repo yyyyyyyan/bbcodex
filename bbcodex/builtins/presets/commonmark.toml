@@ -43,6 +43,10 @@ template = "`{content}`"
 template_block = "```{attr}\n{content}\n```"
 
 # Code that stays in its line, such as XenForo's [ICODE]
+# A key or a mouse button to press, such as Godot's [kbd]
+[roles.kbd]
+template = "<kbd>{content}</kbd>"
+
 [roles.inline_code]
 template = "`{content}`"
 single_line = true

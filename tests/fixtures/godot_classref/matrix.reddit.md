@@ -16,4 +16,5 @@ A title
 - First
 - Second
 
-Calls `Node3D.hide()` on a `Sprite2D`.
+Calls `Node3D.hide()` on a `Sprite2D`.  
+Press `Ctrl + C`.

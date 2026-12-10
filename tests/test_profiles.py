@@ -2124,6 +2124,7 @@ _ROLE_VOCABULARY = frozenset(
         "quote",
         "code",
         "inline_code",
+        "kbd",
         "preformatted",
         "spoiler",
         "hr",

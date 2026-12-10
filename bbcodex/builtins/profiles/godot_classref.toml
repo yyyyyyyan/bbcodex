@@ -8,7 +8,7 @@ layers = ["godot"]
 # The class reference reads no tag inside [code], which godot makes raw,
 # [kbd] and [codeblock].
 [tags.kbd]
-template = "<kbd>{content}</kbd>"
+role = "kbd"
 raw = true
 
 # A [codeblock] without a language holds GDScript.
@@ -29,55 +29,65 @@ template = "```csharp\n{content}\n```"
 raw = true
 
 # A link to a class, written as its name alone, such as [Sprite2D]. Godot's
-# own tags are lowercase and its classes are not.
+# own tags are lowercase, and so are only three classes: int, float and bool.
 [tags.class]
 template = "`{content}`"
-name_as_text = '(?-i:@?[A-Z][A-Za-z0-9_]*+)'
+name_as_text = '(?-i:@?[A-Z][A-Za-z0-9_]*+|int|float|bool)'
 
 # A link to a member, written as [method Node3D.hide], or [method hide] for
-# a member of the same class.
+# a member of the same class. The value is written into the code span as it
+# is, as attr_as_text allows no backtick in it.
 [tags.method]
-template = "`{content}()`"
+template = "`{text|raw}()`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.constructor]
-template = "`{content}()`"
+template = "`{text|raw}()`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.member]
 template = "`{content}`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.signal]
 template = "`{content}`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.constant]
 template = "`{content}`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.enum]
 template = "`{content}`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.annotation]
 template = "`{content}`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.theme_item]
 template = "`{content}`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
 [tags.param]
 template = "`{content}`"
+skip_blank = true
 attr_as_text = '[\w@.]++'
 attr_after_space = true
 
@@ -85,5 +95,6 @@ attr_after_space = true
 # [operator Color.operator *].
 [tags.operator]
 template = "`{content}`"
-attr_as_text = '[\w@.]++ [^\s\[\]]++'
+skip_blank = true
+attr_as_text = '[\w@.]++ [^\s\[\]`]++'
 attr_after_space = true

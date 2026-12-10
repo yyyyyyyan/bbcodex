@@ -518,6 +518,15 @@ class TestUnclosedRawTag:
         assert bb.convert("[CODE][b]x[/Code]") == "```\n[b]x\n```"
         assert bb.validate("[CODE][b]x[/Code]") == []
 
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    def test_closing_tag_in_capitals_closes_a_lowercase_one(self, profile: str) -> None:
+        """Treat ``[code]...[/CODE]`` as a closed raw tag in every profile."""
+        bb = BBCode(profile=profile)
+        assert (bb.convert("[code][b]x[/CODE]"), bb.validate("[code][b]x[/CODE]")) == (
+            "```\n[b]x\n```",
+            [],
+        )
+
     @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_the_closing_tag_of_an_enclosing_tag_ends_it(self, profile: str) -> None:
         """End the raw content at the closing tag of a tag open around it."""

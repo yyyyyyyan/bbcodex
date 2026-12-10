@@ -2,6 +2,8 @@ Moves the `Sprite2D` by `offset`. Calls `Node3D.hide()`, or `hide()` in the same
 See `Node2D.scale`, `Node.renamed`, `Color.RED` and `Mesh.ArrayType`.\
 Uses `@GDScript.@rpc`, `Color.Color()`, `Color.operator *` and `Label.font`.\
 Constants live in `@GlobalScope`, and `Node.queue_free()` reads too.\
+Override `_ready()` and `Node._process()`, with `_delta`.\
+Returns an `int`, a `float` or a `bool`, all classes.\
 **Note:** `Color` is a class, and red is a color tag.\
 Use `array[0]` or press <kbd>Ctrl + C</kbd>. `[Color]` stays code.
 

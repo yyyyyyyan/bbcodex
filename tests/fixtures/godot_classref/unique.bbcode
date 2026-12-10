@@ -2,6 +2,8 @@ Moves the [Sprite2D] by [param offset]. Calls [method Node3D.hide], or [method h
 See [member Node2D.scale], [signal Node.renamed], [constant Color.RED] and [enum Mesh.ArrayType].
 Uses [annotation @GDScript.@rpc], [constructor Color.Color], [operator Color.operator *] and [theme_item Label.font].
 Constants live in [@GlobalScope], and [METHOD Node.queue_free] reads too.
+Override [method _ready] and [method Node._process], with [param _delta].
+Returns an [int], a [float] or a [bool], all classes.
 [b]Note:[/b] [Color] is a class, and [color=red]red[/color] is a color tag.
 Use [code]array[0][/code] or press [kbd]Ctrl + C[/kbd]. [code][Color][/code] stays code.
 [codeblock]

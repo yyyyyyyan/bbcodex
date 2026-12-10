@@ -82,7 +82,7 @@ The CLI uses the first of these that is set:
 
 ## Roles
 
-Every built-in preset defines these 29 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` shows only the main template of each role.
+Every built-in preset defines these 30 roles. The table shows the tags of the `common` profile that map to each role, and the role's `template` in the `commonmark` preset. Some roles also set `template_with_attr`, `template_no_attr`, `template_block`, `template_inline`, `template_item`, `variants`, `content_prefix`, `distribute`, `single_line` or `skip_blank`. The full definitions are in the preset files in `bbcodex/builtins/presets/`. `bbcodex profiles show` shows only the main template of each role.
 
 | Role | Tags in `common` | `commonmark` template |
 |---|---|---|
@@ -99,6 +99,7 @@ Every built-in preset defines these 29 roles. The table shows the tags of the `c
 | `quote` | `[quote]` | `{content}` |
 | `code` | `[code]` | `` `{content}` ``, with a code block as `template_block` |
 | `inline_code` | (none) | `` `{content}` `` |
+| `kbd` | (none) | `<kbd>{content}</kbd>`, and `` `{content}` `` in `reddit`, which shows no HTML |
 | `preformatted` | `[pre]` | `` ```\n{content}\n``` `` |
 | `spoiler` | `[spoiler]` | `<details><summary>Spoiler</summary>\n\n{content}\n\n</details>` |
 | `hr` | `[hr]` | `---` |

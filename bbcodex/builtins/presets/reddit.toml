@@ -32,6 +32,10 @@ template = "[image]({text|url})"
 [roles.highlight]
 template = "{content}"
 
+# Reddit renders no HTML, so a key to press is code
+[roles.kbd]
+template = "`{content}`"
+
 # No subscript in Reddit markdown
 [roles.subscript]
 template = "{content}"
