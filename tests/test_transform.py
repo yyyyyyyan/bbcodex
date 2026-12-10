@@ -2514,7 +2514,7 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-10:] == [
+        assert names[-11:] == [
             "attr_pattern",
             "reopen",
             "variant",
@@ -2524,6 +2524,7 @@ class TestTagDefItemFields:
             "text_pattern",
             "attr_after_space",
             "name_as_text",
+            "line_items",
             "attr_words",
         ]
 
@@ -2961,6 +2962,209 @@ class TestAttrAsText:
         """Reject ``attr_as_text`` in a preset, since it says how a tag parses."""
         with pytest.raises(ValueError, match=r"Role 'image' sets \['attr_as_text'\]"):
             _parse_role_def("image", {"template": "x", "attr_as_text": "a"})
+
+
+_LINES = {
+    "ul": TagDef(role="list", line_items=True),
+    "ol": TagDef(role="list_ordered", line_items=True),
+}
+"""Godot-style lists, whose lines are their items."""
+
+
+class TestLineItems:
+    """Test ``line_items``, which makes each line of a tag's content an item."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[ul]\nA\nB\n[/ul]", "- A\n- B", id="lines"),
+            pytest.param("[ol]\nA\nB\n[/ol]", "1. A\n2. B", id="numbered"),
+            pytest.param(
+                "Steps: [ul]A[/ul] after", "Steps:\n\n- A\n\nafter", id="a-block"
+            ),
+            pytest.param("[ul]\nA\n[/ul]More", "- A\n\nMore", id="text-after"),
+            pytest.param("[ul]\nA\n\n  \nB\n[/ul]", "- A\n- B", id="blank-lines"),
+            pytest.param("Title\n[ul][/ul]", "Title", id="empty"),
+            pytest.param(
+                "[ol]\nOuter\n[ul]\nNested\n[/ul]\nNext\n[/ol]",
+                "1. Outer\n   - Nested\n2. Next",
+                id="nested-joins-the-item-before",
+            ),
+            pytest.param(
+                "[ul]\n[ul]\nInner\n[/ul]\nA\n[/ul]",
+                "- - Inner\n- A",
+                id="nested-first",
+            ),
+            pytest.param(
+                "[ul]\n[code]a\nb[/code]\n[/ul]",
+                "- ```\n  a\n  b\n  ```",
+                id="code-block-in-an-item",
+            ),
+            pytest.param("[ul]\n[b]x[/b] y\n[/ul]", "- **x** y", id="tags-in-a-line"),
+            pytest.param("[ul=1]\nA\nB\n[/ul]", "1. A\n2. B", id="a-variant"),
+            pytest.param(
+                "[ul]\n[b]A\nB[/b]\nC\n[/ul]",
+                "- **A**\n- **B**\n- C",
+                id="inline-tag-split-at-lines",
+            ),
+            pytest.param(
+                "[ul]\n[b][i]x\ny[/i] z[/b]\n[/ul]",
+                "- ***x***\n- ***y* z**",
+                id="nested-inline-tags-split",
+            ),
+            pytest.param(
+                "[ul]A\n[ul]B[/ul] tail\n[/ul]",
+                "- A\n- - B\n\n  tail",
+                id="nested-list-with-text-is-its-line",
+            ),
+        ],
+    )
+    def test_convert(self, source: str, expected: str) -> None:
+        """Render each line as an item of the list role, in a block of its own."""
+        assert BBCode(preset="gfm", extra_tags=_LINES).convert(source) == expected
+
+    def test_a_template_tag_uses_its_item_template(self) -> None:
+        """Render each line as the tag's ``template_item`` renders an item."""
+        steps = TagDef(
+            template="{content}", template_item="{n}) {content}", line_items=True
+        )
+        items = TagDef(template="{content}", template_item="{n}) {content}")
+        bb = BBCode(
+            extra_tags={
+                "steps": steps,
+                "items": items,
+                "*": TagDef(role="list_item", item_of=("items", "list")),
+            }
+        )
+        assert bb.convert("[steps]\nOpen\nPlay\n[/steps]") == bb.convert(
+            "[items][*]Open[*]Play[/items]"
+        )
+
+    @pytest.mark.parametrize(
+        "run",
+        [
+            pytest.param(lambda bb, s: bb.validate(s) == [], id="validate"),
+            pytest.param(lambda bb, s: bb.fix(s) == s, id="fix"),
+        ],
+    )
+    def test_validate_and_fix_read_the_text(
+        self, run: Callable[[BBCode, str], bool]
+    ) -> None:
+        """Leave ``validate`` and ``fix`` as they are, as only the Markdown changes."""
+        assert run(BBCode(extra_tags=_LINES), "[ul]\nA\n[ul]\nB\n[/ul]\n[/ul]")
+
+    def test_a_deep_inline_tag_stays_whole(self) -> None:
+        """Split at most eight inline tags deep, and keep a deeper one whole."""
+        deep = "[u]" * 8 + "[b]A\nB[/b]" + "[/u]" * 8
+        result = BBCode(preset="gfm", extra_tags=_LINES).convert(f"[ul]\n{deep}\n[/ul]")
+        assert (result.startswith("- "), "\n- " in result) == (True, False)
+
+    def test_a_split_tag_keeps_its_words_after_a_space(self) -> None:
+        """Keep a split tag's spaced attribute, so each line ignores its words."""
+        tags = {
+            **_LINES,
+            "w": TagDef(
+                template_no_attr="<{content}>",
+                template_with_attr="({attr}){content}",
+                attr_words=("x",),
+            ),
+        }
+        bb = BBCode(preset="gfm", extra_tags=tags)
+        assert bb.convert("[ul]\n[w x]A\nB[/w]\n[/ul]") == "- <A>\n- <B>"
+
+    def test_item_tags_stay_items(self) -> None:
+        """Leave a line that starts with an item tag, so ``[*]`` gets one marker."""
+        tags = {"list": TagDef(role="list", line_items=True)}
+        bb = BBCode(preset="gfm", extra_tags=tags)
+        assert bb.convert("[list]\n[*]A\n[*]B\n[/list]") == "- A\n- B"
+
+    def test_a_variant_of_the_role_can_hold_the_item_template(self) -> None:
+        """Accept a tag whose fixed variant of its role has the item template."""
+        roles = {
+            "box": TagDef(
+                template="{content}",
+                variants={
+                    "rows": TagDef(template="{content}", template_item="* {content}")
+                },
+            )
+        }
+        bb = BBCode(
+            preset=PresetDef(roles=roles, layers=["gfm"]),
+            extra_tags={"box": TagDef(role="box", variant="rows", line_items=True)},
+        )
+        assert bb.convert("[box]\nA\n[/box]") == "* A"
+
+    def test_a_role_without_an_item_template_raises(self) -> None:
+        """Name the tag, the role and the preset when the role has no item template."""
+        with pytest.raises(
+            ValueError,
+            match=r"^Tag 'x' sets line_items, but role 'bold' has no template_item ",
+        ):
+            BBCode(extra_tags={"x": TagDef(role="bold", line_items=True)})
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(role="list", line_items=cast("Any", "yes")),
+                TypeError,
+                r"^TagDef line_items must be a boolean, got str$",
+                id="not-a-boolean",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{content}", line_items=True),
+                ValueError,
+                r"^TagDef sets line_items without template_item; ",
+                id="no-item-template",
+            ),
+            pytest.param(
+                lambda: TagDef(role="list", raw=True, line_items=True),
+                ValueError,
+                "with 'raw'",
+                id="raw",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="- {content}", distribute=True, line_items=True
+                ),
+                ValueError,
+                "with 'distribute'",
+                id="distribute",
+            ),
+            pytest.param(
+                lambda: TagDef(role="list_item", item_of="list", line_items=True),
+                ValueError,
+                "with 'item_of'",
+                id="item",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject a value that is not a boolean, or a tag that can't hold line items."""
+        with pytest.raises(error, match=message):
+            make()
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "[ul]" + "a\n" * n + "[/ul]", id="lines"),
+            pytest.param(lambda n: "[ul]a\n" * n, id="nested"),
+            pytest.param(
+                lambda n: "[ul]\na\n" + "[ul]b[/ul]\n" * n + "[/ul]",
+                id="nested-lists-after-one-item",
+            ),
+            pytest.param(
+                lambda n: "[ul]" + "[b]" * 90 + "a\n" * n + "[/ul]",
+                id="lines-in-deep-inline-tags",
+            ),
+        ],
+    )
+    def test_time_grows_linearly(self, build: Callable[[int], str]) -> None:
+        """Group each line once, however many lines and nested lists there are."""
+        bb = BBCode(extra_tags=_LINES)
+        assert_scales_linearly(build, bb.convert, small=500, large=4_000)
 
 
 _SKIP_LINT = {
