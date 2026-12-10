@@ -25,6 +25,7 @@ All notable changes to bbcodex are documented here. The format follows [Keep a C
 - Breaking: Read a tag whose name holds an underscore, and reject a tag name that can't be written in brackets ([#29](https://github.com/yyyyyyyan/bbcodex/pull/29)). A profile, `extra_tags` or `with_tags` with a tag key such as `B` or `font-size` now raises `ValueError`. Before, it loaded and never matched.
 - Read content as code in a template that is one code span ([#36](https://github.com/yyyyyyyan/bbcodex/pull/36))
 - Read backticks closed on their own line as a code span, not a fence ([#37](https://github.com/yyyyyyyan/bbcodex/pull/37))
+- End a raw tag left open in a heading at the heading's closing string ([#39](https://github.com/yyyyyyyan/bbcodex/pull/39))
 
 ### Documentation
 
