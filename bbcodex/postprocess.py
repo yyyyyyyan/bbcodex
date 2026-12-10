@@ -27,11 +27,14 @@ _CALLOUT_RE = re.compile(r"\[![A-Za-z]+\]")
 _PAREN_OR_BACKSLASH_RE = re.compile(r"[\\()]")
 _TABLE_DELIMITER_RE = re.compile(r"\|(?:[ \t]*:?-+:?[ \t]*\|)+")
 _BLOCK_LINE_RE = re.compile(
-    r"#{1,6}(?:[ \t]|$)|>|\$\$|```|~~~|\[![A-Za-z]+\]"
+    r"#{1,6}(?:[ \t]|$)|>|\$\$|`{3,}+(?![^\n]*`)|~~~|\[![A-Za-z]+\]"
     r"|(?:[-*_][ \t]*){3,}$|=+[ \t]*$"
 )
 """Content that is no line of a paragraph: a heading, quote, math, fence,
 callout type, thematic break or setext underline.
+
+A run of backticks followed by another backtick on its line opens a code
+span, not a fence, as a backtick fence's info string holds no backtick.
 
 A table row is told by the table it belongs to, since a line of text may
 start with ``|`` too.

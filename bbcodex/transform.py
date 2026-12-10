@@ -101,8 +101,13 @@ _STRUCTURE = (
 _FIRST_STRUCTURE_RE = re.compile(_STRUCTURE)
 _NEXT_STRUCTURE_RE = re.compile("\n" + _STRUCTURE)
 _BLOCK_TEMPLATE_RE = re.compile(
-    r"(?:[`~]{3,}|[-*_]{3,}$|#{1,6}[ ]|</?(?:table|details)\b)", re.IGNORECASE
+    r"(?:`{3,}+(?![^\n]*`)|~{3,}|[-*_]{3,}$|#{1,6}[ ]|</?(?:table|details)\b)",
+    re.IGNORECASE,
 )
+"""A template that starts a block: a fence, a rule, a heading or a table.
+
+Backticks followed by another backtick on their line open a code span.
+"""
 _HEADING_MARKER_RE = re.compile(r"#{1,6} ")
 """A heading's marker, which a distributed tag such as bold keeps outside it."""
 _BLOCK_ONLY_RE = re.compile(

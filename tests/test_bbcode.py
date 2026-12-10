@@ -262,11 +262,34 @@ class TestCodeAndLists:
             pytest.param("[icode]x[/icode]", "`x`", id="alone"),
             pytest.param("[icode=php]x[/icode]", "`x`", id="with-attribute"),
             pytest.param("[icode]a\nb[/icode]", "`a b`", id="lines-joined"),
+            pytest.param(
+                "[icode]a``b[/icode]\n*x*",
+                "```a``b```\\\n\\*x\\*",
+                id="three-backticks-then-a-line",
+            ),
+            pytest.param(
+                "text\n[icode]a``b[/icode] more",
+                "text\\\n```a``b``` more",
+                id="three-backticks-after-a-line",
+            ),
         ],
     )
     def test_xenforo_icode_stays_a_span(self, source: str, expected: str) -> None:
         """Render XenForo's ``[ICODE]`` as a code span wherever it stands."""
         assert BBCode(profile="xenforo").convert(source) == expected
+
+    @pytest.mark.parametrize(
+        ("template", "expected"),
+        [
+            pytest.param("```{content}```", "x ```a``` y", id="span"),
+            pytest.param("```{content}()```", "x ```a()``` y", id="span-with-text"),
+            pytest.param("```\n{content}\n```", "x\n\n```\na\n```\n\ny", id="fence"),
+        ],
+    )
+    def test_template_with_three_backticks(self, template: str, expected: str) -> None:
+        """Keep a template that opens and closes backticks on one line in its line."""
+        bb = BBCode(extra_tags={"t": TagDef(template=template)})
+        assert bb.convert("x [t]a[/t] y") == expected
 
 
 class TestDefaults:
