@@ -2514,7 +2514,7 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-7:] == [
+        assert names[-8:] == [
             "attr_pattern",
             "reopen",
             "variant",
@@ -2522,6 +2522,7 @@ class TestTagDefItemFields:
             "open",
             "close",
             "text_pattern",
+            "attr_after_space",
         ]
 
     def test_reopen_allowed_with_role(self) -> None:
@@ -2958,6 +2959,128 @@ class TestAttrAsText:
         """Reject ``attr_as_text`` in a preset, since it says how a tag parses."""
         with pytest.raises(ValueError, match=r"Role 'image' sets \['attr_as_text'\]"):
             _parse_role_def("image", {"template": "x", "attr_as_text": "a"})
+
+
+class TestAttrAfterSpace:
+    """Test ``attr_after_space``, which reads a tag's text after a space."""
+
+    _METHOD = TagDef(
+        template="`{content}()`", attr_as_text=r"[\w@.]++", attr_after_space=True
+    )
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[method Node3D.hide] x", "`Node3D.hide()` x", id="whole"),
+            pytest.param("[method=hide]", "`hide()`", id="after-equals"),
+            pytest.param("[method a=b]x[/method]", "`x()`", id="named-pair"),
+            pytest.param("[method a b]", r"\[method a b\]", id="does-not-match"),
+            pytest.param(
+                "[method a [b]x[/b]]", r"\[method a **x**\]", id="bracket-in-value"
+            ),
+        ],
+    )
+    def test_convert(self, source: str, expected: str) -> None:
+        """Render a whole value as the content, and read any other as before."""
+        bb = BBCode(extra_tags={"method": self._METHOD})
+        assert bb.convert(source) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "fixed"),
+        [
+            pytest.param("[METHOD a.b]", "[method a.b]", id="whole"),
+            pytest.param("[b][method a.b] x", "[b][method a.b] x[/b]", id="inside-b"),
+        ],
+    )
+    def test_fix_writes_the_value_after_a_space(self, source: str, fixed: str) -> None:
+        """Write a whole tag back after a space, and close the tags around it."""
+        bb = BBCode(extra_tags={"method": self._METHOD})
+        assert bb.fix(source) == fixed
+
+    def test_validate_reports_nothing_for_a_whole_tag(self) -> None:
+        """Report no unclosed tag for a tag whose value after a space is its text."""
+        bb = BBCode(extra_tags={"method": self._METHOD})
+        assert bb.validate("[b][method a.b] x[/b]") == []
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(r"^[\w.]+$", id="anchors"),
+            pytest.param(r"\A[\w.]+\Z", id="string-anchors"),
+            pytest.param(r"(?<![ =])[\w.]+", id="lookbehind"),
+        ],
+    )
+    def test_the_pattern_reads_the_value_as_after_equals(self, pattern: str) -> None:
+        """Match the value as a string of its own, as after ``=``."""
+        method = TagDef(
+            template="`{content}()`", attr_as_text=pattern, attr_after_space=True
+        )
+        bb = BBCode(extra_tags={"method": method})
+        assert bb.convert("[method a.b] [method=a.b]") == "`a.b()` `a.b()`"
+
+    def test_a_named_pair_is_an_attribute_whatever_the_pattern(
+        self, tmp_path: Path
+    ) -> None:
+        """Open the tag with a value that holds a named pair, as without the field."""
+        (tmp_path / "forum.toml").write_text(
+            "[tags.img]\nrole = \"image\"\nattr_as_text = '\\S+'\n"
+            "attr_after_space = true\n",
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", preset="gfm", profile_dirs=[tmp_path])
+        source = "[img width=100]http://x/a.png[/img] [img /b.png]"
+        assert bb.convert(source) == "![](http://x/a.png) ![](/b.png)"
+
+    def test_a_role_tag_can_set_it(self, tmp_path: Path) -> None:
+        """Read ``attr_after_space`` from a profile table that names a role."""
+        (tmp_path / "forum.toml").write_text(
+            "[tags.img]\nrole = \"image\"\nattr_as_text = '/\\S+'\n"
+            "attr_after_space = true\n",
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", preset="gfm", profile_dirs=[tmp_path])
+        assert bb.convert("[img /a.png]") == "![](/a.png)"
+
+    @pytest.mark.parametrize(
+        ("make", "error", "message"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{content}", attr_after_space=True),
+                ValueError,
+                r"^TagDef sets attr_after_space without attr_as_text; ",
+                id="without-attr-as-text",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}",
+                    attr_as_text="a",
+                    attr_after_space=cast("Any", "yes"),
+                ),
+                TypeError,
+                r"^TagDef attr_after_space must be a boolean, got str$",
+                id="not-a-boolean",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}",
+                    variants={
+                        "x": TagDef(
+                            template="x", attr_as_text="a", attr_after_space=True
+                        )
+                    },
+                ),
+                ValueError,
+                r"^TagDef variant 'x' sets 'attr_after_space', 'attr_as_text'; ",
+                id="in-a-variant",
+            ),
+        ],
+    )
+    def test_invalid_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], message: str
+    ) -> None:
+        """Reject the field without its pattern, of the wrong type, or on a variant."""
+        with pytest.raises(error, match=message):
+            make()
 
 
 class TestDelimiterFields:

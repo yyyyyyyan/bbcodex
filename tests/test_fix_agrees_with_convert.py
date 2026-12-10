@@ -8,7 +8,7 @@ from typing import TYPE_CHECKING
 
 import pytest
 
-from bbcodex import BBCode
+from bbcodex import BBCode, TagDef
 from tests.conftest import ALL_PROFILES, REGEX_HEADINGS
 
 if TYPE_CHECKING:
@@ -39,6 +39,17 @@ _TEXT_PATTERN_OPENERS = {
     "xenforo": ("[b]", "[url]", "[media=youtube]"),
 }
 """The openers of the longer sweep of the tags that read their text."""
+_AFTER_SPACE_TAGS = (
+    (
+        "method",
+        TagDef(
+            template="`{content}()`", attr_as_text=r"[\w.]++", attr_after_space=True
+        ),
+    ),
+)
+"""A Godot-style tag whose text follows a space, for ``extra_tags``."""
+_AFTER_SPACE_OPENERS = ("[b]", "[url]", "[method a.b]", "[method a b]", "[method=c]")
+"""The openers of the sweep of a tag whose text follows a space."""
 _FILLERS = ("x", "\n", " ")
 _SHORT_PIECES = 3
 _LONG_PIECES = 4
@@ -117,6 +128,7 @@ def _broken(
     unknown_tags: UnknownTagStrategy,
     pieces: int,
     openers: tuple[str, ...] = _OPENERS,
+    extra_tags: tuple[tuple[str, TagDef], ...] = (),
 ) -> dict[str, tuple[str, ...]]:
     """Find the documents that break each rule, once for all the tests.
 
@@ -124,9 +136,10 @@ def _broken(
     :param unknown_tags: How unknown tags are handled.
     :param pieces: The most pieces in a document.
     :param openers: The opening tags and strings to build from.
+    :param extra_tags: Tags to add to the profile, as name and definition.
     :returns: For each rule, up to five of the shortest documents that break it.
     """
-    bb = BBCode(profile=profile, unknown_tags=unknown_tags)
+    bb = BBCode(profile=profile, unknown_tags=unknown_tags, extra_tags=dict(extra_tags))
     broken: dict[str, list[str]] = {rule: [] for rule in _RULES}
     for text in _documents(pieces, openers):
         fixed = bb.fix(text)
@@ -171,6 +184,18 @@ class TestFixAgreesWithConvert:
         """Hold one rule for a mention or an embed in links and bold, in four pieces."""
         openers = _TEXT_PATTERN_OPENERS[profile]
         broken = _broken(profile, "passthrough", _LONG_PIECES, openers)
+        assert broken[rule] == ()
+
+    @pytest.mark.parametrize("rule", _RULES)
+    def test_every_longer_after_space_document(self, rule: str) -> None:
+        """Hold one rule for a tag whose text follows a space, in four pieces."""
+        broken = _broken(
+            "common",
+            "passthrough",
+            _LONG_PIECES,
+            _AFTER_SPACE_OPENERS,
+            _AFTER_SPACE_TAGS,
+        )
         assert broken[rule] == ()
 
     @pytest.mark.parametrize("rule", _RULES)

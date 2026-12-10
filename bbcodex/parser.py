@@ -71,6 +71,7 @@ _TAG_HEAD_RE = re.compile(
 
 
 _BRACKET_RE = re.compile(r"[\[\]]")
+_VALUE_END_RE = re.compile(r"[\[\]\r\n]")
 _LINE_END_RE = re.compile(r"[\r\n]")
 _BLANK_LINE_RE = re.compile(r"(?>\r\n|\r|\n)[ \t]*+(?>\r\n|\r|\n)")
 _CLOSER_RE = re.compile(r"\]")
@@ -90,6 +91,7 @@ class _TagMatch:
     name: str
     attr: str | None
     spaced: bool = False
+    whole: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -593,10 +595,13 @@ class _TagScanner:
     attribute ends, so the work stays linear however many tags are left open.
     """
 
-    __slots__ = ("_attrs", "_closers", "_dead", "_pairless", "_text")
+    __slots__ = ("_after_space", "_attrs", "_closers", "_dead", "_pairless", "_text")
 
-    def __init__(self, text: str) -> None:
+    def __init__(
+        self, text: str, after_space: Mapping[str, re.Pattern[str]] | None = None
+    ) -> None:
         self._text = text
+        self._after_space = after_space or {}
         self._closers = [m.start() for m in _CLOSER_RE.finditer(text)]
         self._dead: set[int] = set()
         self._attrs: AttrReader | None = None
@@ -616,7 +621,10 @@ class _TagScanner:
         An attribute after a space must hold a named pair that
         ``parse_attrs`` reads, as in ``[img alt=x]``. Without one, as in
         ``[MP3 / 320]`` or ``[MP3 "x y=z"]``, the brackets are text, as
-        Gazelle and most forums read them.
+        Gazelle and most forums read them. A tag in ``after_space`` is read
+        first as ``[name value]``, when the value runs to the ``]`` with no
+        ``[`` or line break and its pattern matches all of it, as Godot's
+        ``[method Node3D.hide]``.
         """
         head = _TAG_HEAD_RE.match(self._text, pos)
         if head is None:
@@ -626,6 +634,13 @@ class _TagScanner:
         separator = head.group("separator")
         if separator is None:
             return _TagMatch(pos, head.end(), closing, name, None)
+        if separator == " " and not closing:
+            value = self._value_after_space(name, head.end())
+            if value is not None:
+                attr = self._text[head.end() : value]
+                return _TagMatch(
+                    pos, value + 1, closing, name, attr, spaced=True, whole=True
+                )
         end = self._attr_end(head.end())
         if end is None:
             return None
@@ -634,6 +649,30 @@ class _TagScanner:
         return _TagMatch(
             pos, end + 1, closing, name, self._text[head.end() : end], separator == " "
         )
+
+    def _value_after_space(self, name: str, start: int) -> int | None:
+        """Return where a whole value after a space ends, or ``None``.
+
+        The value runs from ``start`` to the next ``[``, ``]`` or line
+        break, which must be a ``]``. A value that holds a named pair is an
+        attribute, as for any tag, whatever the pattern. The pattern then
+        matches the value as a string of its own, as it matches a value
+        after ``=``, so an anchor or a lookbehind reads the same in both.
+        Every tag starts at a ``[``, so the stretches that two tags read
+        never overlap, and all of them together read the text once.
+        """
+        pattern = self._after_space.get(name.lower())
+        if pattern is None:
+            return None
+        stop = _VALUE_END_RE.search(self._text, start)
+        if stop is None or stop.group() != "]":
+            return None
+        end = stop.start()
+        if self._holds_named_pair(start, end):
+            return None
+        if pattern.fullmatch(self._text[start:end]) is None:
+            return None
+        return end
 
     def _holds_named_pair(self, start: int, end: int) -> bool:
         """Say whether the attribute from ``start`` to ``end`` holds a named pair.
@@ -794,6 +833,9 @@ class TagEnds:
     :param regex_names: The names of the regex tags. A pattern matches such
         a tag, so ``[name]`` with one of these names is text, as it is for a
         delimited tag, whatever the policy for unknown tags.
+    :param after_space: The tags in ``attr_texts`` whose text can also
+        follow a space, as in Godot's ``[method Node3D.hide]``, when it
+        holds no ``[``, ``]`` or line break.
     """
 
     paragraph: frozenset[str] = frozenset()
@@ -804,6 +846,8 @@ class TagEnds:
 
     delimited: Mapping[str, Delimiters] = field(default_factory=dict, hash=False)
     regex_names: frozenset[str] = frozenset()
+
+    after_space: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True, slots=True)
@@ -1430,9 +1474,10 @@ def _tokenize_tag(
         return m.end
 
     pattern = state.attr_texts.get(name)
-    whole = (
+    whole = m.whole or (
         pattern is not None
         and m.attr is not None
+        and not m.spaced
         and pattern.fullmatch(m.attr) is not None
     )
     tokens.append(
@@ -1473,7 +1518,9 @@ def _tokenize(
     ends its content even before its own closing tag. A tag in its
     ``attr_texts`` whose attribute matches its pattern in full is whole at
     its opening tag, as a self-closing tag is. A name in its
-    ``regex_names`` is text in brackets.
+    ``regex_names`` is text in brackets. A tag in its ``after_space``
+    takes that attribute after a space too, as ``[method Node3D.hide]``,
+    when it holds no ``[``, ``]`` or line break.
 
     A tag in its ``delimited`` is written between its two strings (see
     ``Delimiters``). Its opening string is read before a tag that starts at
@@ -1503,7 +1550,14 @@ def _tokenize(
         regex_names=ends.regex_names,
     )
     last_end = 0
-    scanner = _TagScanner(text)
+    scanner = _TagScanner(
+        text,
+        {
+            name: state.attr_texts[name]
+            for name in ends.after_space
+            if name in state.attr_texts
+        },
+    )
     found = (
         None
         if not delimited

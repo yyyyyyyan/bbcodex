@@ -261,7 +261,9 @@ class TagDef:
         definition.
     :param attr_as_text: Regular expression that an attribute matches in
         full when it is the tag's text, as the URL is in Gazelle's
-        ``[img=URL]``. It matches the attribute as written, quotes included.
+        ``[img=URL]``. It matches the attribute after ``=`` as written,
+        quotes included, and one after a space only with
+        ``attr_after_space``.
         Such a tag is whole at its opening tag: it has no content and no
         closing tag, and it renders as the same tag with the attribute as
         its text and no attribute, so ``attr_pattern`` applies only to the
@@ -275,11 +277,16 @@ class TagDef:
         ``{text.2}`` and so on. A variant whose pattern doesn't match the
         text doesn't apply. On the tag's own definition, ``{text.N}`` is
         the whole text when the pattern doesn't match.
+    :param attr_after_space: Whether ``attr_as_text`` also matches a value
+        after a space, as in Godot's ``[method Node3D.hide]``. The value
+        must hold no ``[``, ``]`` or line break, and the pattern must match
+        all of it. Any other value after a space is read as before.
     :raises ValueError: If the fields mix two modes, or break a rule for
-        templates, items, variants, ``attr_pattern``, ``attr_as_text`` or
-        delimiters.
+        templates, items, variants, ``attr_pattern``, ``attr_as_text``,
+        ``attr_after_space`` or delimiters.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
-        ``attr_pattern``, ``variant`` or ``attr_as_text`` has the wrong type.
+        ``attr_pattern``, ``variant``, ``attr_as_text`` or
+        ``attr_after_space`` has the wrong type.
     """
 
     template: str | None = None
@@ -316,6 +323,7 @@ class TagDef:
     open: str | None = None
     close: str | None = None
     text_pattern: str | None = None
+    attr_after_space: bool = False
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -342,7 +350,8 @@ class TagDef:
             expression with a group, or is set on a regex tag or on a tag
             that never uses ``{attr}``, or if ``attr_as_text`` is not a
             regular expression, or is set on a raw, self-closing, item or
-            regex tag. ``_check_item``, ``_check_variant`` and
+            regex tag, or if ``attr_after_space`` is set without
+            ``attr_as_text``. ``_check_item``, ``_check_variant`` and
             ``_check_attr_as_text`` raise ``TypeError`` for a field of the
             wrong type.
         """
@@ -455,12 +464,27 @@ def _check_attr_as_text(tag_def: TagDef, regex: list[str]) -> None:
 
     :param tag_def: The definition to check.
     :param regex: The regex fields that the definition sets.
-    :raises TypeError: If the pattern is not a string.
-    :raises ValueError: If the pattern is not a regular expression, or the
-        tag is raw, self-closing, an item or a regex tag.
+    :raises TypeError: If the pattern is not a string, or
+        ``attr_after_space`` is not a boolean.
+    :raises ValueError: If the pattern is not a regular expression, the
+        tag is raw, self-closing, an item or a regex tag, or
+        ``attr_after_space`` is set without the pattern.
     """
+    if not isinstance(tag_def.attr_after_space, bool):
+        msg = (
+            "TagDef attr_after_space must be a boolean, got "
+            f"{type(tag_def.attr_after_space).__name__}"
+        )
+        raise TypeError(msg)
     pattern = tag_def.attr_as_text
     if pattern is None:
+        if tag_def.attr_after_space:
+            msg = (
+                "TagDef sets attr_after_space without attr_as_text; set "
+                "attr_as_text to the pattern that the value after the space "
+                "must match"
+            )
+            raise ValueError(msg)
         return
     if not isinstance(pattern, str):
         msg = f"TagDef attr_as_text must be a string, got {type(pattern).__name__}"
@@ -750,6 +774,7 @@ ROLE_COMPATIBLE_FIELDS = frozenset(
         "reopen",
         "attr_pattern",
         "attr_as_text",
+        "attr_after_space",
         "open",
         "close",
         "pattern",

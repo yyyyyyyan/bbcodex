@@ -183,6 +183,9 @@ class _ResolvedConfig:
                 paragraph=frozenset(name for name, tag in defs if tag.single_line),
                 no_reopen=frozenset(name for name, tag in defs if not tag.reopen),
                 attr_texts=attr_text_patterns(tags),
+                after_space=frozenset(
+                    name for name, tag in defs if tag.attr_after_space
+                ),
                 delimited=delimited_tags(tags),
                 regex_names=frozenset(
                     name for name, tag in defs if tag.pattern is not None
@@ -255,8 +258,9 @@ def _bind_roles(
     """Replace each role-mode tag with the preset's definition of its role.
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
-    ``line_item``, ``reopen``, ``attr_pattern`` and ``attr_as_text``, and is
-    self-closing if either the tag or the role is. A tag that names a
+    ``line_item``, ``reopen``, ``attr_pattern``, ``attr_as_text``,
+    ``attr_after_space``, ``open`` and ``close``, and is self-closing if
+    either the tag or the role is. A tag that names a
     ``variant`` gets that variant of the role, or the role's own definition
     if the preset has no such variant, and never another variant. A role tag
     that has a ``pattern`` is a regex tag that writes what the role writes,
@@ -333,6 +337,7 @@ def _bind_roles(
             reopen=tag_def.reopen,
             attr_pattern=tag_def.attr_pattern,
             attr_as_text=tag_def.attr_as_text,
+            attr_after_space=tag_def.attr_after_space,
             open=tag_def.open,
             close=tag_def.close,
         )

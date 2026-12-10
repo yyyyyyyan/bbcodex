@@ -338,7 +338,7 @@ role = "code"
 raw = true
 ```
 
-Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
@@ -491,6 +491,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `pipe_table` | string | The part of a pipe table that the tag is: `table`, `row` or `cell`. The [presets guide](presets.md#pipe-tables) says when a table renders as one |
 | `attr_pattern` | string | A regular expression, matched at the start of the attribute's first value, whose group 1 replaces the attribute. [Pick a part of the attribute](#pick-a-part-of-the-attribute) shows it |
 | `attr_as_text` | string | A regular expression that the whole attribute matches when it is the tag's text, as the URL is in Gazelle's `[img=URL]`. Such a tag has no content and no closing tag. [An attribute that is the text](#an-attribute-that-is-the-text) shows it |
+| `attr_after_space` | bool | Read the text after a space too, as Godot writes `[method Node3D.hide]`. Set it with `attr_as_text`. [An attribute that is the text](#an-attribute-that-is-the-text) says when such a value is read |
 | `open`, `close` | string | The strings that write the tag in place of `[name]` and `[/name]`, as `==` writes a Gazelle heading. Set both. [Tags between two strings](#tags-between-two-strings) says how they are read |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
 | `item_of` | string, or array of strings | The tag that holds this one as an item, as `list` holds `*`. An array names several tags that count as one container, as [Lists](#lists) shows. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
@@ -501,7 +502,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank`, `single_line` and `text_pattern`. The key is the attribute's first value, without its quotes and edge whitespace, so `[box=wide]` and `[box="wide"]` pick the same variant. An attribute that holds only named pairs is its own key, without the quotes that wrap it. A key that matches exactly wins, so `a` and `A` can be two variants. Otherwise the one key that differs only in case matches, so `[box=WIDE]` picks `wide` too; when two keys do, such as `Wide` and `WIDE` for `[box=wide]`, neither does. A tag's `variant` field picks a variant of its role the same way. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles. A variant can also be an array of tables that the tag's text picks from, as [Read the text of a tag](#read-the-text-of-a-tag) shows |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
 
 #### Raw tags
 
@@ -571,11 +572,29 @@ print(bb.convert("Cover: [img=https://example.com/a.png] and [img=300]https://ex
 Cover: ![](https://example.com/a.png) and ![](https://example.com/b.png)
 ```
 
-`attr_as_text` is a regular expression that the whole attribute must match, as written, quotes included, so `[img="https://example.com/a.png"]` opens a tag here. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute matches ends at its opening tag, as a `self_closing` tag does. It renders as the same tag with the attribute as its content and no attribute, so `[img=URL]` writes what `[img]URL[/img]` writes, under every preset.
+`attr_as_text` is a regular expression that the whole attribute after `=` must match, as written, quotes included, so `[img="https://example.com/a.png"]` opens a tag here. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute matches ends at its opening tag, as a `self_closing` tag does. It renders as the same tag with the attribute as its content and no attribute, so `[img=URL]` writes what `[img]URL[/img]` writes, under every preset.
 
 `validate()` reports no unclosed tag for such a tag, and `fix()` writes it back as it is. The tags around it are read as for any other tag, so `fix()` turns `[b][img=https://example.com/a.png] bold` into `[b][img=https://example.com/a.png] bold[/b]`.
 
 An `attr_pattern` on the same tag applies only when the tag is not whole, because a whole tag renders with no attribute. A raw, `self_closing` or regex tag, or an item, may not set `attr_as_text`, and neither may a tag whose role the preset makes self-closing: bbcodex raises `ValueError`. The pattern runs on one attribute at a time, so write it to take time linear in the length of the attribute.
+
+Godot's class reference writes the text after a space, with no `=`, as in `[method Node3D.hide]`. Set `attr_after_space` to read such a tag:
+
+```python
+from bbcodex import BBCode, TagDef
+
+method = TagDef(
+    template="`{content}()`", attr_as_text=r"[\w@.]++", attr_after_space=True
+)
+bb = BBCode(extra_tags={"method": method})
+print(bb.convert("Call [method Node3D.hide] or [method hide]. [method a b] is text."))
+```
+
+```markdown
+Call `Node3D.hide()` or `hide()`. \[method a b\] is text.
+```
+
+The value after the space runs to the `]`, and must hold no `[`, `]` or line break. When `attr_as_text` matches all of it, the tag is whole, as for `=`, and `fix()` writes it back after a space. Any other value after a space is read as for any tag: a value with a named pair, as in `[method a=b]`, opens the tag with that attribute, whatever the pattern, and a value without one is text. The pattern reads the value as a string of its own, as it reads a value after `=`, so `^` and `$` mark the ends of the value. A value can hold a space, as `[operator Color.operator *]` does, when the pattern allows it. `attr_after_space` must be set together with `attr_as_text`, or bbcodex raises `ValueError`. The value can't hold a bracket, so the text that bbcodex reads for these tags never overlaps, and the time stays linear in the length of the input.
 
 #### Read the text of a tag
 
