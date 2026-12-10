@@ -3000,6 +3000,22 @@ class TestLineItems:
                 id="code-block-in-an-item",
             ),
             pytest.param("[ul]\n[b]x[/b] y\n[/ul]", "- **x** y", id="tags-in-a-line"),
+            pytest.param("[ul=1]\nA\nB\n[/ul]", "1. A\n2. B", id="a-variant"),
+            pytest.param(
+                "[ul]\n[b]A\nB[/b]\nC\n[/ul]",
+                "- **A**\n- **B**\n- C",
+                id="inline-tag-split-at-lines",
+            ),
+            pytest.param(
+                "[ul]\n[b][i]x\ny[/i] z[/b]\n[/ul]",
+                "- ***x***\n- ***y* z**",
+                id="nested-inline-tags-split",
+            ),
+            pytest.param(
+                "[ul]A\n[ul]B[/ul] tail\n[/ul]",
+                "- A\n- - B\n\n  tail",
+                id="nested-list-with-text-is-its-line",
+            ),
         ],
     )
     def test_convert(self, source: str, expected: str) -> None:
@@ -3035,6 +3051,28 @@ class TestLineItems:
     ) -> None:
         """Leave ``validate`` and ``fix`` as they are, as only the Markdown changes."""
         assert run(BBCode(extra_tags=_LINES), "[ul]\nA\n[ul]\nB\n[/ul]\n[/ul]")
+
+    def test_item_tags_stay_items(self) -> None:
+        """Leave a line that starts with an item tag, so ``[*]`` gets one marker."""
+        tags = {"list": TagDef(role="list", line_items=True)}
+        bb = BBCode(preset="gfm", extra_tags=tags)
+        assert bb.convert("[list]\n[*]A\n[*]B\n[/list]") == "- A\n- B"
+
+    def test_a_variant_of_the_role_can_hold_the_item_template(self) -> None:
+        """Accept a tag whose fixed variant of its role has the item template."""
+        roles = {
+            "box": TagDef(
+                template="{content}",
+                variants={
+                    "rows": TagDef(template="{content}", template_item="* {content}")
+                },
+            )
+        }
+        bb = BBCode(
+            preset=PresetDef(roles=roles, layers=["gfm"]),
+            extra_tags={"box": TagDef(role="box", variant="rows", line_items=True)},
+        )
+        assert bb.convert("[box]\nA\n[/box]") == "* A"
 
     def test_a_role_without_an_item_template_raises(self) -> None:
         """Name the tag, the role and the preset when the role has no item template."""

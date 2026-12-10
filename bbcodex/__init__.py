@@ -255,16 +255,7 @@ def _output_limit(ratio: float, input_size: int) -> int:
 
 
 def _check_role_fits(name: str, tag_def: TagDef, role_def: TagDef, preset: str) -> None:
-    """Reject a tag whose own fields the preset's definition of its role can't serve.
-
-    :param name: The tag's name.
-    :param tag_def: The tag's definition, which names a role.
-    :param role_def: The preset's definition of the role.
-    :param preset: How the error message names the preset.
-    :raises ValueError: If the role is self-closing and the tag holds text,
-        or the tag sets ``line_items`` and the role has no
-        ``template_item``.
-    """
+    """Reject a tag whose own fields its role, as the preset defines it, can't serve."""
     if role_def.self_closing:
         _check_role_holds_text(name, tag_def, preset)
     if tag_def.line_items and role_def.template_item is None:
@@ -335,7 +326,6 @@ def _bind_roles(
                 f"which {preset} does not define"
             )
             raise ValueError(msg)
-        _check_role_fits(name, tag_def, role_def, preset)
         if tag_def.variant is not None:
             picked = pick_variant(role_def, tag_def.variant)
             if picked is not role_def and (
@@ -351,6 +341,7 @@ def _bind_roles(
             role_def = dataclasses.replace(
                 picked, self_closing=role_def.self_closing, variants=None
             )
+        _check_role_fits(name, tag_def, role_def, preset)
         if tag_def.item_of is not None and role_def.text_pattern is not None:
             msg = (
                 f"Tag '{name}' is an item, but role '{tag_def.role}' sets "

@@ -123,8 +123,7 @@ self_closing = true
 template = ""
 self_closing = true
 
-# Each line of a list's content is an item, and a list alone on its line
-# is nested in the item before it.
+# RichTextLabel has no item tag: each line of a list is an item.
 [tags.ul]
 role = "list"
 line_items = true
