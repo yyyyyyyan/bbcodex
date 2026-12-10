@@ -3093,6 +3093,10 @@ class TestLineItems:
         [
             pytest.param(lambda n: "[ul]" + "a\n" * n + "[/ul]", id="lines"),
             pytest.param(lambda n: "[ul]a\n" * n, id="nested"),
+            pytest.param(
+                lambda n: "[ul]\na\n" + "[ul]b[/ul]\n" * n + "[/ul]",
+                id="nested-lists-after-one-item",
+            ),
         ],
     )
     def test_time_grows_linearly(self, build: Callable[[int], str]) -> None:

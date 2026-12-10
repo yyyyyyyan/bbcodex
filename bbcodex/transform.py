@@ -652,19 +652,21 @@ def _line_items(nodes: tuple[Node, ...], tags: dict[str, TagDef]) -> tuple[Node,
     holds no item. A tag that sets ``line_items`` alone on its line, such
     as a nested list, joins the item before it, so it renders inside that
     item. Any other tag stays on the line where it starts, even when it
-    holds a line break, as a code block does.
+    holds a line break, as a code block does. Each item's children are
+    gathered in a list, and become a node once, so the work is linear.
     """
-    items: list[Node] = []
+    items: list[list[Node]] = []
     line: list[Node] = []
 
-    def end_line() -> None:
-        if any(
+    def holds_text(held: list[Node]) -> bool:
+        return any(
             not isinstance(node, TextNode) or node.text.strip(_BLANK_OR_MARK)
-            for node in line
-        ):
-            items.append(
-                TagNode(LINE_ITEM, None, tuple(line), position=line[0].position)
-            )
+            for node in held
+        )
+
+    def end_line() -> None:
+        if holds_text(line):
+            items.append(list(line))
         line.clear()
 
     for node in nodes:
@@ -679,28 +681,21 @@ def _line_items(nodes: tuple[Node, ...], tags: dict[str, TagDef]) -> tuple[Node,
                 offset += len(part) + 1
             continue
         tag_def = tags.get(node.name)
-        alone = not any(
-            not isinstance(held, TextNode) or held.text.strip(_BLANK_OR_MARK)
-            for held in line
-        )
-        last = items[-1] if items else None
         if (
-            alone
+            items
             and tag_def is not None
             and tag_def.line_items
-            and isinstance(last, TagNode)
+            and not holds_text(line)
         ):
-            items[-1] = TagNode(
-                LINE_ITEM,
-                None,
-                (*last.children, TextNode("\n", node.position), node),
-                position=last.position,
-            )
+            items[-1].extend((TextNode("\n", node.position), node))
             line.clear()
             continue
         line.append(node)
     end_line()
-    return tuple(items)
+    return tuple(
+        TagNode(LINE_ITEM, None, tuple(item), position=item[0].position)
+        for item in items
+    )
 
 
 def name_text_tag(tags: Mapping[str, TagDef]) -> tuple[str, re.Pattern[str]] | None:
