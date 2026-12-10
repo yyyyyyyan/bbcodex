@@ -115,7 +115,7 @@ Moves the `Sprite2D` by `offset`, as `Node2D.translate()` does.\
 Press <kbd>Ctrl + C</kbd>.
 ```
 
-A link has no address, because the address of a class depends on the version of Godot, and the classes of a GDExtension are not on Godot's site. To link the names, give the tags a template with a link in a profile of your own that layers on `godot_classref`. A class name is a word in brackets that starts with a capital letter, as Godot's own tags are lowercase, or one of the three classes with a lowercase name, `[int]`, `[float]` and `[bool]`. So `[Note]` is a link to a class named `Note`. `[kbd]` is a key to press, which the `reddit` preset writes as code, as it shows no HTML. A reference with no name, such as `[signal]` alone, writes nothing. Some of the class reference has no form in Markdown that bbcodex can write:
+A link has no address, because the address of a class depends on the version of Godot, and the classes of a GDExtension are not on Godot's site. To link the names, give the tags a template with a link in a profile of your own that layers on `godot_classref`. A class name is a word in brackets that starts with a capital letter, as Godot's own tags are lowercase, or one of the three classes with a lowercase name, `[int]`, `[float]` and `[bool]`. So `[Note]` is a link to a class named `Note`. `[kbd]` is a key to press, which the `reddit` preset writes as code, as it shows no HTML. A reference with no name, such as `[signal]` alone, is an unclosed tag, as any tag that opens and isn't closed: it takes the text after it as its name, and `validate()` reports it. Godot's class XML always names the reference. Some of the class reference has no form in Markdown that bbcodex can write:
 
 | What the class XML holds | What Godot shows | What bbcodex writes |
 |---|---|---|
@@ -123,6 +123,7 @@ A link has no address, because the address of a class depends on the version of 
 | The tabs that indent each line | Nothing | The tabs, as written. Remove the indentation before you convert |
 | The indentation of a `[codeblock]` | A code block without it | A code block with it |
 | `[operator Array.operator []]` | A link to the operator | Text, because the name holds brackets |
+| `[codeblock=python]`, a language with no `lang=` | Godot reads only `lang=` | A code block with no language, as only `lang=` is read |
 
 Name a profile when you create the converter:
 
