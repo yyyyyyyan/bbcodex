@@ -2,6 +2,36 @@
 
 All notable changes to bbcodex are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project follows [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] - 2026-12-10
+
+### Added
+
+- Add a `steam` profile ([#21](https://github.com/yyyyyyyan/bbcodex/pull/21))
+- Add a `godot` profile for RichTextLabel ([#30](https://github.com/yyyyyyyan/bbcodex/pull/30))
+- Add a `godot_classref` profile for the Godot class reference ([#33](https://github.com/yyyyyyyan/bbcodex/pull/33))
+- Add a heading role, and a `variant` field that picks a role's variant ([#19](https://github.com/yyyyyyyan/bbcodex/pull/19))
+- Breaking: Let a tag take its attribute as its text, with `attr_as_text` ([#23](https://github.com/yyyyyyyan/bbcodex/pull/23))
+- Breaking: Read delimited tags in the parser ([#26](https://github.com/yyyyyyyan/bbcodex/pull/26))
+- Breaking: Read the text of a tag with `text_pattern` ([#27](https://github.com/yyyyyyyan/bbcodex/pull/27))
+- Read a tag's text from a value after a space, with `attr_after_space` ([#31](https://github.com/yyyyyyyan/bbcodex/pull/31))
+- Read a tag written as a name alone in brackets, with `name_as_text` ([#32](https://github.com/yyyyyyyan/bbcodex/pull/32))
+- Read the lines of a list as its items, with `line_items` ([#34](https://github.com/yyyyyyyan/bbcodex/pull/34))
+- Read words that a tag ignores after its name, with `attr_words` ([#35](https://github.com/yyyyyyyan/bbcodex/pull/35))
+
+### Fixed
+
+- Escape a `#` that ends a heading's text, which Markdown drops ([#20](https://github.com/yyyyyyyan/bbcodex/pull/20))
+- Match a variant whatever the quotes and the case of the attribute ([#25](https://github.com/yyyyyyyan/bbcodex/pull/25))
+- Read a tag whose name holds an underscore ([#29](https://github.com/yyyyyyyan/bbcodex/pull/29))
+- Read content as code in a template that is one code span ([#36](https://github.com/yyyyyyyan/bbcodex/pull/36))
+- Read backticks closed on their own line as a code span, not a fence ([#37](https://github.com/yyyyyyyan/bbcodex/pull/37))
+
+### Documentation
+
+- Give the site the brackets look ([#22](https://github.com/yyyyyyyan/bbcodex/pull/22))
+- Link the playground from the intro and getting started ([#18](https://github.com/yyyyyyyan/bbcodex/pull/18))
+- Say that no built-in profile but `steam` runs a pattern ([#28](https://github.com/yyyyyyyan/bbcodex/pull/28))
+
 ## [0.2.0] - 2026-12-09
 
 ### Added

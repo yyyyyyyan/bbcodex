@@ -4,7 +4,7 @@ build-backend = "uv_build"
 
 [project]
 name = "bbcodex"
-version = "0.2.0"
+version = "0.3.0"
 description = "BBCode to Markdown converter"
 readme = "README.md"
 license = "GPL-3.0-or-later"
