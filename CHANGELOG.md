@@ -9,8 +9,8 @@ All notable changes to bbcodex are documented here. The format follows [Keep a C
 - Add a `steam` profile ([#21](https://github.com/yyyyyyyan/bbcodex/pull/21))
 - Add a `godot` profile for RichTextLabel ([#30](https://github.com/yyyyyyyan/bbcodex/pull/30))
 - Add a `godot_classref` profile for the Godot class reference ([#33](https://github.com/yyyyyyyan/bbcodex/pull/33))
-- Add a heading role, and a `variant` field that picks a role's variant ([#19](https://github.com/yyyyyyyan/bbcodex/pull/19))
-- Breaking: Let a tag take its attribute as its text, with `attr_as_text` ([#23](https://github.com/yyyyyyyan/bbcodex/pull/23))
+- Breaking: Add a heading role, and a `variant` field that picks a role's variant ([#19](https://github.com/yyyyyyyan/bbcodex/pull/19)). `gazelle`'s `headline_1` to `headline_4` and `xenforo`'s `heading_1` to `heading_3` regex tags are gone: `[headline]` and `[heading]` are each one tag. A profile that excludes one of the old names now excludes nothing, with no error; exclude `headline` or `heading` instead.
+- Breaking: Let a tag take its attribute as its text, with `attr_as_text` ([#23](https://github.com/yyyyyyyan/bbcodex/pull/23)). `gazelle`'s `img_attr` regex tag is gone, and its `[img]` sets `attr_as_text`. A profile built on `gazelle` that excludes `img_attr` now keeps `[img=URL]` as an image. One that defines its own `[tags.img]` needs `attr_as_text`, or `[img=URL]` opens a tag that takes the rest of the post.
 - Breaking: Read delimited tags in the parser ([#26](https://github.com/yyyyyyyan/bbcodex/pull/26))
 - Breaking: Read the text of a tag with `text_pattern` ([#27](https://github.com/yyyyyyyan/bbcodex/pull/27))
 - Read a tag's text from a value after a space, with `attr_after_space` ([#31](https://github.com/yyyyyyyan/bbcodex/pull/31))
@@ -21,8 +21,8 @@ All notable changes to bbcodex are documented here. The format follows [Keep a C
 ### Fixed
 
 - Escape a `#` that ends a heading's text, which Markdown drops ([#20](https://github.com/yyyyyyyan/bbcodex/pull/20))
-- Match a variant whatever the quotes and the case of the attribute ([#25](https://github.com/yyyyyyyan/bbcodex/pull/25))
-- Read a tag whose name holds an underscore ([#29](https://github.com/yyyyyyyan/bbcodex/pull/29))
+- Match a variant whatever the quotes and the case of the attribute ([#25](https://github.com/yyyyyyyan/bbcodex/pull/25)). `[list="1"]` is now a numbered list under every profile.
+- Breaking: Read a tag whose name holds an underscore, and reject a tag name that can't be written in brackets ([#29](https://github.com/yyyyyyyan/bbcodex/pull/29)). A profile, `extra_tags` or `with_tags` with a tag key such as `B` or `font-size` now raises `ValueError`. Before, it loaded and never matched.
 - Read content as code in a template that is one code span ([#36](https://github.com/yyyyyyyan/bbcodex/pull/36))
 - Read backticks closed on their own line as a code span, not a fence ([#37](https://github.com/yyyyyyyan/bbcodex/pull/37))
 
