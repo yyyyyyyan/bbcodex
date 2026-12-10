@@ -721,7 +721,11 @@ class TestAttrAfterSpace:
             ),
             pytest.param(
                 "[method a [b]]",
-                [Token(TokenKind.TEXT, "[method a [b]]", None, 0, end=14)],
+                [
+                    Token(TokenKind.TEXT, "[method a ", None, 0, end=10),
+                    Token(TokenKind.OPEN, "b", None, 10, end=13),
+                    Token(TokenKind.TEXT, "]", None, 13, end=14),
+                ],
                 id="bracket-in-the-value",
             ),
             pytest.param(
