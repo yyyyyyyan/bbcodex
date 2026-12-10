@@ -671,6 +671,14 @@ class TestHardBreaks:
             pytest.param("a\n| literal\nb", "a\\\n| literal\\\nb", id="pipe-text"),
             pytest.param("```a``b```\nc", "```a``b```\\\nc", id="code-span-first"),
             pytest.param("a\n```b``` c", "a\\\n```b``` c", id="code-span-next"),
+            pytest.param(
+                "a\n   ```b``` c", "a\\\n   ```b``` c", id="indented-code-span"
+            ),
+            pytest.param(
+                "- x\n  ```a``b```\n  y",
+                "- x\\\n  ```a``b```\\\n  y",
+                id="code-span-in-a-list-item",
+            ),
             pytest.param("a\n````\nb\n````", "a\n\n````\nb\n````", id="long-fence"),
             pytest.param("a\n~~~x`y\nb\n~~~", "a\n\n~~~x`y\nb\n~~~", id="tilde-fence"),
         ],
