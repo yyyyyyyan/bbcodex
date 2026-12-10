@@ -89,10 +89,7 @@ Some of `RichTextLabel`'s BBCode has no form in Markdown that bbcodex can write:
 
 | Tag | What `RichTextLabel` shows | What bbcodex writes |
 |---|---|---|
-| `[ul]`, `[ol]` | A list with one item for each line | A list with one item for each line, which starts a paragraph of its own. A `[br]` in an item starts a new item, and an empty list writes nothing |
-| `[ol]` that holds `[ul]` | A list nested in an item | The inner list's items, each with both markers, inner first, as in `- 1. Nested item`, after a blank line. Markdown shows them as items of a list of their own |
-| Text right after `[/ul]`, on its line | A new line after the list | The text joined to the last item, as in `- LastText`. Start the text on a line of its own |
-| `[code]` with a line break, in a list | Lines of code, each an item of the list | A code block, with no list around it |
+| `[ul]`, `[ol]` | A list with one item for each line | A list with one item for each line, which starts a paragraph of its own. A list on a line of its own is nested in the item before it, and a code block stays in its item. An item that holds a `[br]` makes the list loose: Markdown puts a blank line between its items |
 | `[ol type=a]`, `[ol type=I]` | Items numbered with letters or Roman numerals | Items numbered 1, 2, 3, because Markdown numbers with digits only |
 | `[table=N]` with `[cell]` | A table with a new row after every N cells | Each cell on a line of its own, with no table |
 | `[code]` | The text of the tags inside it, in a monospaced font | The tags inside it as written, `[lb]` and `[rb]` included, so that a code block keeps its lines |
@@ -338,7 +335,7 @@ role = "code"
 raw = true
 ```
 
-Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
+Only `variant`, `raw`, `self_closing`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `line_items`, `open`, `close` and `pattern` may be set alongside `role`. Any other field raises an error that names the field to remove:
 
 ```text
 ValueError: Tag 's' sets role 'strikethrough' and also ['template']; the preset renders the role, so remove ['template'] or remove 'role'
@@ -495,6 +492,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `open`, `close` | string | The strings that write the tag in place of `[name]` and `[/name]`, as `==` writes a Gazelle heading. Set both. [Tags between two strings](#tags-between-two-strings) says how they are read |
 | `name_as_text` | string | A regular expression that the whole text between `[` and `]` matches when the tag is written as that text alone, as Godot writes a class as `[Sprite2D]`. [A name alone in brackets](#a-name-alone-in-brackets) shows it |
 | `single_line` | bool | Join the lines of the content with single spaces, for markup such as a link's text that can't span paragraphs. Content that holds a code fence, a quote or a list item keeps its lines. The lines are joined before `template_block` and `distribute` look for a line break, so those two don't apply to a `single_line` tag. A `single_line` tag left unclosed ends at the first blank line in its content, and `fix()` closes it there |
+| `line_items` | bool | Make each line of the content an item, which renders through the tag's `template_item`, or its role's, as Godot's `[ul]` writes one item on each line. [Lines as items](#lines-as-items) shows it |
 | `item_of` | string, or array of strings | The tag that holds this one as an item, as `list` holds `*`. An array names several tags that count as one container, as [Lists](#lists) shows. An item needs no closing tag. It ends where the next item of the same tag opens, where a tag around it closes, or at its own closing tag. An item outside its `item_of` tag also ends at a line break. An item in a nested list doesn't end an item of the outer list. `validate()` reports an item with no content, an item outside its `item_of` tag, content of the `item_of` tag outside its items, and a tag left open when the next item starts. `fix()` writes an item's closing tag only where the item would not end without it. An item can't be `raw`, `self_closing` or a regex-mode tag. `item_of` matches the container's name without regard to case, as tag names do |
 | `line_item` | bool | The item is complete without its `item_of` tag, as Gazelle's `[*]` lines are, so `validate()` doesn't report it outside one. Outside it, the item ends at its line break, as every item does there. Set it together with `item_of` |
 | `reopen` | bool | Set it to `false` for a tag that is not opened again after a misnest, such as a link: in `[b][url=u]x[/b]y[/url]`, the link ends at `[/b]`, and its late `[/url]` is dropped. With `true`, the default, the tag is opened again after the misnest, as `[i]` is in `[b][i]x[/b]y[/i]`. The `common` profile sets it on `[url]`, `[email]` and the table tags. A profile's top-level `reopen` sets it for each tag that doesn't set it itself. A tag that an `item_of` names is never opened again. A link that opened again would put its target on text that was never in the link |
@@ -503,7 +501,7 @@ Both patterns match without regard to case, as the parser does for tag names, so
 | `variants` | table | Definitions that replace this one for an attribute value, one table each, as `[tags.box.variants.wide]` for `[box=wide]`. A variant sets only template fields, `content_prefix`, `distribute`, `skip_blank`, `single_line` and `text_pattern`. The key is the attribute's first value, without its quotes and edge whitespace, so `[box=wide]` and `[box="wide"]` pick the same variant. An attribute that holds only named pairs is its own key, without the quotes that wrap it. A key that matches exactly wins, so `a` and `A` can be two variants. Otherwise the one key that differs only in case matches, so `[box=WIDE]` picks `wide` too; when two keys do, such as `Wide` and `WIDE` for `[box=wide]`, neither does. A tag's `variant` field picks a variant of its role the same way. The `list` role uses them for `[list=1]`, `[list=a]` and the other styles. A variant can also be an array of tables that the tag's text picks from, as [Read the text of a tag](#read-the-text-of-a-tag) shows |
 | `own_template` | bool | The item renders with its own template inside its `item_of` tag too, instead of that tag's `template_item`. The `gazelle` profile sets it on `[#]`, so a `[#]` item stays numbered in a `[list]` |
 
-In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
+In role mode, only `self_closing`, `raw`, `item_of`, `line_item`, `reopen`, `attr_pattern`, `attr_as_text`, `attr_after_space`, `name_as_text`, `line_items`, `open`, `close` and `pattern` apply, together with `variant`, which [Role mode](#role-mode) describes. The preset sets the other options for the role, and a preset's own roles may not set `attr_pattern` or `attr_as_text`.
 
 #### Raw tags
 
@@ -789,6 +787,31 @@ item_of = ["olist", "list"]
 line_item = true
 own_template = true
 ```
+
+#### Lines as items
+
+Some platforms write a list with no tag for its items: each line of the list is an item. Godot's `[ul]` is such a list. `line_items` makes each line of a tag's content an item, which renders through the tag's `template_item`, as an item tag such as `[*]` does:
+
+```python
+from bbcodex import BBCode, TagDef
+
+ul = TagDef(role="list", line_items=True)
+ol = TagDef(role="list_ordered", line_items=True)
+bb = BBCode(extra_tags={"ul": ul, "ol": ol})
+print(bb.convert("Steps:[ol]\nOpen the scene\n[ul]\nPress [b]Play[/b]\n[/ul]\nSave\n[/ol]Done."))
+```
+
+```markdown
+Steps:
+
+1. Open the scene
+   - Press **Play**
+2. Save
+
+Done.
+```
+
+A line with nothing but whitespace holds no item. A tag that sets `line_items` too, alone on its line, as the `[ul]` above is, joins the item before it, so it renders nested in that item. Any other tag stays in the item of the line where it starts, even when it holds a line break, as a code block can. The tag needs a `template_item`, of its own or of its role, and can't be raw, self-closing, an item, distributed or a regex tag. `validate()` and `fix()` read the tag as any other, as the lines change only the Markdown.
 
 ### Running time of regex tags
 

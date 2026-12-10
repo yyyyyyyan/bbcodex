@@ -45,7 +45,7 @@ Shopping list:
 Steps:
 
 1. Open the scene
-1. Press *Play*
+2. Press *Play*
 
 Name\
 Score
@@ -72,13 +72,12 @@ and more text.\
 Title before an empty list
 
 1. Outer item
-
-- 1. Nested item
-
-```
-a code block
-in a list
-```
-
+   - Nested item
+- ```
+  a code block
+  in a list
+  ```
 - First
-- LastText right after the list.
+- Last
+
+Text right after the list.

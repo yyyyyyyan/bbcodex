@@ -254,6 +254,28 @@ def _output_limit(ratio: float, input_size: int) -> int:
     return max(MIN_OUTPUT_LIMIT, math.ceil(allowed))
 
 
+def _check_role_fits(name: str, tag_def: TagDef, role_def: TagDef, preset: str) -> None:
+    """Reject a tag whose own fields the preset's definition of its role can't serve.
+
+    :param name: The tag's name.
+    :param tag_def: The tag's definition, which names a role.
+    :param role_def: The preset's definition of the role.
+    :param preset: How the error message names the preset.
+    :raises ValueError: If the role is self-closing and the tag holds text,
+        or the tag sets ``line_items`` and the role has no
+        ``template_item``.
+    """
+    if role_def.self_closing:
+        _check_role_holds_text(name, tag_def, preset)
+    if tag_def.line_items and role_def.template_item is None:
+        msg = (
+            f"Tag '{name}' sets line_items, but role '{tag_def.role}' has no "
+            f"template_item in {preset}, so its lines have no template; use a "
+            "list role or remove line_items"
+        )
+        raise ValueError(msg)
+
+
 def _check_role_holds_text(name: str, tag_def: TagDef, preset: str) -> None:
     """Reject a tag that holds text when the preset makes its role self-closing.
 
@@ -284,8 +306,8 @@ def _bind_roles(
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
     ``line_item``, ``reopen``, ``attr_pattern``, ``attr_as_text``,
-    ``attr_after_space``, ``name_as_text``, ``open`` and ``close``, and is
-    self-closing if either the tag or the role is. A tag that names a
+    ``attr_after_space``, ``name_as_text``, ``line_items``, ``open`` and
+    ``close``, and is self-closing if either the tag or the role is. A tag that names a
     ``variant`` gets that variant of the role, or the role's own definition
     if the preset has no such variant, and never another variant. A role tag
     that has a ``pattern`` is a regex tag that writes what the role writes,
@@ -296,9 +318,10 @@ def _bind_roles(
     :param preset: How the error message names the preset, such as
         ``preset 'gfm'``.
     :returns: Tag definitions with every role resolved.
-    :raises ValueError: If a tag names a role the preset does not define, or
+    :raises ValueError: If a tag names a role the preset does not define,
         sets ``attr_as_text`` or ``name_as_text`` with a role that the preset
-        makes self-closing.
+        makes self-closing, or sets ``line_items`` with a role that has no
+        ``template_item``.
     """
     bound: dict[str, TagDef] = {}
     for name, tag_def in tags.items():
@@ -312,8 +335,7 @@ def _bind_roles(
                 f"which {preset} does not define"
             )
             raise ValueError(msg)
-        if role_def.self_closing:
-            _check_role_holds_text(name, tag_def, preset)
+        _check_role_fits(name, tag_def, role_def, preset)
         if tag_def.variant is not None:
             picked = pick_variant(role_def, tag_def.variant)
             if picked is not role_def and (
@@ -353,6 +375,7 @@ def _bind_roles(
             attr_as_text=tag_def.attr_as_text,
             attr_after_space=tag_def.attr_after_space,
             name_as_text=tag_def.name_as_text,
+            line_items=tag_def.line_items,
             open=tag_def.open,
             close=tag_def.close,
         )

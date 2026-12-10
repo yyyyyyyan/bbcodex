@@ -286,9 +286,15 @@ class TagDef:
         alone, as Godot's class reference writes ``[Sprite2D]``. The text
         holds no ``[``, ``]`` or line break, and is the tag's content. A
         profile can have one such tag.
+    :param line_items: Whether each line of the content is an item, which
+        renders through the tag's ``template_item``, as Godot's ``[ul]``
+        writes one item on each line. A line that holds only a tag that
+        sets ``line_items`` too, such as a nested list, joins the item
+        before it.
     :raises ValueError: If the fields mix two modes, or break a rule for
         templates, items, variants, ``attr_pattern``, ``attr_as_text``,
-        ``attr_after_space``, ``name_as_text`` or delimiters.
+        ``attr_after_space``, ``name_as_text``, ``line_items`` or
+        delimiters.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
         ``attr_pattern``, ``variant``, ``attr_as_text``,
         ``attr_after_space`` or ``name_as_text`` has the wrong type.
@@ -330,6 +336,7 @@ class TagDef:
     text_pattern: str | None = None
     attr_after_space: bool = False
     name_as_text: str | None = None
+    line_items: bool = False
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -406,6 +413,7 @@ class TagDef:
         _check_attr_as_text(self, regex)
         _check_delimiters(self, regex)
         _check_name_as_text(self, regex)
+        _check_line_items(self, regex)
         _check_text_pattern(self, regex)
 
 
@@ -570,6 +578,129 @@ def _check_name_as_text(tag_def: TagDef, regex: list[str]) -> None:
             f"else, so remove {quoted_names(conflicts)} or remove name_as_text"
         )
         raise ValueError(msg)
+
+
+def _check_line_items(tag_def: TagDef, regex: list[str]) -> None:
+    """Reject a ``line_items`` that is not a boolean, or a tag it can't apply to.
+
+    A tag in role mode takes ``template_item`` from its role, which
+    ``BBCode`` checks when it binds the role.
+
+    :param tag_def: The definition to check.
+    :param regex: The regex fields that the definition sets.
+    :raises TypeError: If ``line_items`` is not a boolean.
+    :raises ValueError: If the tag is raw, self-closing, an item, a regex
+        tag or distributed, or a tag in template mode without
+        ``template_item``.
+    """
+    if not isinstance(tag_def.line_items, bool):
+        msg = (
+            "TagDef line_items must be a boolean, got "
+            f"{type(tag_def.line_items).__name__}"
+        )
+        raise TypeError(msg)
+    if not tag_def.line_items:
+        return
+    conflicts = [
+        name
+        for name, value in (
+            ("raw", tag_def.raw),
+            ("self_closing", tag_def.self_closing),
+            ("item_of", tag_def.item_of is not None),
+            ("distribute", tag_def.distribute),
+        )
+        if value
+    ] + regex
+    if conflicts:
+        msg = (
+            f"TagDef sets line_items with {quoted_names(conflicts)}; a tag whose "
+            "lines are its items holds them as a list does, so remove "
+            f"{quoted_names(conflicts)} or remove line_items"
+        )
+        raise ValueError(msg)
+    if tag_def.role is None and tag_def.template_item is None:
+        msg = (
+            "TagDef sets line_items without template_item; set template_item to "
+            "the template of each line, such as '- {content}'"
+        )
+        raise ValueError(msg)
+
+
+LINE_ITEM = "\x00line"
+"""The name of the item that holds one line of a ``line_items`` tag.
+
+No tag in brackets can have it, so it never stands for a tag of the text.
+"""
+
+
+def with_line_items(tags: dict[str, TagDef]) -> dict[str, TagDef]:
+    """Add the definition of a line's item when a tag sets ``line_items``.
+
+    :param tags: Tag definitions.
+    :returns: ``tags``, with ``LINE_ITEM`` as an item of each such tag.
+    """
+    containers = tuple(name for name, tag in tags.items() if tag.line_items)
+    if not containers:
+        return tags
+    return {**tags, LINE_ITEM: TagDef(template="{content}", item_of=containers)}
+
+
+def _line_items(nodes: tuple[Node, ...], tags: dict[str, TagDef]) -> tuple[Node, ...]:
+    """Group the children of a ``line_items`` tag into one item for each line.
+
+    A line ends at a line break in text. A line with nothing but whitespace
+    holds no item. A tag that sets ``line_items`` alone on its line, such
+    as a nested list, joins the item before it, so it renders inside that
+    item. Any other tag stays on the line where it starts, even when it
+    holds a line break, as a code block does.
+    """
+    items: list[Node] = []
+    line: list[Node] = []
+
+    def end_line() -> None:
+        if any(
+            not isinstance(node, TextNode) or node.text.strip(_BLANK_OR_MARK)
+            for node in line
+        ):
+            items.append(
+                TagNode(LINE_ITEM, None, tuple(line), position=line[0].position)
+            )
+        line.clear()
+
+    for node in nodes:
+        if isinstance(node, TextNode):
+            parts = node.text.split("\n")
+            offset = node.position
+            for index, part in enumerate(parts):
+                if index:
+                    end_line()
+                if part:
+                    line.append(TextNode(part, offset))
+                offset += len(part) + 1
+            continue
+        tag_def = tags.get(node.name)
+        alone = not any(
+            not isinstance(held, TextNode) or held.text.strip(_BLANK_OR_MARK)
+            for held in line
+        )
+        last = items[-1] if items else None
+        if (
+            alone
+            and tag_def is not None
+            and tag_def.line_items
+            and isinstance(last, TagNode)
+        ):
+            items[-1] = TagNode(
+                LINE_ITEM,
+                None,
+                (*last.children, TextNode("\n", node.position), node),
+                position=last.position,
+            )
+            line.clear()
+            continue
+        line.append(node)
+    end_line()
+    return tuple(items)
 
 
 def name_text_tag(tags: Mapping[str, TagDef]) -> tuple[str, re.Pattern[str]] | None:
@@ -861,6 +992,7 @@ ROLE_COMPATIBLE_FIELDS = frozenset(
         "attr_as_text",
         "attr_after_space",
         "name_as_text",
+        "line_items",
         "open",
         "close",
         "pattern",
@@ -1860,7 +1992,7 @@ def transform(
     :returns: The rendered Markdown text.
     """
     walk = _Walk(
-        tags,
+        with_line_items(tags),
         _OutputBudget(max_output),
         syntax,
         escape=escape,
@@ -2350,8 +2482,11 @@ def _child_frame(node: TagNode, parent: _Frame, tags: dict[str, TagDef]) -> _Fra
     pipe = (parent.pipe and parent.table_part != "cell") or (
         table_part == "table" and not parent.inline_only and _is_pipe_table(node, tags)
     )
+    children = node.children
+    if tag_def is not None and tag_def.line_items:
+        children = _line_items(children, tags)
     return _Frame(
-        _Children(node.children),
+        _Children(children),
         [],
         [],
         node,

@@ -123,20 +123,15 @@ self_closing = true
 template = ""
 self_closing = true
 
-# Each line of a list's content is an item, and the list is a block of its
-# own. The profile guide lists what a template can't keep, such as a nested
-# list and the letter and Roman types of [ol type=a].
+# Each line of a list's content is an item, and a list alone on its line
+# is nested in the item before it.
 [tags.ul]
-template = "- {content}"
-distribute = true
-content_prefix = ""
-skip_blank = true
+role = "list"
+line_items = true
 
 [tags.ol]
-template = "1. {content}"
-distribute = true
-content_prefix = ""
-skip_blank = true
+role = "list_ordered"
+line_items = true
 
 # [table=N] ends a row every N cells, which no template can count, so each
 # cell is written on a line of its own.
