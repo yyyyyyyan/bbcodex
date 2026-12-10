@@ -91,6 +91,7 @@ class _TagMatch:
     name: str
     attr: str | None
     spaced: bool = False
+    whole: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -637,7 +638,9 @@ class _TagScanner:
             value = self._value_after_space(name, head.end())
             if value is not None:
                 attr = self._text[head.end() : value]
-                return _TagMatch(pos, value + 1, closing, name, attr, spaced=True)
+                return _TagMatch(
+                    pos, value + 1, closing, name, attr, spaced=True, whole=True
+                )
         end = self._attr_end(head.end())
         if end is None:
             return None
@@ -651,9 +654,12 @@ class _TagScanner:
         """Return where a whole value after a space ends, or ``None``.
 
         The value runs from ``start`` to the next ``[``, ``]`` or line
-        break, which must be a ``]``. Every tag starts at a ``[``, so the
-        stretches that two tags read never overlap, and all of them
-        together read the text once.
+        break, which must be a ``]``. A value that holds a named pair is an
+        attribute, as for any tag, whatever the pattern. The pattern then
+        matches the value as a string of its own, as it matches a value
+        after ``=``, so an anchor or a lookbehind reads the same in both.
+        Every tag starts at a ``[``, so the stretches that two tags read
+        never overlap, and all of them together read the text once.
         """
         pattern = self._after_space.get(name.lower())
         if pattern is None:
@@ -661,9 +667,12 @@ class _TagScanner:
         stop = _VALUE_END_RE.search(self._text, start)
         if stop is None or stop.group() != "]":
             return None
-        if pattern.fullmatch(self._text, start, stop.start()) is None:
+        end = stop.start()
+        if self._holds_named_pair(start, end):
             return None
-        return stop.start()
+        if pattern.fullmatch(self._text[start:end]) is None:
+            return None
+        return end
 
     def _holds_named_pair(self, start: int, end: int) -> bool:
         """Say whether the attribute from ``start`` to ``end`` holds a named pair.
@@ -1465,9 +1474,10 @@ def _tokenize_tag(
         return m.end
 
     pattern = state.attr_texts.get(name)
-    whole = (
+    whole = m.whole or (
         pattern is not None
         and m.attr is not None
+        and not m.spaced
         and pattern.fullmatch(m.attr) is not None
     )
     tokens.append(

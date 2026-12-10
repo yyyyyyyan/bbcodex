@@ -258,8 +258,9 @@ def _bind_roles(
     """Replace each role-mode tag with the preset's definition of its role.
 
     The bound definition keeps the tag's own ``raw``, ``item_of``,
-    ``line_item``, ``reopen``, ``attr_pattern`` and ``attr_as_text``, and is
-    self-closing if either the tag or the role is. A tag that names a
+    ``line_item``, ``reopen``, ``attr_pattern``, ``attr_as_text``,
+    ``attr_after_space``, ``open`` and ``close``, and is self-closing if
+    either the tag or the role is. A tag that names a
     ``variant`` gets that variant of the role, or the role's own definition
     if the preset has no such variant, and never another variant. A role tag
     that has a ``pattern`` is a regex tag that writes what the role writes,

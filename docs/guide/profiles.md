@@ -572,7 +572,7 @@ print(bb.convert("Cover: [img=https://example.com/a.png] and [img=300]https://ex
 Cover: ![](https://example.com/a.png) and ![](https://example.com/b.png)
 ```
 
-`attr_as_text` is a regular expression that the whole attribute must match, as written, quotes included, so `[img="https://example.com/a.png"]` opens a tag here. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute matches ends at its opening tag, as a `self_closing` tag does. It renders as the same tag with the attribute as its content and no attribute, so `[img=URL]` writes what `[img]URL[/img]` writes, under every preset.
+`attr_as_text` is a regular expression that the whole attribute after `=` must match, as written, quotes included, so `[img="https://example.com/a.png"]` opens a tag here. Like a regex tag's pattern, it ignores case, and `.` matches a line break. A tag whose attribute matches ends at its opening tag, as a `self_closing` tag does. It renders as the same tag with the attribute as its content and no attribute, so `[img=URL]` writes what `[img]URL[/img]` writes, under every preset.
 
 `validate()` reports no unclosed tag for such a tag, and `fix()` writes it back as it is. The tags around it are read as for any other tag, so `fix()` turns `[b][img=https://example.com/a.png] bold` into `[b][img=https://example.com/a.png] bold[/b]`.
 
@@ -594,7 +594,7 @@ print(bb.convert("Call [method Node3D.hide] or [method hide]. [method a b] is te
 Call `Node3D.hide()` or `hide()`. \[method a b\] is text.
 ```
 
-The value after the space runs to the `]`, and must hold no `[`, `]` or line break. When `attr_as_text` matches all of it, the tag is whole, as for `=`, and `fix()` writes it back after a space. Any other value after a space is read as for any tag: a value with a named pair, as in `[method a=b]`, opens the tag with that attribute, and a value without one is text. A value can hold a space, as `[operator Color.operator *]` does, when the pattern allows it. `attr_after_space` must be set together with `attr_as_text`, or bbcodex raises `ValueError`. The value can't hold a bracket, so the text that bbcodex reads for these tags never overlaps, and the time stays linear in the length of the input.
+The value after the space runs to the `]`, and must hold no `[`, `]` or line break. When `attr_as_text` matches all of it, the tag is whole, as for `=`, and `fix()` writes it back after a space. Any other value after a space is read as for any tag: a value with a named pair, as in `[method a=b]`, opens the tag with that attribute, whatever the pattern, and a value without one is text. The pattern reads the value as a string of its own, as it reads a value after `=`, so `^` and `$` mark the ends of the value. A value can hold a space, as `[operator Color.operator *]` does, when the pattern allows it. `attr_after_space` must be set together with `attr_as_text`, or bbcodex raises `ValueError`. The value can't hold a bracket, so the text that bbcodex reads for these tags never overlaps, and the time stays linear in the length of the input.
 
 #### Read the text of a tag
 

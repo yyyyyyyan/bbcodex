@@ -261,7 +261,9 @@ class TagDef:
         definition.
     :param attr_as_text: Regular expression that an attribute matches in
         full when it is the tag's text, as the URL is in Gazelle's
-        ``[img=URL]``. It matches the attribute as written, quotes included.
+        ``[img=URL]``. It matches the attribute after ``=`` as written,
+        quotes included, and one after a space only with
+        ``attr_after_space``.
         Such a tag is whole at its opening tag: it has no content and no
         closing tag, and it renders as the same tag with the attribute as
         its text and no attribute, so ``attr_pattern`` applies only to the

@@ -2993,9 +2993,43 @@ class TestAttrAfterSpace:
         ],
     )
     def test_fix_writes_the_value_after_a_space(self, source: str, fixed: str) -> None:
-        """Report nothing for a whole tag, and write it back after a space."""
+        """Write a whole tag back after a space, and close the tags around it."""
         bb = BBCode(extra_tags={"method": self._METHOD})
-        assert (bb.fix(source), bb.validate(fixed)) == (fixed, [])
+        assert bb.fix(source) == fixed
+
+    def test_validate_reports_nothing_for_a_whole_tag(self) -> None:
+        """Report no unclosed tag for a tag whose value after a space is its text."""
+        bb = BBCode(extra_tags={"method": self._METHOD})
+        assert bb.validate("[b][method a.b] x[/b]") == []
+
+    @pytest.mark.parametrize(
+        "pattern",
+        [
+            pytest.param(r"^[\w.]+$", id="anchors"),
+            pytest.param(r"\A[\w.]+\Z", id="string-anchors"),
+            pytest.param(r"(?<![ =])[\w.]+", id="lookbehind"),
+        ],
+    )
+    def test_the_pattern_reads_the_value_as_after_equals(self, pattern: str) -> None:
+        """Match the value as a string of its own, as after ``=``."""
+        method = TagDef(
+            template="`{content}()`", attr_as_text=pattern, attr_after_space=True
+        )
+        bb = BBCode(extra_tags={"method": method})
+        assert bb.convert("[method a.b] [method=a.b]") == "`a.b()` `a.b()`"
+
+    def test_a_named_pair_is_an_attribute_whatever_the_pattern(
+        self, tmp_path: Path
+    ) -> None:
+        """Open the tag with a value that holds a named pair, as without the field."""
+        (tmp_path / "forum.toml").write_text(
+            "[tags.img]\nrole = \"image\"\nattr_as_text = '\\S+'\n"
+            "attr_after_space = true\n",
+            encoding="utf-8",
+        )
+        bb = BBCode(profile="forum", preset="gfm", profile_dirs=[tmp_path])
+        source = "[img width=100]http://x/a.png[/img] [img /b.png]"
+        assert bb.convert(source) == "![](http://x/a.png) ![](/b.png)"
 
     def test_a_role_tag_can_set_it(self, tmp_path: Path) -> None:
         """Read ``attr_after_space`` from a profile table that names a role."""
@@ -3029,10 +3063,14 @@ class TestAttrAfterSpace:
             pytest.param(
                 lambda: TagDef(
                     template="{content}",
-                    variants={"x": TagDef(template="x", attr_after_space=True)},
+                    variants={
+                        "x": TagDef(
+                            template="x", attr_as_text="a", attr_after_space=True
+                        )
+                    },
                 ),
                 ValueError,
-                "attr_after_space",
+                r"^TagDef variant 'x' sets 'attr_after_space', 'attr_as_text'; ",
                 id="in-a-variant",
             ),
         ],
