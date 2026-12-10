@@ -281,12 +281,17 @@ class TagDef:
         after a space, as in Godot's ``[method Node3D.hide]``. The value
         must hold no ``[``, ``]`` or line break, and the pattern must match
         all of it. Any other value after a space is read as before.
+    :param name_as_text: Regular expression that the text between ``[``
+        and ``]`` matches in full when it is this tag, written as its text
+        alone, as Godot's class reference writes ``[Sprite2D]``. The text
+        holds no ``[``, ``]`` or line break, and is the tag's content. A
+        profile can have one such tag.
     :raises ValueError: If the fields mix two modes, or break a rule for
         templates, items, variants, ``attr_pattern``, ``attr_as_text``,
-        ``attr_after_space`` or delimiters.
+        ``attr_after_space``, ``name_as_text`` or delimiters.
     :raises TypeError: If ``item_of``, ``line_item``, ``reopen``,
-        ``attr_pattern``, ``variant``, ``attr_as_text`` or
-        ``attr_after_space`` has the wrong type.
+        ``attr_pattern``, ``variant``, ``attr_as_text``,
+        ``attr_after_space`` or ``name_as_text`` has the wrong type.
     """
 
     template: str | None = None
@@ -324,6 +329,7 @@ class TagDef:
     close: str | None = None
     text_pattern: str | None = None
     attr_after_space: bool = False
+    name_as_text: str | None = None
 
     def __post_init__(self) -> None:
         """Reject a definition that mixes modes, and unbounded templates.
@@ -399,6 +405,7 @@ class TagDef:
         _check_attr_pattern(self, regex)
         _check_attr_as_text(self, regex)
         _check_delimiters(self, regex)
+        _check_name_as_text(self, regex)
         _check_text_pattern(self, regex)
 
 
@@ -510,6 +517,72 @@ def _check_attr_as_text(tag_def: TagDef, regex: list[str]) -> None:
             f"{quoted_names(conflicts)} or remove attr_as_text"
         )
         raise ValueError(msg)
+
+
+def _check_name_as_text(tag_def: TagDef, regex: list[str]) -> None:
+    """Reject a ``name_as_text`` that is unusable or contradicts how the tag parses.
+
+    :param tag_def: The definition to check.
+    :param regex: The regex fields that the definition sets.
+    :raises TypeError: If the pattern is not a string.
+    :raises ValueError: If the pattern is not a regular expression, or the
+        tag is raw, self-closing, an item, a regex tag, or one that sets
+        ``attr_as_text`` or ``open`` and ``close``.
+    """
+    pattern = tag_def.name_as_text
+    if pattern is None:
+        return
+    if not isinstance(pattern, str):
+        msg = f"TagDef name_as_text must be a string, got {type(pattern).__name__}"
+        raise TypeError(msg)
+    try:
+        _compile_attr_pattern(pattern)
+    except re.error as exc:
+        msg = f"TagDef name_as_text {pattern!r} is not a regular expression: {exc}"
+        raise ValueError(msg) from exc
+    conflicts = [
+        name
+        for name, value in (
+            ("raw", tag_def.raw),
+            ("self_closing", tag_def.self_closing),
+            ("item_of", tag_def.item_of is not None),
+            ("attr_as_text", tag_def.attr_as_text is not None),
+            ("open", tag_def.open is not None),
+        )
+        if value
+    ] + regex
+    if conflicts:
+        msg = (
+            f"TagDef sets name_as_text with {quoted_names(conflicts)}; a tag "
+            "written as its text alone in brackets holds that text and nothing "
+            f"else, so remove {quoted_names(conflicts)} or remove name_as_text"
+        )
+        raise ValueError(msg)
+
+
+def name_text_tag(tags: Mapping[str, TagDef]) -> tuple[str, re.Pattern[str]] | None:
+    """Return the tag that sets ``name_as_text``, with its compiled pattern, if any.
+
+    :param tags: Tag definitions.
+    :returns: The tag's name and pattern, or ``None``.
+    :raises ValueError: If two tags set ``name_as_text``.
+    """
+    found = sorted(
+        (name, tag_def.name_as_text)
+        for name, tag_def in tags.items()
+        if tag_def.name_as_text is not None
+    )
+    if len(found) > 1:
+        msg = (
+            f"Tags {quoted_names(name for name, _ in found)} all set "
+            "name_as_text; a profile can have one, because two patterns could "
+            "both match the same text"
+        )
+        raise ValueError(msg)
+    if not found:
+        return None
+    name, pattern = found[0]
+    return name, _compile_attr_pattern(pattern)
 
 
 def attr_text_patterns(tags: Mapping[str, TagDef]) -> dict[str, re.Pattern[str]]:
@@ -775,6 +848,7 @@ ROLE_COMPATIBLE_FIELDS = frozenset(
         "attr_pattern",
         "attr_as_text",
         "attr_after_space",
+        "name_as_text",
         "open",
         "close",
         "pattern",
