@@ -151,10 +151,14 @@ MIN_FENCE_LENGTH = 3
 """Shortest run of backticks or tildes that makes a Markdown code fence."""
 
 _BACKTICK_RUN_RE = re.compile(r"`+")
-_CODE_SPAN_TEXT_RE = re.compile(r"(?P<before>[^`{}\n]*)\{content\}(?P<after>[^`{}\n]*)")
-"""The text of a code span that holds ``{content}``, with fixed text beside it.
+_CODE_SPAN_RE = re.compile(r"(?<!`)(`+)\{content\}\1(?!`)")
+_ONE_CODE_SPAN_RE = re.compile(
+    r"(`+)(?P<before>[^`{}\n]*)\{content\}(?P<after>[^`{}\n]*)\1"
+)
+"""A whole template that is one code span, with fixed text beside ``{content}``.
 
-The fixed text holds no backtick, brace or line break, as in ``\x60{content}()\x60``.
+The fixed text holds no backtick, brace or line break, so the first and last
+backtick runs pair, and nothing before the span can escape it.
 """
 _MATH_BLOCK_RE = re.compile(r"\$\$\n?\{content\}\n?\$\$")
 _BLANK_LINE_RE = re.compile(r"\n[ \t]*\n")
@@ -2257,7 +2261,7 @@ class _Walk:
             return escape_verbatim_html(content)
         if context == "code":
             verbatim = to_verbatim(content)
-            in_span = bool(_content_spans(template))
+            in_span = _parse_template(template).content_in_span
             return _single_line(verbatim) if in_span else verbatim
         if context == "math":
             self.budget.check(math_length_bound(content))
@@ -3641,29 +3645,58 @@ def _lengthen_code_spans(template: str, plain: str) -> str:
     """Lengthen the template's code spans past any backtick run in the content.
 
     ``plain`` is the content without its marks, which would split a run.
-    The fixed text in a span holds no backtick, so it adds no run, but it
-    can stand between the content and a delimiter, so whether the span
-    needs a space inside each delimiter depends on its whole text.
     """
-    spans = _content_spans(template)
-    if not spans:
+    one_span = _one_code_span(template)
+    if one_span is not None:
+        return _lengthen_one_code_span(one_span, plain)
+    runs = _BACKTICK_RUN_RE.findall(plain)
+    spaced = plain.startswith(" ") and plain.endswith(" ") and plain.strip(" ")
+    padded = plain.startswith("`") or plain.endswith("`") or bool(spaced)
+    if not runs and not padded:
         return template
+    longest = max((len(run) for run in runs), default=0)
+    pad = " " if padded else ""
+
+    def lengthen(m: re.Match[str]) -> str:
+        delimiter = "`" * max(len(m.group(1)), longest + 1 if runs else 0)
+        return f"{delimiter}{pad}{{content}}{pad}{delimiter}"
+
+    return _CODE_SPAN_RE.sub(lengthen, template)
+
+
+def _one_code_span(template: str) -> re.Match[str] | None:
+    """Match a template that is one code span with fixed text beside ``{content}``.
+
+    Such a template, such as a span around ``{content}()``, writes its
+    content as code. A span that holds ``{content}`` alone is read by
+    ``_CODE_SPAN_RE``, as in any other template.
+    """
+    m = _ONE_CODE_SPAN_RE.fullmatch(template)
+    return m if m is not None and (m["before"] or m["after"]) else None
+
+
+def _lengthen_one_code_span(m: re.Match[str], plain: str) -> str:
+    """Write a one-span template with a delimiter and padding that fit the content.
+
+    One space just inside each delimiter of the template, as in a span around
+    ``{content}`` with a space on each side, is padding, which Markdown
+    drops. It stays one space, and then the span's text shows as it is,
+    whatever it starts or ends with.
+    Otherwise the span gets a space inside each delimiter when its text
+    starts or ends with a backtick, or has a space at both ends.
+    """
     runs = _BACKTICK_RUN_RE.findall(plain)
     longest = max((len(run) for run in runs), default=0)
-    pieces: list[str] = []
-    end = 0
-    for span in spans:
-        text = f"{span.before}{plain}{span.after}"
+    delimiter = "`" * max(len(m.group(1)), longest + 1 if runs else 0)
+    before, after = m["before"], m["after"]
+    if before.startswith(" ") and after.endswith(" "):
+        pad = " "
+        before, after = before[1:], after[:-1]
+    else:
+        text = f"{before}{plain}{after}"
         spaced = text.startswith(" ") and text.endswith(" ") and text.strip(" ")
         pad = " " if text.startswith("`") or text.endswith("`") or spaced else ""
-        delimiter = "`" * max(span.delimiter, longest + 1 if runs else 0)
-        pieces.append(template[end : span.start])
-        pieces.append(
-            f"{delimiter}{pad}{span.before}{{content}}{span.after}{pad}{delimiter}"
-        )
-        end = span.end
-    pieces.append(template[end:])
-    return "".join(pieces)
+    return f"{delimiter}{pad}{before}{{content}}{after}{pad}{delimiter}"
 
 
 def _size_bound(
@@ -4175,6 +4208,8 @@ class _Template:
     :param autolinked: Where each placeholder of a run that fills an autolink
         starts in the template.
     :param content_in_code: Whether ``{content}`` lands in code.
+    :param content_in_span: Whether ``{content}`` lands in a code span,
+        whose lines Markdown joins.
     :param math_block: Whether it holds a ``$$`` block around ``{content}``.
     :param content_in_html: Whether ``{content}`` follows an HTML block tag.
     """
@@ -4191,6 +4226,7 @@ class _Template:
     url_runs: tuple[_UrlRun, ...]
     autolinked: frozenset[int]
     content_in_code: bool
+    content_in_span: bool
     math_block: bool
     content_in_html: bool
 
@@ -4219,7 +4255,9 @@ def _build_template(template: str) -> _Template:
         elif m.start() == 0 or template[m.start() - 1] in _URL_OPENERS:
             runs.append([m])
     before = template.split(CONTENT_PLACEHOLDER, 1)[0]
-    code_span = bool(_content_spans(template))
+    code_span = bool(_CODE_SPAN_RE.search(template)) or (
+        _one_code_span(template) is not None
+    )
     url_runs = tuple(
         _UrlRun(
             tuple(run),
@@ -4249,6 +4287,7 @@ def _build_template(template: str) -> _Template:
         ),
         content_in_code=code_span
         or any(line.in_code and CONTENT_PLACEHOLDER in line.text for line in lines),
+        content_in_span=code_span,
         math_block=bool(_MATH_BLOCK_RE.search(template)),
         content_in_html=bool(HTML_BLOCK_RE.match(_BLANK_LINE_RE.split(before)[-1])),
     )
@@ -4405,22 +4444,14 @@ def _forms_autolink(
 
 
 def _in_code_span(line: str, column: int) -> bool:
-    """Tell whether a column of a template line sits inside a code span."""
-    return any(
-        opener.start() < column < closer.start()
-        for opener, closer in _code_span_runs(line)
-    )
-
-
-def _code_span_runs(line: str) -> Iterator[tuple[re.Match[str], re.Match[str]]]:
-    """Yield the opening and closing backtick runs of each code span on a line.
+    """Tell whether a column of a template line sits inside a code span.
 
     A backtick run opens a span only when a run of the same length closes
     it later on the line; a run with no closer is literal.
     """
     runs = list(_BACKTICK_RUN_RE.finditer(line))
     index = 0
-    while index < len(runs):
+    while index < len(runs) and runs[index].start() < column:
         opener = runs[index]
         closer = next(
             (
@@ -4432,55 +4463,11 @@ def _code_span_runs(line: str) -> Iterator[tuple[re.Match[str], re.Match[str]]]:
         )
         if closer is None:
             index += 1
+        elif runs[closer].start() > column:
+            return True
         else:
-            yield opener, runs[closer]
             index = closer + 1
-
-
-@dataclass(frozen=True, slots=True)
-class _ContentSpan:
-    """A code span of a template whose text is ``{content}`` and fixed text.
-
-    :param start: Where its opening delimiter starts in the template.
-    :param end: Where its closing delimiter ends.
-    :param delimiter: How many backticks each delimiter has.
-    :param before: The fixed text between the opening delimiter and
-        ``{content}``.
-    :param after: The fixed text between ``{content}`` and the closing
-        delimiter.
-    """
-
-    start: int
-    end: int
-    delimiter: int
-    before: str
-    after: str
-
-
-def _content_spans(template: str) -> list[_ContentSpan]:
-    """Find the code spans of a template that hold ``{content}``.
-
-    The backtick runs pair as Markdown pairs them, so ``{content}`` between
-    the closing delimiter of one span and the opening delimiter of the next
-    is not in a span.
-    """
-    spans: list[_ContentSpan] = []
-    offset = 0
-    for line in template.split("\n"):
-        for opener, closer in _code_span_runs(line):
-            text = _CODE_SPAN_TEXT_RE.fullmatch(line, opener.end(), closer.start())
-            if text is not None:
-                spans.append(
-                    _ContentSpan(
-                        offset + opener.start(),
-                        offset + closer.end(),
-                        len(opener.group()),
-                        text["before"],
-                        text["after"],
-                    )
-                )
-        offset += len(line) + 1
-    return spans
+    return False
 
 
 def _single_line(value: str) -> str:

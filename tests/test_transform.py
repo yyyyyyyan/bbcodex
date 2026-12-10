@@ -406,31 +406,67 @@ class TestCodeSpanWithFixedText:
     @pytest.mark.parametrize(
         ("template", "source", "expected"),
         [
+            pytest.param("`{content}()`", "a\n\nb", "`a b()`", id="lines-joined"),
+            pytest.param("` {content} `", "x", "` x `", id="padding-kept"),
+            pytest.param("` {content} `", "*a*", "` *a* `", id="padding-and-code"),
+            pytest.param("`` {content} ``", "`x", "`` `x ``", id="padding-backtick"),
+            pytest.param("` {content}() `", "`a", "`` `a() ``", id="padding-lengthens"),
+        ],
+    )
+    def test_one_span_template(self, template: str, source: str, expected: str) -> None:
+        """Read a template that is one code span as Markdown reads it."""
+        bb = BBCode(extra_tags={"t": TagDef(template=template)})
+        assert bb.convert(f"[t]{source}[/t]") == expected
+
+    @pytest.mark.parametrize(
+        ("template", "source", "expected"),
+        [
+            pytest.param(
+                "\\`{content}()`",
+                "*a* <b>",
+                "\\`\\*a\\* &lt;b>()`",
+                id="escaped-backtick-before",
+            ),
+            pytest.param(
+                "\\`literal `{content}`",
+                "a\n\nb",
+                "\\`literal `a b`",
+                id="escaped-backtick-then-a-span",
+            ),
+            pytest.param(
+                "`x\n` {content} `y`",
+                "*a* [l](javascript:x)",
+                "`x\\\n` \\*a\\* \\[l\\](javascript:x) `y`",
+                id="span-across-lines",
+            ),
+            pytest.param(
+                "```\nfoo `{content}()`\n```",
+                "a`b",
+                "```\nfoo `a`b()`\n```",
+                id="in-a-fence",
+            ),
+            pytest.param(
+                "```\nfoo `{content}()`\n```",
+                "a\nb",
+                "```\nfoo `a\nb()`\n```",
+                id="in-a-fence-lines-kept",
+            ),
+            pytest.param("`` `{content}` ``", "*a*", "`` `*a*` ``", id="nested-span"),
             pytest.param(
                 "`a` {content} `b`", "x`y", "`a` x\\`y `b`", id="between-spans"
             ),
             pytest.param(
-                "`a` {content} `b`",
-                "a\n\nb",
-                "`a` a\n\nb `b`",
-                id="between-spans-lines",
+                "`a` {content} `b`", "a\n\nb", "`a` a\n\nb `b`", id="between-lines"
             ),
             pytest.param(
-                "`a`{content}`b`", "x`y", "`a`x\\`y`b`", id="touching-two-spans"
-            ),
-            pytest.param(
-                "`a` `{content}()`", "x`y", "`a` ``x`y()``", id="after-a-span"
-            ),
-            pytest.param("` {content} `", "x", "`  x  `", id="spaces-in-the-template"),
-            pytest.param(
-                "``{content}()`", "x`y", "``x\\`y()`", id="unpaired-delimiters"
+                "`a` `{content}()`", "x`y", "`a` `x\\`y()`", id="span-after-text"
             ),
         ],
     )
-    def test_backticks_pair_as_markdown_pairs_them(
+    def test_other_templates_render_as_on_main(
         self, template: str, source: str, expected: str
     ) -> None:
-        """Read only a real span as code, and keep the template's spaces in it."""
+        """Leave a template that is more than one code span as main renders it."""
         bb = BBCode(extra_tags={"t": TagDef(template=template)})
         assert bb.convert(f"[t]{source}[/t]") == expected
 
