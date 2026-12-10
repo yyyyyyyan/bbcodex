@@ -952,16 +952,8 @@ def _validate_layer_keys(
 
 def _parse_section(data: dict[str, Any], section: str) -> dict[str, TagDef]:
     """Parse the ``tags`` or ``roles`` table of a TOML file into ``TagDef`` objects."""
-    if section == _ROLES_SECTION:
-        return {
-            name: _parse_role_def(name, config)
-            for name, config in data.get(section, {}).items()
-        }
-    tags: dict[str, TagDef] = {}
-    for name, config in data.get(section, {}).items():
-        tags[name] = _parse_tag_def(name, config)
-        _check_tag_name(name, tags[name])
-    return tags
+    parse = _parse_role_def if section == _ROLES_SECTION else _parse_tag_def
+    return {name: parse(name, config) for name, config in data.get(section, {}).items()}
 
 
 def _check_tag_name(name: str, tag_def: TagDef) -> None:
@@ -977,10 +969,12 @@ def _check_tag_name(name: str, tag_def: TagDef) -> None:
     """
     if tag_def.pattern is not None or tag_def.open is not None:
         return
-    if _TAG_NAME_RE.fullmatch(name) is None:
+    if _TAG_NAME_RE.fullmatch(name) is None or name != name.lower():
         msg = (
             f"Tag {name!r} can't be written as [{name}]: a tag name holds only "
-            "ASCII letters, digits, '_', '*' and '#', and doesn't start with '_'"
+            "lowercase ASCII letters, digits, '_', '*' and '#', and doesn't "
+            "start with '_'. The parser lowercases each name that it reads, "
+            "so [B] and [b] are the same tag"
         )
         raise ValueError(msg)
 

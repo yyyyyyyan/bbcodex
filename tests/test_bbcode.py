@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from collections.abc import Callable
     from typing import Any
 
+    from bbcodex.transform import UnknownTagStrategy
+
 import bbcodex
 from bbcodex import (
     BBCode,
@@ -1209,14 +1211,18 @@ class TestTagDefsAreChecked:
             route({"z": {"template": "x"}})
 
     @pytest.mark.parametrize("route", _TAG_ROUTES.values(), ids=_TAG_ROUTES.keys())
-    @pytest.mark.parametrize("name", ["font-size", "_x", "ä", "x y", ""])
+    @pytest.mark.parametrize(
+        "name", ["font-size", "_x", "ä", "x y", "", "B", "Font_Size"]
+    )
     def test_name_the_parser_cant_read_is_rejected(
         self, route: Callable[[dict[str, Any]], BBCode], name: str
     ) -> None:
         """Reject a tag in brackets whose name the parser never reads as a tag."""
         message = (
             f"Tag {name!r} can't be written as [{name}]: a tag name holds only "
-            "ASCII letters, digits, '_', '*' and '#', and doesn't start with '_'"
+            "lowercase ASCII letters, digits, '_', '*' and '#', and doesn't "
+            "start with '_'. The parser lowercases each name that it reads, "
+            "so [B] and [b] are the same tag"
         )
         with pytest.raises(ValueError, match=rf"\A{re.escape(message)}\Z"):
             route({name: TagDef(template="<{content}>")})
@@ -1487,6 +1493,26 @@ class TestUnknownTags:
         """Read an unknown name with ``_`` as a tag, as any other name."""
         bb = BBCode(unknown_tags=strategy)
         assert bb.convert("[foo_bar]x[/foo_bar] [a_b=1]y") == expected
+
+    @pytest.mark.parametrize("unknown_tags", ["passthrough", "strip", "error"])
+    @pytest.mark.parametrize(
+        "source",
+        [
+            pytest.param("[hr_pair]x[/hr_pair]", id="underscore"),
+            pytest.param("[previewyoutube]x[/previewyoutube]", id="letters"),
+        ],
+    )
+    def test_name_of_a_regex_tag_is_text(
+        self, unknown_tags: UnknownTagStrategy, source: str
+    ) -> None:
+        """Keep a regex tag's name in brackets as text, as a delimited tag's is."""
+        bb = BBCode(profile="steam", unknown_tags=unknown_tags)
+        expected = source.replace("[", "\\[").replace("]", "\\]")
+        assert (bb.convert(source), bb.validate(source), bb.fix(source)) == (
+            expected,
+            [],
+            source,
+        )
 
     def test_name_with_an_underscore_is_reported(self) -> None:
         """Report and close an unknown tag whose name holds ``_``."""
