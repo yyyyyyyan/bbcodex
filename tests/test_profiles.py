@@ -1060,7 +1060,8 @@ class TestParseTagDef:
             (
                 _parse_tag_def,
                 "Tag",
-                "'attr_as_text', 'attr_pattern', 'close', 'content_prefix', "
+                "'attr_after_space', 'attr_as_text', 'attr_pattern', 'close', "
+                "'content_prefix', "
                 "'distribute', 'item_of', "
                 "'line_item', 'open', 'own_template', 'pattern', 'pipe_table', 'raw', "
                 "'reopen', 'replace', 'role', 'self_closing', 'single_line', "

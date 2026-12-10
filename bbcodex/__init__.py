@@ -183,6 +183,9 @@ class _ResolvedConfig:
                 paragraph=frozenset(name for name, tag in defs if tag.single_line),
                 no_reopen=frozenset(name for name, tag in defs if not tag.reopen),
                 attr_texts=attr_text_patterns(tags),
+                after_space=frozenset(
+                    name for name, tag in defs if tag.attr_after_space
+                ),
                 delimited=delimited_tags(tags),
                 regex_names=frozenset(
                     name for name, tag in defs if tag.pattern is not None
@@ -333,6 +336,7 @@ def _bind_roles(
             reopen=tag_def.reopen,
             attr_pattern=tag_def.attr_pattern,
             attr_as_text=tag_def.attr_as_text,
+            attr_after_space=tag_def.attr_after_space,
             open=tag_def.open,
             close=tag_def.close,
         )

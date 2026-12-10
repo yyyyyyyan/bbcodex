@@ -667,6 +667,122 @@ class TestAttrTexts:
         ]
 
 
+_METHOD_ENDS = TagEnds(
+    attr_texts={"method": re.compile(r"[\w@.]++(?: [^\]]++)?+", re.IGNORECASE)},
+    after_space=frozenset({"method"}),
+)
+"""A Godot-style tag whose text follows a space, as in ``[method Node.hide]``."""
+
+
+class TestAttrAfterSpace:
+    """Read a tag's text from a value after a space, as Godot's class reference does."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[method Node3D.hide] x",
+                [
+                    Token(
+                        TokenKind.OPEN,
+                        "method",
+                        "Node3D.hide",
+                        0,
+                        spaced=True,
+                        whole=True,
+                        end=20,
+                    ),
+                    Token(TokenKind.TEXT, " x", None, 20, end=22),
+                ],
+                id="whole",
+            ),
+            pytest.param(
+                "[METHOD operator *]",
+                [
+                    Token(
+                        TokenKind.OPEN,
+                        "method",
+                        "operator *",
+                        0,
+                        spaced=True,
+                        whole=True,
+                        end=19,
+                    )
+                ],
+                id="value-with-a-space",
+            ),
+            pytest.param(
+                "[method a=b]x",
+                [
+                    Token(TokenKind.OPEN, "method", "a=b", 0, spaced=True, end=12),
+                    Token(TokenKind.TEXT, "x", None, 12, end=13),
+                ],
+                id="named-pair-that-does-not-match",
+            ),
+            pytest.param(
+                "[method a [b]]",
+                [Token(TokenKind.TEXT, "[method a [b]]", None, 0, end=14)],
+                id="bracket-in-the-value",
+            ),
+            pytest.param(
+                "[method a\nb]",
+                [Token(TokenKind.TEXT, "[method a\nb]", None, 0, end=12)],
+                id="line-break-in-the-value",
+            ),
+            pytest.param(
+                "[method -x]",
+                [Token(TokenKind.TEXT, "[method -x]", None, 0, end=11)],
+                id="value-that-does-not-match",
+            ),
+            pytest.param(
+                "[/method x]",
+                [Token(TokenKind.TEXT, "[/method x]", None, 0, end=11)],
+                id="closing-tag",
+            ),
+            pytest.param(
+                "[member x]",
+                [Token(TokenKind.TEXT, "[member x]", None, 0, end=10)],
+                id="tag-without-it",
+            ),
+        ],
+    )
+    def test_tokenize(self, source: str, expected: list[Token]) -> None:
+        """Read the value as the tag's text only when it is whole and matches."""
+        assert _tokenize(source, ends=_METHOD_ENDS) == expected
+
+    def test_parse_makes_the_node_of_a_whole_attribute(self) -> None:
+        """Build the node that ``[method=x]`` builds, with ``spaced`` set."""
+        assert parse("[method a.b]", ends=_METHOD_ENDS) == (
+            TagNode("method", "a.b", (), self_closing=True, position=0, spaced=True),
+        )
+
+    def test_without_attr_texts_the_value_is_text(self) -> None:
+        """Ignore ``after_space`` for a tag that has no ``attr_as_text`` pattern."""
+        ends = TagEnds(after_space=frozenset({"method"}))
+        assert _tokenize("[method a]", ends=ends) == [
+            Token(TokenKind.TEXT, "[method a]", None, 0, end=10)
+        ]
+
+    @pytest.mark.parametrize(
+        "build",
+        [
+            pytest.param(lambda n: "[method a" * n, id="unclosed"),
+            pytest.param(lambda n: "[method " * n + "a" + "]" * n, id="nested"),
+            pytest.param(lambda n: "[method a]" * n, id="whole"),
+            pytest.param(lambda n: "[method a\n" * n, id="line-breaks"),
+            pytest.param(lambda n: "[method a b" * n + "]", id="one-bracket"),
+            pytest.param(lambda n: "[method a " + "[b " * n + "]" * n, id="pairs"),
+        ],
+    )
+    def test_time_grows_linearly(self, build: Callable[[int], str]) -> None:
+        """Read each stretch of the text once, however the values nest or run on."""
+
+        def tokenize(text: str) -> list[Token]:
+            return _tokenize(text, ends=_METHOD_ENDS)
+
+        assert_scales_linearly(build, tokenize, small=4_000, large=32_000)
+
+
 class TestDelimitedTags:
     """Read a tag written between two strings, such as ``==x==`` or ``[[x]]``."""
 
