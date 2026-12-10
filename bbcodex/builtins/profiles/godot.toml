@@ -1,0 +1,209 @@
+# Godot: the BBCode of RichTextLabel, as "BBCode in RichTextLabel" in
+# Godot's documentation lists it. It takes no layer: RichTextLabel shows
+# [quote], [list] and the other common tags as text.
+
+description = "Godot's RichTextLabel"
+
+[tags.b]
+role = "bold"
+
+[tags.i]
+role = "italic"
+
+[tags.u]
+role = "underline"
+
+[tags.s]
+role = "strikethrough"
+
+# RichTextLabel reads the tags inside [code]. bbcodex keeps them as
+# written, so that a code block keeps its lines.
+[tags.code]
+role = "code"
+raw = true
+
+[tags.url]
+role = "link"
+reopen = false
+
+[tags.img]
+role = "image"
+
+[tags.hr]
+role = "hr"
+self_closing = true
+
+[tags.bgcolor]
+role = "highlight"
+
+[tags.br]
+template = "\n"
+self_closing = true
+
+# [lb] and [rb] write the brackets that would otherwise start a tag.
+[tags.lb]
+template = '\['
+self_closing = true
+
+[tags.rb]
+template = "]"
+self_closing = true
+
+# [char=2665] is a hexadecimal code point. A numeric character reference
+# shows it as its character in every Markdown flavor.
+[tags.char]
+template = "&#x{attr};"
+self_closing = true
+
+# The joiners and the soft hyphen change how text breaks and joins, so they
+# are kept.
+[tags.zwj]
+template = "&#x200D;"
+self_closing = true
+
+[tags.zwnj]
+template = "&#x200C;"
+self_closing = true
+
+[tags.wj]
+template = "&#x2060;"
+self_closing = true
+
+[tags.shy]
+template = "&#xAD;"
+self_closing = true
+
+# The direction controls are dropped: they are invisible, and text that
+# hides them can show something other than what it holds.
+[tags.lrm]
+template = ""
+self_closing = true
+
+[tags.rlm]
+template = ""
+self_closing = true
+
+[tags.alm]
+template = ""
+self_closing = true
+
+[tags.lre]
+template = ""
+self_closing = true
+
+[tags.rle]
+template = ""
+self_closing = true
+
+[tags.lro]
+template = ""
+self_closing = true
+
+[tags.rlo]
+template = ""
+self_closing = true
+
+[tags.pdf]
+template = ""
+self_closing = true
+
+[tags.lri]
+template = ""
+self_closing = true
+
+[tags.rli]
+template = ""
+self_closing = true
+
+[tags.fsi]
+template = ""
+self_closing = true
+
+[tags.pdi]
+template = ""
+self_closing = true
+
+# Each line of a list's content is an item. A nested list and the letter
+# and Roman types of [ol type=a] are not kept.
+[tags.ul]
+template = "- {content}"
+distribute = true
+
+[tags.ol]
+template = "1. {content}"
+distribute = true
+
+# [table=N] ends a row every N cells, which no template can count, so each
+# cell is written on a line of its own.
+[tags.table]
+template = "{content}"
+
+[tags.cell]
+template = "{content}\n"
+
+# No Markdown equivalent: keep the content.
+[tags.center]
+template = "{content}"
+
+[tags.left]
+template = "{content}"
+
+[tags.right]
+template = "{content}"
+
+[tags.fill]
+template = "{content}"
+
+[tags.indent]
+template = "{content}"
+
+[tags.p]
+template = "{content}"
+
+[tags.hint]
+template = "{content}"
+
+[tags.color]
+template = "{content}"
+
+[tags.fgcolor]
+template = "{content}"
+
+[tags.font]
+template = "{content}"
+
+[tags.font_size]
+template = "{content}"
+
+[tags.outline_size]
+template = "{content}"
+
+[tags.outline_color]
+template = "{content}"
+
+[tags.opentype_features]
+template = "{content}"
+
+[tags.lang]
+template = "{content}"
+
+[tags.dropcap]
+template = "{content}"
+
+[tags.wave]
+template = "{content}"
+
+[tags.shake]
+template = "{content}"
+
+[tags.rainbow]
+template = "{content}"
+
+[tags.fade]
+template = "{content}"
+
+[tags.tornado]
+template = "{content}"
+
+[tags.pulse]
+template = "{content}"

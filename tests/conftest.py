@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import time
+import tomllib
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -23,6 +24,22 @@ MATRIX_NAME = "matrix"
 _BUILTINS_DIR = Path(bbcodex.__file__).parent / "builtins"
 ALL_PROFILES = sorted(p.stem for p in (_BUILTINS_DIR / "profiles").glob("*.toml"))
 ALL_PRESETS = sorted(p.stem for p in (_BUILTINS_DIR / "presets").glob("*.toml"))
+
+
+def _layers_on_common(name: str) -> bool:
+    """Tell whether a built-in profile is ``common`` or builds on it."""
+    if name == "common":
+        return True
+    path = _BUILTINS_DIR / "profiles" / f"{name}.toml"
+    layers = tomllib.loads(path.read_text(encoding="utf-8")).get("layers", [])
+    return any(_layers_on_common(layer) for layer in layers)
+
+
+COMMON_PROFILES = [name for name in ALL_PROFILES if _layers_on_common(name)]
+"""The built-in profiles that take the tags of ``common``, such as ``[list]``.
+
+``godot`` takes no layer, because Godot shows those tags as text.
+"""
 
 
 REGEX_HEADINGS = {

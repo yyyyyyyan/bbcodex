@@ -14,6 +14,7 @@ from tests.conftest import (
     ALL_PRESETS,
     ALL_PROFILES,
     assert_golden,
+    COMMON_PROFILES,
     FIXTURES_DIR,
     golden_cases,
     MATRIX_NAME,
@@ -141,7 +142,7 @@ class TestSelfClosingEmbeds:
 class TestPreformattedAndMediaOutput:
     """Pin the output of ``[pre]`` in every built-in profile."""
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_pre_keeps_its_content_verbatim(self, profile: str) -> None:
         """Render ``[pre]`` content between the fences with no extra blank lines."""
         result = BBCode(profile=profile, preset="gfm").convert(
@@ -339,7 +340,7 @@ _SAMPLE_BY_PRESET = {
 class TestPresetsRenderEveryProfile:
     """Guard against profiles overriding preset rendering of standard tags."""
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     @pytest.mark.parametrize("preset", ALL_PRESETS)
     def test_preset_flavor_reaches_profile(self, profile: str, preset: str) -> None:
         """Render the sample in the preset's flavor on every profile."""
@@ -462,7 +463,7 @@ class TestUnclosedRawTag:
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     @pytest.mark.parametrize(
         ("source", "expected"),
         [
@@ -492,7 +493,7 @@ class TestUnclosedRawTag:
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_closing_tag_in_a_different_case_still_closes_it(
         self, profile: str
     ) -> None:
@@ -501,7 +502,7 @@ class TestUnclosedRawTag:
         assert bb.convert("[CODE][b]x[/Code]") == "```\n[b]x\n```"
         assert bb.validate("[CODE][b]x[/Code]") == []
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_the_closing_tag_of_an_enclosing_tag_ends_it(self, profile: str) -> None:
         """End the raw content at the closing tag of a tag open around it."""
         bb = BBCode(profile=profile)
@@ -621,7 +622,7 @@ class TestUnclosedRawTag:
         assert fixed == "[quote][b][code]x[/code][/b]y[/quote]z"
         assert bb.fix(fixed) == fixed
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_the_enclosing_close_ends_it_behind_a_tag_shaped_match(
         self, profile: str
     ) -> None:
@@ -634,7 +635,7 @@ class TestUnclosedRawTag:
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_validate_calls_a_raw_tag_ended_by_an_enclosing_close_unclosed(
         self, profile: str
     ) -> None:
@@ -644,7 +645,7 @@ class TestUnclosedRawTag:
             ("code", "Unclosed tag")
         ]
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_the_close_of_a_reopened_tag_ends_it_in_fix(self, profile: str) -> None:
         """End the raw content at the close of a tag that ``fix`` opens again.
 
@@ -661,7 +662,7 @@ class TestUnclosedRawTag:
         assert bb.fix(fixed) == fixed
 
     @pytest.mark.parametrize(
-        "profile", [p for p in ALL_PROFILES if p not in _GAZELLE_PROFILES]
+        "profile", [p for p in COMMON_PROFILES if p not in _GAZELLE_PROFILES]
     )
     def test_a_closed_raw_tag_after_the_enclosing_close_still_closes_it(
         self, profile: str
@@ -690,7 +691,7 @@ class TestUnclosedRawTag:
             "[table][tr][td][code]x[/code][/td][/tr][/table] tail [b]t[/b]"
         )
 
-    @pytest.mark.parametrize("profile", ALL_PROFILES)
+    @pytest.mark.parametrize("profile", COMMON_PROFILES)
     def test_a_raw_tag_inside_a_list_ends_at_the_list(self, profile: str) -> None:
         """End an unclosed raw tag in a list item at the list's closing tag."""
         bb = BBCode(profile=profile)

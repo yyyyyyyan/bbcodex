@@ -80,6 +80,7 @@ class Profile(StrEnum):
     GAZELLE = "gazelle"
     UNIT3D = "unit3d"
     STEAM = "steam"
+    GODOT = "godot"
 
 
 class Preset(StrEnum):

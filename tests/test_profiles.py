@@ -1372,6 +1372,14 @@ class TestBuiltinProfilesAndPresets:
                 {"h4"},
                 id="steam",
             ),
+            pytest.param(
+                "godot",
+                {"b", "u", "s", "url", "img", "code", "hr", "bgcolor", "br"}
+                | {"lb", "rb", "char", "zwj", "lrm", "ul", "ol", "table", "cell"}
+                | {"font_size", "outline_color", "opentype_features", "wave"},
+                {"quote", "list", "*", "spoiler", "size", "td"},
+                id="godot",
+            ),
         ],
     )
     def test_profile_defines_its_tags(
@@ -1387,6 +1395,9 @@ class TestBuiltinProfilesAndPresets:
             ("common", "hr", True, False),
             ("common", "code", False, True),
             ("gazelle", "code", False, True),
+            ("godot", "code", False, True),
+            ("godot", "br", True, False),
+            ("godot", "char", True, False),
         ],
     )
     def test_parsing_flags(
@@ -2117,6 +2128,12 @@ _ROLE_VOCABULARY = frozenset(
         "heading",
     }
 )
+_NOT_STANDARD = frozenset({("godot", "table")})
+"""Tags named as a standard tag that mean something else on their platform.
+
+Godot's ``[table=N]`` ends a row every N ``[cell]`` tags, which the
+``table`` role, built from rows, can't render.
+"""
 _STANDARD_TAGS = frozenset(
     {
         "b",
@@ -2169,7 +2186,9 @@ class TestBuiltinRoleInvariants:
         """Map every standard tag a profile defines to a role, not a template."""
         tags = load_profile(name, []).tags
         templated = sorted(
-            tag for tag in _STANDARD_TAGS & tags.keys() if tags[tag].role is None
+            tag
+            for tag in _STANDARD_TAGS & tags.keys()
+            if tags[tag].role is None and (name, tag) not in _NOT_STANDARD
         )
         assert templated == []
 
