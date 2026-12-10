@@ -3351,8 +3351,8 @@ class TestPlaceholderFilters:
         [
             pytest.param(
                 lambda: TagDef(template="[{content}]({attr|link})"),
-                r"unknown filter 'link'; valid filters are 'html', 'image', "
-                r"'query', 'raw', 'url'",
+                r"unknown filter 'link'; valid filters are 'codepoint', 'html', "
+                r"'image', 'query', 'raw', 'url'",
                 id="unknown-filter",
             ),
             pytest.param(

@@ -62,7 +62,7 @@ print(converter.convert(xml))
 
 The `steam` profile also reads the `[previewyoutube=ID;full][/previewyoutube]` tag of Steam's news announcements, as a link to the video. An announcement writes its images as `[img]{STEAM_CLAN_IMAGE}/...[/img]`, and `{STEAM_CLAN_IMAGE}` stands for the address of Steam's image server, which the post doesn't hold. Replace it with that address before you convert, or the images point nowhere.
 
-The `godot` profile reads the BBCode that Godot's `RichTextLabel` shows. Markdown has no fonts, colors, alignment or text effects, so `[color]`, `[font_size]`, `[center]`, `[wave]` and the other tags of that kind keep only their content. `[bgcolor]` is a highlight. `[br]` is a line break, and `[lb]` and `[rb]` write `[` and `]`. `[char=2665]` writes the numeric character reference `&#x2665;`, which Markdown shows as the character. The joiners and the soft hyphen, `[zwj]`, `[zwnj]`, `[wj]` and `[shy]`, are written the same way. The direction controls, such as `[lrm]`, `[rlo]` and `[lri]`, are dropped: they are invisible, and text that hides them can look different from what it holds. Dropping them loses no visible text.
+The `godot` profile reads the BBCode that Godot's `RichTextLabel` shows. Markdown has no fonts, colors, alignment or text effects, so `[color]`, `[font_size]`, `[wave]` and the other tags of that kind keep only their content. `[p]`, `[center]`, `[left]`, `[right]`, `[fill]`, `[indent]` and `[table]` start a paragraph, as they do in `RichTextLabel`. `[bgcolor]` is a highlight. `[br]` is a line break, and `[lb]` and `[rb]` write `[` and `]`, escaped so that they never form a link. `[char=2665]` writes the numeric character reference `&#x2665;`, which Markdown shows as the character, through the [`codepoint` filter](#template-mode). The joiners and the soft hyphen, `[zwj]`, `[zwnj]`, `[wj]` and `[shy]`, are written the same way. The direction controls, such as `[lrm]`, `[rlo]` and `[lri]`, are dropped, and so is a `[char]` that names one, such as `[char=202E]`: they are invisible, and text that hides them can look different from what it holds. Dropping them loses no visible text. A `[char]` whose value is not a hexadecimal code point writes the value as text. The tags of Godot's class reference, such as `[kbd]`, `[codeblock]` and `[method]`, are text in `godot`, because `RichTextLabel` doesn't read them.
 
 ```python
 from bbcodex import BBCode
@@ -77,8 +77,9 @@ print(BBCode(profile="godot").convert(source))
 ```
 
 ```markdown
-Patch notes\
-Press \[E] to <mark>interact</mark> &#x2665;
+Patch notes
+
+Press \[E\] to <mark>interact</mark> &#x2665;
 
 - Faster loading
 - New **maps**
@@ -88,7 +89,10 @@ Some of `RichTextLabel`'s BBCode has no form in Markdown that bbcodex can write:
 
 | Tag | What `RichTextLabel` shows | What bbcodex writes |
 |---|---|---|
-| `[ul]`, `[ol]` | A list with one item for each line, and a nested list inside an item | A list with one item for each line. A nested list becomes items that each hold a list of one item, and a `[br]` in an item starts a new item |
+| `[ul]`, `[ol]` | A list with one item for each line | A list with one item for each line, which starts a paragraph of its own. A `[br]` in an item starts a new item, and an empty list writes nothing |
+| `[ol]` that holds `[ul]` | A list nested in an item | The inner list's items, each with both markers, inner first, as in `- 1. Nested item`, after a blank line. Markdown shows them as items of a list of their own |
+| Text right after `[/ul]`, on its line | A new line after the list | The text joined to the last item, as in `- LastText`. Start the text on a line of its own |
+| `[code]` with a line break, in a list | Lines of code, each an item of the list | A code block, with no list around it |
 | `[ol type=a]`, `[ol type=I]` | Items numbered with letters or Roman numerals | Items numbered 1, 2, 3, because Markdown numbers with digits only |
 | `[table=N]` with `[cell]` | A table with a new row after every N cells | Each cell on a line of its own, with no table |
 | `[code]` | The text of the tags inside it, in a monospaced font | The tags inside it as written, `[lb]` and `[rb]` included, so that a code block keeps its lines |
@@ -417,6 +421,7 @@ A `{text}` or `{attr}` value is escaped for Markdown, so `[quote=[x](http://evil
 | `query` | one component of a query string, such as a name to search for | Percent-encodes every character but letters, digits, `-`, `.`, `_` and `~`, as UTF-8, so a `&`, `#` or `+` stays in the value. The value is not a link target by itself: write the fixed start of the URL in the template |
 | `html` | HTML text, such as the text of `<summary>`, and a quoted text attribute, such as `title` | Escapes `&`, `<`, `>`, `"` and `'`. It doesn't make a value safe in an event-handler attribute or in CSS |
 | `raw` | a value that must stay as written | Inserts the value unchanged |
+| `codepoint` | a hexadecimal code point, such as `2665`, that names a character | Writes the numeric character reference `&#x2665;`, which Markdown shows as the character. A value that names a control of the text's direction, such as `202E`, writes nothing. Any other value, such as `zz`, `0` or `110000`, is written as text |
 
 `{content}` takes no filter, because it is Markdown already. An unknown filter raises `ValueError`, and so does a filter on a fence line, where the value becomes the info string. No check reads the scheme of an `html` value, so write a URL in an HTML attribute with `url`, as in `<a href="{attr|url}">`, or use a Markdown link.
 

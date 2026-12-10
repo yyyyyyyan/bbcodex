@@ -46,13 +46,13 @@ template = '\['
 self_closing = true
 
 [tags.rb]
-template = "]"
+template = '\]'
 self_closing = true
 
 # [char=2665] is a hexadecimal code point. A numeric character reference
 # shows it as its character in every Markdown flavor.
 [tags.char]
-template = "&#x{attr};"
+template = "{attr|codepoint}"
 self_closing = true
 
 # The joiners and the soft hyphen change how text breaks and joins, so they
@@ -123,43 +123,57 @@ self_closing = true
 template = ""
 self_closing = true
 
-# Each line of a list's content is an item. A nested list and the letter
-# and Roman types of [ol type=a] are not kept.
+# Each line of a list's content is an item, and the list is a block of its
+# own. The profile guide lists what a template can't keep, such as a nested
+# list and the letter and Roman types of [ol type=a].
 [tags.ul]
 template = "- {content}"
 distribute = true
+content_prefix = ""
+skip_blank = true
 
 [tags.ol]
 template = "1. {content}"
 distribute = true
+content_prefix = ""
+skip_blank = true
 
 # [table=N] ends a row every N cells, which no template can count, so each
 # cell is written on a line of its own.
 [tags.table]
 template = "{content}"
+content_prefix = ""
 
 [tags.cell]
 template = "{content}\n"
 
-# No Markdown equivalent: keep the content.
+# RichTextLabel starts a paragraph at each of these tags. Markdown has no
+# alignment or indentation, so each keeps its content as a paragraph.
 [tags.center]
 template = "{content}"
+content_prefix = ""
 
 [tags.left]
 template = "{content}"
+content_prefix = ""
 
 [tags.right]
 template = "{content}"
+content_prefix = ""
 
 [tags.fill]
 template = "{content}"
+content_prefix = ""
 
 [tags.indent]
 template = "{content}"
+content_prefix = ""
 
 [tags.p]
 template = "{content}"
+content_prefix = ""
 
+# No Markdown equivalent: keep the content.
 [tags.hint]
 template = "{content}"
 

@@ -493,7 +493,7 @@ class TestUnclosedRawTag:
         assert bb.validate(fixed) == []
         assert bb.fix(fixed) == fixed
 
-    @pytest.mark.parametrize("profile", COMMON_PROFILES)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
     def test_closing_tag_in_a_different_case_still_closes_it(
         self, profile: str
     ) -> None:
@@ -645,7 +645,7 @@ class TestUnclosedRawTag:
             ("code", "Unclosed tag")
         ]
 
-    @pytest.mark.parametrize("profile", COMMON_PROFILES)
+    @pytest.mark.parametrize("profile", ALL_PROFILES)
     def test_the_close_of_a_reopened_tag_ends_it_in_fix(self, profile: str) -> None:
         """End the raw content at the close of a tag that ``fix`` opens again.
 

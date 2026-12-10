@@ -6,10 +6,11 @@ Effects: [wave]wave[/wave] [shake rate=20 level=5]shake[/shake] [fade start=4 le
 Aligned: [left]left[/left] [right]right[/right] [fill]fill[/fill] [indent]indented[/indent]
 Write [lb]b[rb]bold[lb]/b[rb] to get [b]bold[/b]; [lb]x[rb](y) is not a link.
 Line one[br]line two in the same paragraph.
-A heart [char=2665], a bad code point [char=zz], and a[shy]shy hyphen.
+A heart [char=2665], a bad code point [char=zz], [char=110000] and [char=D800], an override [char=202E]dropped, and a[shy]shy hyphen.
 Joined a[zwj]b, apart c[zwnj]d, kept e[wj]f.
 Direction marks [lrm]drop[rlm] out, and so do [rli]isolates[pdi] and [rlo]overrides[pdf].
 [url]https://godotengine.org[/url] and [url=https://docs.godotengine.org]the docs[/url].
+[url=https://example.com]a [lb]tag[rb] in a link[/url] stays one link.
 [img=64x64]res://icon.svg[/img] [img width=32 alt=Logo]res://logo.png[/img]
 [s color=#ff0000]Removed[/s] and [u]added[/u].
 [code][b]tags stay[/b] and [lb]brackets[rb] too[/code]
@@ -33,3 +34,22 @@ Press [i]Play[/i]
 [cell]Ann[/cell][cell=2]10[/cell]
 [/table]
 [quote]A quote[/quote] and [list][*]a list[/list] are text in RichTextLabel.
+[p]First paragraph.[/p][p]Second paragraph.[/p]
+Intro[center]A centered title[/center]Body text.
+Inline list: [ul]only item[/ul] and more text.
+Title before an empty list
+[ul][/ul]
+[ol]
+Outer item
+[ul]
+Nested item
+[/ul]
+[/ol]
+[ul]
+[code]a code block
+in a list[/code]
+[/ul]
+[ul]
+First
+Last
+[/ul]Text right after the list.

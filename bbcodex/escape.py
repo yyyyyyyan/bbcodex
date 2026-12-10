@@ -5,6 +5,7 @@ from __future__ import annotations
 import bisect
 import html
 import re
+import sys
 import unicodedata
 from typing import get_args, Literal, TYPE_CHECKING
 from urllib.parse import quote
@@ -12,10 +13,18 @@ from urllib.parse import quote
 if TYPE_CHECKING:
     from collections.abc import Callable
 
-PlaceholderFilter = Literal["url", "image", "query", "html", "raw"]
+PlaceholderFilter = Literal["url", "image", "query", "html", "raw", "codepoint"]
 PLACEHOLDER_FILTERS = frozenset(get_args(PlaceholderFilter))
 GROUP_FILTERS = frozenset({"url", "query"})
 URL_FILTERS = frozenset({"url", "image"})
+
+_HEX_CODE_POINT_RE = re.compile(r"[0-9A-Fa-f]{1,6}")
+_BIDI_CONTROLS = frozenset(
+    {0x061C, 0x200E, 0x200F, *range(0x202A, 0x202F), *range(0x2066, 0x206A)}
+)
+"""The code points that change the direction of the text around them."""
+_SURROGATES = range(0xD800, 0xE000)
+_LONGEST_REFERENCE = len("&#x10FFFF;")
 
 Syntax = Literal[
     "autolinks",
@@ -190,7 +199,34 @@ def encode(
         return html.escape(value, quote=True)
     if how == "query":
         return encode_query(value)
+    if how == "codepoint":
+        return encode_code_point(value, line_start=line_start, syntax=syntax)
     return encode_url(value)
+
+
+def encode_code_point(
+    value: str, *, line_start: bool, syntax: frozenset[str] = frozenset()
+) -> str:
+    """Write a hexadecimal code point as a numeric character reference.
+
+    A value of one to six hexadecimal digits that names a Unicode scalar
+    value other than U+0000 becomes ``&#xHHHH;``, which Markdown shows as
+    the character. One that names a control of the text's direction, such
+    as U+202E, becomes nothing: it is invisible, and text that hides it can
+    look different from what it holds. Any other value is Markdown text.
+
+    :param value: The value, on one line.
+    :param line_start: Whether the value starts a line of the output.
+    :param syntax: The flavor extensions that Markdown text must not form.
+    :returns: The reference, nothing, or the value escaped as text.
+    """
+    if _HEX_CODE_POINT_RE.fullmatch(value) is not None:
+        point = int(value, 16)
+        if point in _BIDI_CONTROLS:
+            return ""
+        if 0 < point <= sys.maxunicode and point not in _SURROGATES:
+            return f"&#x{point:X};"
+    return escape_markdown(value, line_start=line_start, syntax=syntax)
 
 
 def escape_entity_ampersands(value: str) -> str:
@@ -220,6 +256,8 @@ def encoded_length(value: str, how: str | None) -> int:
     """
     if how == "raw":
         return len(value)
+    if how == "codepoint":
+        return max(_LONGEST_REFERENCE, encoded_length(value, None))
     if how == "query":
         return len(value) * (3 if value.isascii() else 12)
     if how == "html":
