@@ -10,7 +10,7 @@ from typer.testing import CliRunner
 from bbcodex import BBCode
 from bbcodex.cli import app
 from bbcodex.profiles import load_profile
-from bbcodex.transform import TagDef
+from bbcodex.transform import name_text_tag, TagDef
 from tests.conftest import (
     ALL_PRESETS,
     ALL_PROFILES,
@@ -422,12 +422,14 @@ def _raw_tag_pairs() -> list[tuple[str, str]]:
 _TAG_NAMES_IN_CAPITALS = [
     profile
     for profile in ALL_PROFILES
-    if not any(tag.name_as_text for tag in load_profile(profile, []).tags.values())
+    if (found := name_text_tag(load_profile(profile, []).tags)) is None
+    or found[1].fullmatch("CODE") is None
 ]
-"""The built-in profiles that read ``[CODE]`` as a tag.
+"""The built-in profiles that read ``[CODE]`` as the ``code`` tag.
 
-In a profile with a ``name_as_text`` tag, such as ``godot_classref``, a
-name in capitals is that tag, as Godot reads ``[CODE]`` as a class.
+A profile whose ``name_as_text`` pattern matches ``CODE``, as
+``godot_classref``'s does, reads ``[CODE]`` as that tag instead, as Godot
+reads ``[CODE]`` as a class.
 """
 
 _UNCLOSED_RAW_MARKDOWN = {
