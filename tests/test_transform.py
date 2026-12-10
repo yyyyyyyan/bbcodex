@@ -383,6 +383,58 @@ class TestInlineCodeSpan:
         assert transform(nodes, {"code": self._SPAN}) == expected
 
 
+class TestCodeSpanWithFixedText:
+    """Test a code span that holds fixed text beside ``{content}``."""
+
+    _CALL = TagDef(template="`{content}()`")
+
+    @pytest.mark.parametrize(
+        ("content", "expected"),
+        [
+            pytest.param("a_b", "`a_b()`", id="not-escaped"),
+            pytest.param("a`b", "``a`b()``", id="backtick-lengthens"),
+            pytest.param("`a", "`` `a() ``", id="leading-backtick"),
+            pytest.param(" a", "` a()`", id="space-at-one-end"),
+            pytest.param("a`<b>`c", "``a`<b>`c()``", id="html-stays-code"),
+        ],
+    )
+    def test_the_content_is_code(self, content: str, expected: str) -> None:
+        """Keep the content and the fixed text in one code span, as code."""
+        nodes = (TagNode("call", None, (TextNode(content, 6),), position=0),)
+        assert transform(nodes, {"call": self._CALL}) == expected
+
+    @pytest.mark.parametrize(
+        ("template", "source", "expected"),
+        [
+            pytest.param(
+                "`a` {content} `b`", "x`y", "`a` x\\`y `b`", id="between-spans"
+            ),
+            pytest.param(
+                "`a` {content} `b`",
+                "a\n\nb",
+                "`a` a\n\nb `b`",
+                id="between-spans-lines",
+            ),
+            pytest.param(
+                "`a`{content}`b`", "x`y", "`a`x\\`y`b`", id="touching-two-spans"
+            ),
+            pytest.param(
+                "`a` `{content}()`", "x`y", "`a` ``x`y()``", id="after-a-span"
+            ),
+            pytest.param("` {content} `", "x", "`  x  `", id="spaces-in-the-template"),
+            pytest.param(
+                "``{content}()`", "x`y", "``x\\`y()`", id="unpaired-delimiters"
+            ),
+        ],
+    )
+    def test_backticks_pair_as_markdown_pairs_them(
+        self, template: str, source: str, expected: str
+    ) -> None:
+        """Read only a real span as code, and keep the template's spaces in it."""
+        bb = BBCode(extra_tags={"t": TagDef(template=template)})
+        assert bb.convert(f"[t]{source}[/t]") == expected
+
+
 class TestInlineCodeSpanTemplates:
     """Test that every template path that holds a code span is hardened."""
 
