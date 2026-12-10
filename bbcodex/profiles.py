@@ -1035,7 +1035,10 @@ def _check_role_type(name: str, role: object) -> None:
 def _with_parsed_variants(
     name: str, config: dict[str, Any], label: str
 ) -> dict[str, Any]:
-    """Convert a definition's ``variants`` table, or raise ``TypeError``."""
+    """Convert a definition's ``variants`` table, or raise ``TypeError``.
+
+    A variant is a table, or an array of tables that its text picks from.
+    """
     variants = config.get("variants")
     if variants is None:
         return config
@@ -1045,15 +1048,17 @@ def _with_parsed_variants(
             f"value, got {type(variants).__name__}: {variants!r}"
         )
         raise TypeError(msg)
-    parsed: dict[str, TagDef] = {}
+    parsed: dict[str, TagDef | tuple[TagDef, ...]] = {}
     for value, variant in cast("dict[str, Any]", variants).items():
-        if not isinstance(variant, dict):
+        tables = variant if isinstance(variant, list) else [variant]
+        if not all(isinstance(table, dict) for table in tables):
             msg = (
-                f"{label} '{name}': variant {value!r} must be a table, "
-                f"got {type(variant).__name__}: {variant!r}"
+                f"{label} '{name}': variant {value!r} must be a table or an array "
+                f"of tables, got {type(variant).__name__}: {variant!r}"
             )
             raise TypeError(msg)
-        parsed[value] = _parse_variant(name, value, variant, label)
+        entries = tuple(_parse_variant(name, value, table, label) for table in tables)
+        parsed[value] = entries if isinstance(variant, list) else entries[0]
     return {**config, "variants": parsed}
 
 

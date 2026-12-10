@@ -900,8 +900,16 @@ class TestVbulletinSyntax:
             ),
             pytest.param(
                 "[MENTION=12]@[/MENTION]",
-                r"\[MENTION=12\]@\[/MENTION\]",
+                "@",
                 id="mention-of-nobody",
+            ),
+            pytest.param(
+                "[mention=12][b]bob[/b][/mention]", "@bob", id="mention-holds-a-tag"
+            ),
+            pytest.param("[mention]bob[/mention]", "@bob", id="mention-no-attribute"),
+            pytest.param("[mention=12]bob", "@bob", id="mention-unclosed"),
+            pytest.param(
+                "[b][mention=12]bob[/b][/mention]", "**@bob**", id="mention-misnested"
             ),
             pytest.param(
                 "[ATTACH=CONFIG]123[/ATTACH]", "[Attachment: 123]", id="attach-config"
@@ -1345,7 +1353,7 @@ class TestFix:
             ("gazelle", "==Head=="),
             ("gazelle", "[*] one\n[*] two"),
             ("gazelle", "[#] one\n[#] two"),
-            ("xenforo", "[media=youtube]abc[/media]"),
+            ("steam", "[previewyoutube=abc][/previewyoutube]"),
             (SITE_PROFILE, "[char]heart[/char]"),
         ],
         ids=[
@@ -1354,7 +1362,7 @@ class TestFix:
             "gazelle-heading",
             "gazelle-star-list",
             "gazelle-hash-list",
-            "xenforo-media",
+            "steam-previewyoutube",
             "site-char",
         ],
     )
@@ -3007,6 +3015,41 @@ class TestRegexPrePassSpeed:
                 10_000,
                 id="headlines-of-mixed-levels",
             ),
+            pytest.param(
+                "xenforo",
+                lambda n: "[media=youtube]a:" * n,
+                1_250,
+                10_000,
+                id="media-unclosed",
+            ),
+            pytest.param(
+                "xenforo",
+                lambda n: "[media=youtube]" * n + "a" * n + "[/media]" * n,
+                1_250,
+                10_000,
+                id="media-nested",
+            ),
+            pytest.param(
+                "xenforo",
+                lambda n: "[media=youtube]" + "a:" * n + " " * n + "[/media]",
+                12_500,
+                100_000,
+                id="media-text-that-fails-late",
+            ),
+            pytest.param(
+                "vbulletin",
+                lambda n: "[mention=1]@" * n + "b",
+                1_250,
+                10_000,
+                id="mention-nested",
+            ),
+            pytest.param(
+                "vbulletin",
+                lambda n: "[mention=1]" + "@" * n + "[/mention]",
+                12_500,
+                100_000,
+                id="mention-of-many-ats",
+            ),
         ],
     )
     @pytest.mark.parametrize("operation", ["convert", "validate", "fix"])
@@ -3029,7 +3072,7 @@ class TestRegexPrePassSpeed:
 
 _REGEX_STRETCHES = {
     "common": ("[list][*]a[/list]",),
-    "xenforo": ("[media=youtube]abc[/media]",),
+    "steam": ("[previewyoutube=abc][/previewyoutube]",),
     SITE_PROFILE: ("[youtube=A]", "[vid=Z]t[/vid]"),
 }
 _STRUCTURE_PIECES = ("[b]", "[/b]", "[i]", "x")
@@ -3135,9 +3178,9 @@ class TestRegexTagsInValidateAndFix:
     def test_a_text_that_holds_every_filler_is_an_error(self) -> None:
         """Raise ``BBCodexError`` when no character is left to hide a match."""
         text = "".join(map(chr, range(0xE000, sys.maxunicode + 1)))
-        text += "[media=youtube]abc[/media]"
+        text += "[previewyoutube=abc][/previewyoutube]"
         with pytest.raises(BBCodexError, match="cannot be hidden"):
-            BBCode(profile="xenforo").validate(text)
+            BBCode(profile="steam").validate(text)
 
     @pytest.mark.parametrize(
         ("profile", "source", "tag"),

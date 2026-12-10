@@ -176,6 +176,65 @@ class TestXenforoMedia:
         )
         assert result == expected
 
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[media=youtube][b]abc[/b][/media]",
+                "<https://www.youtube.com/watch?v=abc>",
+                id="id-in-a-tag",
+            ),
+            pytest.param(
+                "[b][media=youtube]abc[/b][/media]",
+                "**<https://www.youtube.com/watch?v=abc>**",
+                id="misnested",
+            ),
+            pytest.param(
+                "[url][media=youtube]abc[/media][/url]",
+                "<https://www.youtube.com/watch?v=abc>",
+                id="inside-a-link",
+            ),
+            pytest.param(
+                "[url]see [media=youtube]abc[/media][/url]",
+                "see &lt;<https://www.youtube.com/watch?v=abc>>",
+                id="inside-a-link-with-text",
+            ),
+            pytest.param(
+                "[img][media=youtube]abc[/media][/img]",
+                "![](https://www.youtube.com/watch?v=abc)",
+                id="inside-an-image",
+            ),
+            pytest.param(
+                "[media=youtube][media=vimeo]1[/media][/media]",
+                "Media (youtube): <https://vimeo.com/1>",
+                id="inside-another-embed",
+            ),
+            pytest.param(
+                "[media=youtube] abc:12 [/media]",
+                "<https://www.youtube.com/watch?v=abc&t=12>",
+                id="spaces-around-the-id",
+            ),
+        ],
+    )
+    def test_media_reads_the_text_of_its_tag(self, source: str, expected: str) -> None:
+        """Read the id from the tag's text, whatever tags it holds or sits in."""
+        assert BBCode(profile="xenforo").convert(source) == expected
+
+    @pytest.mark.parametrize("escape", [True, False])
+    def test_link_around_an_unsafe_autolink_keeps_it_as_text(
+        self, *, escape: bool
+    ) -> None:
+        """Keep an unsafe ``<…>`` in a link as text, with escaping on or off."""
+        bb = BBCode(profile="xenforo", escape=escape)
+        assert (
+            bb.convert("[url]<javascript:alert(1)>[/url]") == "&lt;javascript:alert(1)>"
+        )
+
+    def test_fix_writes_the_media_tag_in_lowercase(self) -> None:
+        """Write ``[MEDIA]`` in lowercase, as ``fix`` writes every tag."""
+        result = BBCode(profile="xenforo").fix("[MEDIA=YouTube]abc[/MEDIA]")
+        assert result == "[media=YouTube]abc[/media]"
+
     def test_fix_returns_the_media_tag_as_bbcode(self) -> None:
         """Return BBCode from ``fix``, with the embed still a ``[media]`` tag."""
         result = BBCode(profile="xenforo").fix("[b]x[/b] [media=youtube]abc[/media]")

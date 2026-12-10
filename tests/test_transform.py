@@ -2514,13 +2514,14 @@ class TestTagDefItemFields:
     def test_later_fields_come_after_the_positional_fields(self) -> None:
         """Keep the positional order of the fields that came before ``reopen``."""
         names = [f.name for f in dataclasses.fields(TagDef)]
-        assert names[-6:] == [
+        assert names[-7:] == [
             "attr_pattern",
             "reopen",
             "variant",
             "attr_as_text",
             "open",
             "close",
+            "text_pattern",
         ]
 
     def test_reopen_allowed_with_role(self) -> None:
@@ -4433,6 +4434,215 @@ class TestVariantKey:
         """Number a ``[list="1"]``, as the built-in ``list`` role does ``[list=1]``."""
         bb = BBCode(profile=profile)
         assert bb.convert('[list="1"][*]a[*]b[/list]') == "1. a\n2. b"
+
+
+_EMBED = TagDef(
+    template="{content}",
+    variants={
+        "yt": (
+            TagDef(
+                text_pattern=r"(\w++):(\d++)",
+                template="<https://y.example/{text.1|url}?t={text.2|url}>",
+            ),
+            TagDef(text_pattern=r"(\w++)", template="<https://y.example/{text.1|url}>"),
+        ),
+        "one": TagDef(text_pattern=r"(\d++)", template="<https://o.example/{text.1}>"),
+    },
+)
+_TEXT_TAGS = {
+    "e": _EMBED,
+    "b": _BOLD,
+    "at": TagDef(template="@{text.1}", text_pattern="@?+(.*+)"),
+    "req": TagDef(template="@{text.1}", text_pattern="@(.++)"),
+    "alt": TagDef(template="[{text.1}|{text.2}]", text_pattern="(a)|(b)"),
+    "go": TagDef(template="<https://x.example/{text.1|url}>", text_pattern=r"go (.++)"),
+    "lk": TagDef(template="<{text.1|url}>", text_pattern=r"go (.++)"),
+}
+
+
+class TestTextPattern:
+    """Read the text of a tag with ``text_pattern``, and pick a variant by it."""
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param(
+                "[e=yt]abc:12[/e]", "<https://y.example/abc?t=12>", id="first"
+            ),
+            pytest.param("[e=yt]abc[/e]", "<https://y.example/abc>", id="second"),
+            pytest.param("[e=yt]a b[/e]", "a b", id="none-matches"),
+            pytest.param("[e=one]12[/e]", "<https://o.example/12>", id="one-variant"),
+            pytest.param("[e=one]x[/e]", "x", id="one-variant-no-match"),
+            pytest.param("[e=YT]abc[/e]", "<https://y.example/abc>", id="key-case"),
+            pytest.param(
+                "[e=yt][b]ab[/b]c[/e]", "<https://y.example/abc>", id="nested-tags"
+            ),
+            pytest.param("[e=yt]abc", "<https://y.example/abc>", id="unclosed"),
+        ],
+    )
+    def test_picks_the_first_variant_whose_pattern_matches(
+        self, source: str, expected: str
+    ) -> None:
+        """Try a list of variants in order, then the tag's own definition."""
+        assert transform(parse(source), _TEXT_TAGS) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[at]@bob[/at]", "@bob", id="group"),
+            pytest.param("[at]bob[/at]", "@bob", id="optional-part"),
+            pytest.param("[at]@[/at]", "@", id="empty-group"),
+            pytest.param("[req]bob[/req]", "@bob", id="no-match-whole-text"),
+            pytest.param("[alt]b[/alt]", "[|b]", id="unmatched-group-empty"),
+            pytest.param("[go]go a b[/go]", "<https://x.example/a%20b>", id="filter"),
+            pytest.param(
+                "[lk]go javascript:x[/lk]", "go javascript:x", id="unsafe-url"
+            ),
+        ],
+    )
+    def test_text_groups_fill_the_template(self, source: str, expected: str) -> None:
+        """Write a group with ``{text.N}``, or the whole text when nothing matches."""
+        assert transform(parse(source), _TEXT_TAGS) == expected
+
+    @pytest.mark.parametrize(
+        ("source", "expected"),
+        [
+            pytest.param("[url][at]bob[/at][/url]", "@bob", id="link-around"),
+            pytest.param("[url][at]*b*[/at][/url]", r"@\*b\*", id="escaped-once"),
+            pytest.param(
+                "[url][e=yt]abc[/e][/url]", "<https://y.example/abc>", id="url-around"
+            ),
+            pytest.param("[url][b]abc[/b][/url]", "abc", id="other-markup"),
+        ],
+    )
+    def test_groups_pass_up_the_value_they_write(
+        self, source: str, expected: str
+    ) -> None:
+        """Give the tags around a group-only template the value it writes, unescaped."""
+        tags = {**_TEXT_TAGS, "url": TagDef(template_no_attr="<{text|url}>")}
+        assert transform(parse(source), tags) == expected
+
+    @pytest.mark.parametrize(
+        "template", ["{text.1x}", "{text.1", "{text.}"], ids=["suffix", "open", "dot"]
+    )
+    def test_text_that_is_no_placeholder_needs_no_pattern(self, template: str) -> None:
+        """Keep literal text that only starts as ``{text.N}`` does, as before."""
+        tags = {"t": TagDef(template=template)}
+        assert transform(parse("[t]x[/t]"), tags) == template
+
+    def test_a_list_of_variants_is_stored_as_a_tuple(self) -> None:
+        """Store a list of variants as a tuple, which can't change in place."""
+        entry = TagDef(template="y", text_pattern="y")
+        tag_def = TagDef(template="x", variants={"a": cast("Any", [entry])})
+        assert tag_def.variants == {"a": (entry,)}
+
+    @pytest.mark.parametrize(
+        ("make", "error", "match"),
+        [
+            pytest.param(
+                lambda: TagDef(template="{text.1}"),
+                ValueError,
+                r"uses \{text.1\} without text_pattern",
+                id="no-pattern",
+            ),
+            pytest.param(
+                lambda: TagDef(template="{text.2}", text_pattern="(a)"),
+                ValueError,
+                r"uses \{text.2\}, but text_pattern '\(a\)' has 1 group$",
+                id="past-the-groups",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", text_pattern="("),
+                ValueError,
+                "is not a regular expression",
+                id="bad-pattern",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", text_pattern=cast("Any", 1)),
+                TypeError,
+                "text_pattern must be a string, got int",
+                id="not-a-string",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}", template_item="- {content}", text_pattern="a"
+                ),
+                ValueError,
+                "sets text_pattern with 'template_item'",
+                id="item-template",
+            ),
+            pytest.param(
+                lambda: TagDef(pattern="a", replace="b", text_pattern="a"),
+                ValueError,
+                "sets text_pattern with 'pattern'",
+                id="regex-tag",
+            ),
+            pytest.param(
+                lambda: TagDef(template="x", variants={"a": ()}),
+                ValueError,
+                "variant 'a' is a list, so each of its definitions must set",
+                id="empty-list",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="x",
+                    variants={
+                        "a": (
+                            TagDef(template="y", text_pattern="y"),
+                            TagDef(template="z"),
+                        )
+                    },
+                ),
+                ValueError,
+                "variant 'a' is a list, so each of its definitions must set",
+                id="entry-without-pattern",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="x",
+                    variants={"a": (TagDef(template="y", text_pattern="y", raw=True),)},
+                ),
+                ValueError,
+                "variant 'a' sets 'raw'",
+                id="entry-parse-field",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}",
+                    template_item="- {content}",
+                    variants={"a": (TagDef(text_pattern="a", template="{content}"),)},
+                ),
+                ValueError,
+                "the tag is an item or holds items",
+                id="holds-items",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="> {content}",
+                    content_prefix="> ",
+                    variants={"a": TagDef(text_pattern="a", template="`{content}`")},
+                ),
+                ValueError,
+                "make both render as a block, or neither",
+                id="inline-variant-of-a-quote",
+            ),
+            pytest.param(
+                lambda: TagDef(
+                    template="{content}",
+                    variants={"a": TagDef(text_pattern="a", template="## {content}")},
+                ),
+                ValueError,
+                "make both render as a block, or neither",
+                id="heading-variant-of-inline-tag",
+            ),
+        ],
+    )
+    def test_bad_definitions_raise(
+        self, make: Callable[[], TagDef], error: type[Exception], match: str
+    ) -> None:
+        """Reject a pattern that can't fill its placeholders or doesn't apply."""
+        with pytest.raises(error, match=match):
+            make()
 
 
 class TestItemDefinitionFields:
